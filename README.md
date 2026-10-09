@@ -1025,7 +1025,20 @@ callers). Ariadne's thread, in text.
      (`capabilities.calls = aggregated`) — which is also why a **mixed** root
      opens through tree-sitter and *discloses* how many dialect files it left
      out rather than folding them in under a promise that doesn't hold for
-     them. One root, one provider identity.
+     them. One root, one provider identity. **AGC** (Apollo Guidance Computer
+     assembly, `.agc` — Comanche/Luminary) rides the same provider for the
+     opposite reason: no grammar is NEEDED, because the format is positional.
+     A label is the token at column 0, the opcode sits before column 24, and
+     operands follow; a data pseudo-op (`=`, `EQUALS`, `ERASE`, `OCT`, `CADR`…)
+     labels a var, any other line a code entry that runs to the next label;
+     `$FILE.agc` is an include. The second packed interpretive opcode
+     (`VLOAD CLEAR`) is told from an operand by the corpus's own opcode
+     column, never a hand list. An alias (`X EQUALS Y`, `X = Y`) stays a node
+     AND a use of it reaches what it names (a `~` edge marked `via`; `X = Y +2`
+     is address arithmetic, not an alias); code that does not end in a jump
+     (`TCF`, `GOTO`, `RVQ`, `RETURN`, `TC Q`) falls into the next label (a `~`
+     edge marked `fall`). The editor, `tools/mcpserve.lua` and
+     `cache.graph` pick a root's provider by ONE rule (`tokens.choose`).
    - **self** (`:Cartograph self://loaded`): the RUNNING nvim as a graph.
      `nvim_list_runtime_paths()` is the loaded-plugin roster — a plugin
      joins the runtimepath exactly when it loads, so this is

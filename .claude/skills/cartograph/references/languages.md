@@ -128,13 +128,16 @@ rewrite the syntax at runtime:
 |---|---|
 | forth | `fs` `4th` `fth` |
 | postscript | `ps` `ps.src` |
+| agc | `agc` — Apollo Guidance Computer assembly (yaYUL). Positional, not stack-based: column-0 labels, opcode before column 24, `$FILE.agc` includes; a data pseudo-op labels a var, any other line a code entry. Aliases resolve through (`~`, edge `via`); code falls into the next label unless it jumps (`~`, edge `fall`) — so reach answers over AGC are upper bounds |
 
 Defs come from definer words. **Word mentions are `ref` edges, not call sites**
 (`capabilities.calls` = aggregated), so call-graph questions mean something
 different here. A root of these opens through the provider automatically; a
 **mixed** root opens through tree-sitter and reports how many dialect files it left
 out, because the two providers promise different things about calls. Saving a
-dialect file does not re-extract it.
+dialect file does not re-extract it. The editor, `mcpserve` and `cache.graph` all
+pick the provider by `tokens.choose` — before CART-1608 an MCP server folded a pure
+dialect root to an empty tree-sitter graph.
 
 **Missing parser.** The language opens as **frontier** modules — shown as
 territory, descendable by text search. Never silently dropped.

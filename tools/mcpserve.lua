@@ -179,8 +179,24 @@ for _, r in ipairs(roots) do
     if note then io.stderr:write(('cartograph mcpserve: %s\n'):format(tostring(note))) end
     local ok = true
     if not data then
-        ok, data = pcall(index_only and ts.index_only or ts.extract, r,
-            federated and { profile = profile, profile_mint = profile_mint } or nil)
+        -- THE PROVIDER IS THE ROOT'S, by the same rule the editor open uses (CART-1608): a
+        -- pure stack-language / AGC root goes through the token provider (there is no thin
+        -- form of it — its whole fold is cheaper than a tree-sitter index), and a MIXED
+        -- root says how many dialect files it left out instead of dropping them silently
+        local tok = require 'cartograph.providers.tokens'
+        local prov, tokfiles, nleft = tok.choose(r)
+        if prov == 'tokens' then
+            ok, data = pcall(tok.extract, r, { files = tokfiles })
+            io.stderr:write(('cartograph mcpserve: %d dialect file(s) via the token provider'
+                .. ' (capabilities.calls = aggregated)\n'):format(#tokfiles))
+        else
+            if nleft > 0 then
+                io.stderr:write(('cartograph mcpserve: %d stack-language / AGC file(s) are NOT in this'
+                    .. ' graph — a mixed root opens through tree-sitter; serve that subtree on its own\n'):format(nleft))
+            end
+            ok, data = pcall(index_only and ts.index_only or ts.extract, r,
+                federated and { profile = profile, profile_mint = profile_mint } or nil)
+        end
         -- ⚠ SYNCHRONOUS, not save_bg: this process serves and then exits, and a
         -- background save that never finishes would leave the next start cold
         -- again -- the same defect one level down.

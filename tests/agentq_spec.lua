@@ -590,13 +590,14 @@ test('graph_info: files no spec claims are COUNTED by extension in the frontier,
     end
     local agent = require 'cartograph.agent'
     -- a tree of an unsupported language only: zero files parsed, and the frontier names what was there
-    local r1 = root_with({ ['a.agc'] = 'TC 1\n', ['b.agc'] = 'TC 2\n', ['sub/c.agc'] = 'TC 3\n', ['NOTES'] = 'x\n' })
+    -- (`.xyz`: an extension nothing claims. The original witness, `.agc`, is a TOKEN dialect since CART-1610 / 417cac2)
+    local r1 = root_with({ ['a.xyz'] = 'TC 1\n', ['b.xyz'] = 'TC 2\n', ['sub/c.xyz'] = 'TC 3\n', ['NOTES'] = 'x\n' })
     local d1 = ts.extract(r1); d1.root = r1
     store.ingest(d1)
     local g = agent.answer(store, 'graph_info', {}).graph
     eq(0, g.counts.files)
     eq(4, g.frontier.unclaimed_files)
-    eq({ { ext = 'agc', files = 3 }, { ext = '', files = 1 } }, g.frontier.unclaimed)
+    eq({ { ext = 'xyz', files = 3 }, { ext = '', files = 1 } }, g.frontier.unclaimed)
     vim.fn.delete(r1, 'rf')
     -- a claimed file is not counted; another root re-walks (the memo is per root)
     if parser_available('lua') then

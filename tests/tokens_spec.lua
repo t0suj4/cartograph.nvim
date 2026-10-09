@@ -316,3 +316,116 @@ test('ladder: discloses that its call count is not the whole structure', functio
         'the ladder says why its count understates the graph')
     vim.fn.delete(root, 'rf')
 end)
+
+test('tokens: agc labels by COLUMN, data vs code kinds, operands, includes (CART-1610)', function ()
+    local data, byid, edges = fixture({
+        ['MAIN.agc'] = '$A.agc\t\t\t# p. 1\n$B.agc\n',
+        ['A.agc'] = table.concat({
+            'BURNBABY\tTC\tPHASCHNG\t# BANKCALL in a comment names nothing',
+            '\t\tTC\tBANKCALL',
+            '\t\tCADR\tR60LEM',
+            '-1\t\tCA\tPRIO3',          -- a margin annotation, never a label
+            'P40SXT4\t\tEXTEND',
+            '\t\tTC\tINTPRET',
+            '\t\tVLOAD\tCLEAR',        -- CLEAR: the second PACKED opcode
+            '\t\t\tS40.2,3',           -- operand-only line; a label with a comma
+            '\t\tSTORE\tVEX,1',        -- index suffix, stripped only on a miss
+        }, '\n'),
+        ['B.agc'] = table.concat({
+            'BANKCALL\tDXCH\tBUF2',
+            'R60LEM\t\tCLEAR\tFLAG1',  -- CLEAR in the opcode column: vocabulary
+            'PRIO3\t\tOCT\t3000',
+            'VEX\t\tERASE\t+2',
+            'OPTY\t\t=\tCDUT',         -- the name is BEFORE the definer
+            'CDUT\t\tEQUALS\t35',
+            'S40.2,3\t\tCA\tA',
+            'INTPRET\t\tCA\tA',
+        }, '\n'),
+    })
+    eq('function', byid['A.agc::BURNBABY@0'].kind, 'an instruction label is code')
+    eq('var', byid['B.agc::PRIO3@2'].kind, 'a constant label is data')
+    eq('var', byid['B.agc::OPTY@4'].kind, '`X = Y` defines X, not Y')
+    for _, n in ipairs(data.nodes) do
+        ok(n.name ~= '-1', 'a margin annotation is not a def')
+        ok(not (n.file == 'A.agc' and n.name == 'BANKCALL'), 'a comment defines nothing')
+    end
+    eq(3, byid['A.agc::BURNBABY@0'].range['end'].line, 'a code label runs to the next one')
+    ok(edges['A.agc::BURNBABY@0>B.agc::BANKCALL@0[ref]'], 'cross-file TC target')
+    ok(edges['A.agc::BURNBABY@0>B.agc::R60LEM@1[ref]'], 'an address constant references')
+    ok(edges['A.agc::BURNBABY@0>B.agc::PRIO3@2[use]'], 'the annotated line stays in BURNBABY')
+    ok(edges['A.agc::P40SXT4@4>B.agc::S40.2,3@6[ref]'], 'a comma label binds whole')
+    ok(edges['A.agc::P40SXT4@4>B.agc::VEX@3[use]'], 'VEX,1 binds VEX')
+    ok(edges['B.agc::OPTY@4>B.agc::CDUT@5[use]'], 'an alias references its target')
+    ok(edges['MAIN.agc>A.agc[import]'] and edges['MAIN.agc>B.agc[import]'], '$FILE includes')
+    for _, c in ipairs(data.calls) do
+        ok(c.callee ~= 'CLEAR', 'a packed opcode is not an unresolved mention')
+        ok(c.callee ~= '+2' and c.callee ~= '3000', 'literals are not mentions')
+    end
+end)
+
+test('tokens: one provider rule for every host — choose() (CART-1608)', function ()
+    local root = tree { ['MAIN.agc'] = '$A.agc\n', ['A.agc'] = 'GO\t\tTC\tGO\n' }
+    local prov, files = tok.choose(root)
+    eq('tokens', prov, 'a pure AGC root opens through the token provider')
+    eq(2, #files, 'with every dialect file')
+    vim.fn.delete(root, 'rf')
+    local mixed = tree { ['a.lua'] = 'return 1\n', ['x.agc'] = 'GO\t\tTC\tGO\n' }
+    local p2, f2, nleft, tsfiles = tok.choose(mixed)
+    eq('treesitter', p2, 'a mixed root opens as tree-sitter')
+    eq(nil, f2)
+    eq(1, nleft, 'and counts the dialect files it leaves out')
+    eq(1, #tsfiles, 'handing back the walk it already did')
+    vim.fn.delete(mixed, 'rf')
+end)
+
+test('tokens: agc aliases resolve THROUGH, offsets do not, a bare EQUALS names the next word', function ()
+    local _, byid, edges = fixture({
+        ['A.agc'] = table.concat({
+            'CDUT\t\tERASE',
+            'OPTY\t\t=\tCDUT',              -- an alias
+            'OPTZ\t\tEQUALS\tOPTY',         -- an alias of an alias
+            'OPTX\t\tEQUALS\tCDUT\t+1',     -- arithmetic: NOT an alias
+            'USER\t\tCA\tOPTZ',
+            '\t\tCA\tOPTX',
+            '\t\tTCF\tUSER',
+            'DNLIST\t\tEQUALS',             -- bare: the next word, unlabelled
+            '\t\tDNPTR\tCDUT',
+            'NEXTW\t\tEQUALS',              -- bare: the next word HAS a label
+            'TABLE\t\tCADR\tUSER',
+        }, '\n'),
+    })
+    ok(edges['A.agc::USER@4>A.agc::OPTZ@2[use]'], 'the use of the alias itself stays')
+    local through = edges['A.agc::USER@4>A.agc::CDUT@0[use]']
+    ok(through and through.inferred and through.via == 'A.agc::OPTZ@2', 'and reaches the end of the chain, ~, saying via what')
+    ok(edges['A.agc::USER@4>A.agc::OPTX@3[use]'], 'an offset alias is used')
+    ok(edges['A.agc::OPTX@3>A.agc::CDUT@0[use]'] and not edges['A.agc::OPTX@3>A.agc::CDUT@0[use]'].via,
+        'and references its base, without resolving through')
+    ok(edges['A.agc::DNLIST@7>A.agc::CDUT@0[use]'], 'a bare EQUALS owns the unlabelled word after it')
+    ok(byid['A.agc::NEXTW@9'].agc_alias, 'a bare EQUALS before a label is an alias of it')
+    ok(edges['A.agc::TABLE@10>A.agc::USER@4[ref]'], "a table row is its table's reference")
+end)
+
+test('tokens: agc code falls through to the next label unless it jumps away', function ()
+    local _, _, edges = fixture({
+        ['A.agc'] = table.concat({
+            'ONE\t\tCA\tTWO',
+            'TWO\t\tTC\tBANKCALL',
+            '\t\tCADR\tONE',            -- a parameter word, not the last instruction
+            'THREE\t\tTCF\tONE',
+            'FOUR\t\tTC\tQ',            -- return
+            'FIVE\t\tTC\tINTPRET',
+            '\t\tDLOAD\tGOTO',          -- a packed GOTO
+            '\t\t\tONE',
+            'SIX\t\tCA\tONE',
+            'BANKCALL\tTC\tQ',
+        }, '\n'),
+    })
+    local f = edges['A.agc::ONE@0>A.agc::TWO@1[ref]']
+    ok(f and f.inferred, 'ONE runs into TWO (and it also names it: one edge, not two)')
+    local t = edges['A.agc::TWO@1>A.agc::THREE@3[ref]']
+    ok(t and t.fall and t.inferred, 'TC returns past its parameter word and falls through, ~')
+    ok(not edges['A.agc::THREE@3>A.agc::FOUR@4[ref]'], 'TCF does not fall through')
+    ok(not edges['A.agc::FOUR@4>A.agc::FIVE@5[ref]'], 'TC Q returns')
+    ok(not edges['A.agc::FIVE@5>A.agc::SIX@8[ref]'], 'a packed GOTO does not fall through')
+    ok(edges['A.agc::SIX@8>A.agc::BANKCALL@9[ref]'].fall, 'SIX falls into BANKCALL')
+end)

@@ -56,6 +56,40 @@ M.DIALECTS = {
         ci = false,
         ps = true, -- structurally different: /name … def, brace procs
     },
+    -- AGC assembly (yaYUL, the Apollo Guidance Computer: Comanche/Luminary).
+    -- LINE-oriented and POSITIONAL, unlike the two above: a token's field is
+    -- its visual column (8-wide tabs), not its order — label at column 0,
+    -- opcode before column 24 (16, or 15 for a `-GENADR`), operands from 24.
+    -- Measured on apollo-11: 79652 of 79943 code lines sit exactly there; the
+    -- rest are margin annotations (`+3`, `-21D`) and labels that push the
+    -- opcode left (`OCT6200 OCT`). `$FILE.agc` at column 0 is an include.
+    -- One assembly is ONE global symbol table (two passes, duplicates an
+    -- error), so a cross-file reference is normal, not ambiguity.
+    agc = {
+        exts = { agc = true },
+        ci = false,
+        agc = true,
+        -- SPEC (a language fact, not policy): the pseudo-ops whose label names
+        -- DATA — a constant, an address word, an erasable cell, an alias.
+        -- Every other labelled line labels an instruction: a code entry.
+        data_ops = {
+            ['='] = true, EQUALS = true, ERASE = true,
+            DEC = true, ['DEC*'] = true, ['2DEC'] = true, ['2DEC*'] = true,
+            OCT = true, OCTAL = true, ['2OCT'] = true,
+            ADRES = true, REMADR = true, GENADR = true, ['-GENADR'] = true,
+            CADR = true, ['-CADR'] = true, ['2CADR'] = true, ['-2CADR'] = true,
+            ECADR = true, FCADR = true, ['2FCADR'] = true, ['2BCADR'] = true,
+            BBCON = true, ['BBCON*'] = true, ['-1DNADR'] = true,
+            ['1DNADR'] = true, ['2DNADR'] = true, ['3DNADR'] = true,
+            ['4DNADR'] = true, ['5DNADR'] = true, ['6DNADR'] = true,
+            DNCHAN = true, DNPTR = true, ['-DNCHAN'] = true, ['-DNPTR'] = true,
+            MM = true, VN = true, NV = true, NOUN = true,
+        },
+        -- SPEC: the instructions after which control never reaches the next word
+        -- (basic TCF; interpretive GOTO, RVQ, RETURN). `TC Q` returns too — Q
+        -- holds the return address. Anything else FALLS THROUGH to the next label.
+        jumps = { TCF = true, GOTO = true, RVQ = true, RETURN = true },
+    },
 }
 
 M.ext_dialect = {}
@@ -78,6 +112,20 @@ end
 --- sets, and ours inherits that walk's exclusions (vendored dirs, the
 --- config.exclude names, the symlink rules) instead of rolling its own.
 M.dialect_of = dialect_of
+
+--- THE PROVIDER FOR A ROOT — one rule for every host (CART-1608). A root whose
+--- walk finds dialect files and NO tree-sitter files opens through this
+--- provider; a MIXED root opens as tree-sitter and leaves the dialect files out
+--- (the caller discloses how many). The rule used to live only in the editor
+--- open (init.lua), so mcpserve and cache.graph folded a pure Forth /
+--- PostScript / AGC root to an EMPTY tree-sitter graph and served "0 nodes".
+--- -> 'tokens', tokfiles | 'treesitter', nil, n_dialect_files_left_out, tsfiles
+--- (tsfiles: the walk's tree-sitter list, so a caller need not walk twice)
+function M.choose(root, subdirs)
+    local tsfiles, _, tokfiles = require('cartograph.providers.treesitter').list_files(root, subdirs)
+    if #tokfiles > 0 and #tsfiles == 0 then return 'tokens', tokfiles end
+    return 'treesitter', nil, #tokfiles, tsfiles
+end
 
 -- ── tokenizers ─────────────────────────────────────────────────────────
 -- Both return { {t=, l=, c=}, ... } (0-based line, byte col). Comments
@@ -167,6 +215,65 @@ local function parse_effect(text)
         eff.ins, eff.outs = ins, outs
     end
     return eff
+end
+
+-- AGC: one record per code line, fields by VISUAL column (see DIALECTS.agc).
+-- { l, label = tok?, op = tok?, args = { tok, ... }, inc = path? }
+-- tok = { t, c, col }: `c` is the byte offset in the raw line (what a range
+-- points at); the field decision uses `col`, the tab-expanded column.
+local function agc_lines(src)
+    local out, l = {}, 0
+    for line in (src .. '\n'):gmatch('(.-)\n') do
+        local hash = line:find('#', 1, true)
+        local code = hash and line:sub(1, hash - 1) or line
+        if code:sub(1, 1) == '$' then
+            local path = code:match('^%$(%S+)')
+            if path then out[#out + 1] = { l = l, inc = path, c = 0 } end
+        elseif code:find('%S') then
+            local toks, col, i = {}, 0, 1
+            while i <= #code do
+                local ch = code:sub(i, i)
+                if ch == '\t' then col = col + 8 - col % 8; i = i + 1
+                elseif ch == ' ' or ch == '\r' then col = col + 1; i = i + 1
+                else
+                    local s, e = code:find('^[^ \t\r]+', i)
+                    toks[#toks + 1] = { t = code:sub(s, e), c = s - 1, col = col }
+                    col = col + (e - s + 1)
+                    i = e + 1
+                end
+            end
+            local rec, k = { l = l, args = {} }, 1
+            -- margin annotations: a relative location (`+3`, `-21D`) left of the opcode,
+            -- at ANY margin column including 0 (`-1  ADS  ADDRWD`): never a label
+            if toks[1] and toks[1].col == 0 and not toks[1].t:match('^[+-]%d+D?$') then rec.label = toks[1]; k = 2 end
+            while toks[k] and toks[k].col < 15 and toks[k].t:match('^[+-]%d+D?$') do k = k + 1 end
+            if toks[k] and toks[k].col < 24 then rec.op = toks[k]; k = k + 1
+            end -- else operand column only: agc_ops decides (`S2GETUM  GETUM`)
+            for j = k, #toks do rec.args[#rec.args + 1] = toks[j] end
+            out[#out + 1] = rec
+        end
+        l = l + 1
+    end
+    return out
+end
+
+-- an operand token that names nothing: numbers, relative locations, scale
+-- factors (`B-3`, `E-2`, `B+1*`), and the assembler's own `$$/P40` tags
+local function agc_literal(t)
+    return t:match('^[+-]?%d') or t:match('^[+-]?%.%d') or t:match('^[+-]$')
+        or t:match('^[BE][+-]?%d+%*?$') or t:sub(1, 1) == '$'
+end
+
+-- does control run off the end of a code label's body into the next label?
+-- `last` is the body's last INSTRUCTION record (nil: the label holds none)
+local function agc_falls(dialect, last)
+    if not last then return true end
+    if dialect.jumps[last.op.t] then return false end
+    if last.op.t == 'TC' and last.args[1] and last.args[1].t == 'Q' then return false end
+    for _, a in ipairs(last.args) do -- a packed second interpretive opcode (`DLOAD GOTO`)
+        if dialect.jumps[a.t] then return false end
+    end
+    return true
 end
 
 local function ps_tokens(src)
@@ -439,6 +546,9 @@ function M.extract(root, opts)
         return node
     end
 
+    local agc_ops, agc_pending = {}, {} -- AGC opcode vocabulary (derived) and held operands
+    local agc_fall = {} -- AGC code labels that run off their end into the next: { pf, from, to, l, c }
+
     for _, file in ipairs(files) do
         local fd = io.open(abs(file), 'r')
         local src = fd and fd:read('a')
@@ -455,7 +565,65 @@ function M.extract(root, opts)
             local dialect = M.DIALECTS[dname]
             local pf = perfile[file]
             pf.dialect = dialect
-            if dialect.ps then
+            if dialect.agc then
+                -- ── AGC: column-0 labels; a code label's range runs to the next ──
+                -- Operands are HELD (agc_pending), not mentioned yet: whether `CLEAR`
+                -- in `VLOAD CLEAR` is an operand or the second packed interpretive
+                -- opcode needs the whole corpus's opcode vocabulary and label roster.
+                local open      -- the code label whose range is open
+                local owner     -- the data label whose unlabelled data lines follow it (a table's rows)
+                local bare      -- a bare `X EQUALS`: X is the address of the NEXT word
+                local last_ins  -- the last INSTRUCTION in open's body (a parameter word is data)
+                for _, r in ipairs(agc_lines(src)) do
+                    if r.inc then
+                        pf.imports[#pf.imports + 1] = { path = r.inc, l = r.l, c = r.c }
+                    else
+                        local op = r.op and r.op.t
+                        if op then agc_ops[op] = true end
+                        local isdata = op and dialect.data_ops[op]
+                        local node
+                        if r.label then
+                            if bare then
+                                -- the next word HAS a label: the bare EQUALS is an alias of it
+                                bare.agc_alias = true
+                                agc_pending[#agc_pending + 1] = { pf = pf, name = r.label.t, l = r.l,
+                                    c = r.label.c, from = bare.id, alias = true }
+                            end
+                            local kind = isdata and 'var' or 'function'
+                            node = add_def(file, r.label.t, kind, r.l, r.label.c, nil, dialect)
+                            if kind == 'function' then
+                                if open then
+                                    open.range['end'].line = math.max(open.order, r.l - 1)
+                                    if agc_falls(dialect, last_ins) then
+                                        agc_fall[#agc_fall + 1] = { pf = pf, from = open, to = node,
+                                            l = r.l, c = r.label.c }
+                                    end
+                                end
+                                open, owner, last_ins = node, nil, nil
+                            else
+                                owner = node
+                            end
+                        end
+                        bare = (node and node.kind == 'var' and (op == 'EQUALS' or op == '=')
+                            and #r.args == 0) and node or nil
+                        if op and not isdata then last_ins = r; owner = nil end -- an instruction ends a data run
+                        -- `X = Y` / `X EQUALS Y` with ONE symbolic operand is an ALIAS: the assembler
+                        -- gives X Y's address. `X = Y +2` is address ARITHMETIC — X is not Y.
+                        local alias = node and node.kind == 'var' and (op == 'EQUALS' or op == '=')
+                            and #r.args == 1 and not agc_literal(r.args[1].t)
+                        if alias then node.agc_alias = true end
+                        -- a data line's operands are its own label's, or its table's (`X ADRES Y`)
+                        local from = owner or open
+                        for _, a in ipairs(r.args) do
+                            if not agc_literal(a.t) then
+                                agc_pending[#agc_pending + 1] = { pf = pf, name = a.t, l = r.l,
+                                    c = a.c, from = from and from.id, alias = alias or nil }
+                            end
+                        end
+                    end
+                end
+                if open then open.range['end'].line = math.max(open.order, select(2, src:gsub('\n', '')) - 1) end
+            elseif dialect.ps then
                 -- ── PostScript: /name {…} def | /name … def ──
                 local toks = ps_tokens(src)
                 local i, ndef = 1, nil
@@ -631,6 +799,23 @@ function M.extract(root, opts)
         end
     end
 
+    -- ── AGC operands -> mentions, now that the corpus is known ──
+    -- An operand that is an OPCODE somewhere in the corpus and a label nowhere is
+    -- the second packed interpretive opcode (`VLOAD CLEAR`), not a reference:
+    -- the vocabulary is DERIVED from the opcode column, never a hand list. An
+    -- index suffix (`VEX,1`) is stripped only when the exact name misses, so a
+    -- label spelled with a comma (`S40.2,3`) still binds whole.
+    for _, a in ipairs(agc_pending) do
+        local name = a.name
+        if not roster[name] then
+            local base = name:match('^(.-),[12]$')
+            if base and roster[base] then name = base end
+        end
+        if roster[name] or not agc_ops[name] then
+            a.pf.mentions[#a.pf.mentions + 1] = { name = name, l = a.l, c = a.c, from = a.from, alias = a.alias }
+        end
+    end
+
     -- ── imports (Forth include/require/fload) ──
     local impEdge = {}
     local imported = {} -- files with an incoming import (root detection)
@@ -756,7 +941,10 @@ function M.extract(root, opts)
     -- unique elsewhere = ~ ; several files = a candidate set, refused.
     local refEdge, regEdge = {}, {}
     local unres, ambig = {}, {} -- (file:name) aggregation
+    local alias_to, via_alias = {}, {} -- AGC: alias id -> the node its operand bound; mentions bound to an alias
     local function emit(from, node, m, inferred, file)
+        if m.alias and from then alias_to[from] = node end
+        if node.agc_alias then via_alias[#via_alias + 1] = { from = from, node = node, m = m, file = file } end
         local kind = node.kind == 'var' and 'use' or 'ref'
         local src_id = from or file
         local ek = src_id .. '\31' .. node.id .. '\31' .. kind
@@ -777,6 +965,7 @@ function M.extract(root, opts)
             e.at[#e.at + 1] = { start = { line = m.l, char = m.c },
                 ['end'] = { line = m.l, char = m.c + #m.name } }
         end
+        return e
     end
     for _, file in ipairs(files) do
         local pf = perfile[file]
@@ -851,6 +1040,29 @@ function M.extract(root, opts)
                 u.n = u.n + 1
             end
         end
+    end
+
+    -- ── AGC: resolve THROUGH aliases, then the fall-through edges ──
+    -- An alias is its own node (it is a real name with a real definition site), and a
+    -- use of it ALSO reaches what it names: the assembler substitutes the address, so
+    -- "who uses CDUT" must include every `OPTY`. Chains are followed (an alias of an
+    -- alias); a cycle or an unbound operand stops the walk with no edge. Both kinds of
+    -- edge are ~ — derived, not read off one token — and carry what derived them.
+    local function final(n)
+        local seen = {}
+        while n and n.agc_alias and not seen[n] do seen[n] = true; n = alias_to[n.id] end
+        return n and not n.agc_alias and n or nil
+    end
+    for _, v in ipairs(via_alias) do
+        local t = final(v.node)
+        if t and t.id ~= v.from then
+            local e = emit(v.from, t, { name = v.m.name, l = v.m.l, c = v.m.c }, true, v.file)
+            if e.inferred then e.via = e.via or v.node.id end
+        end
+    end
+    for _, f in ipairs(agc_fall) do
+        local e = emit(f.from.id, f.to, { name = f.to.name, l = f.l, c = f.c }, true, f.from.file)
+        if e.inferred then e.fall = true end
     end
 
     -- ── the checker pass: derive arities, grade declared contracts ──

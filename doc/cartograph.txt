@@ -1439,7 +1439,15 @@ the non-inert configuration belongs.
                 through tree-sitter and says how many dialect files it
                 left out: the two providers promise different things
                 about calls, so they are not merged into one graph.
-                Saving a dialect file does not re-extract it.
+                Saving a dialect file does not re-extract it. AGC
+                (Apollo Guidance Computer assembly, .agc) is a dialect
+                too: positional, so no grammar is needed — column-0
+                labels, opcode before column 24, `$FILE.agc` includes.
+                An alias resolves through (a ~ edge marked `via`), and
+                code falls into the next label unless it jumps away (a
+                ~ edge marked `fall`).
+                The editor, mcpserve and cache.graph choose a root's
+                provider by one rule (tokens.choose).
   clangd        an ORACLE over the cpp skeleton: call edges proven via
                 callHierarchy, only answered functions upgraded.
 

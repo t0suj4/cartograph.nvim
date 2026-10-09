@@ -357,8 +357,9 @@ function M.open(dump_path, opts)
             -- (capabilities.calls='aggregated'), so folding its files into a
             -- tree-sitter graph would smear that claim over files it isn't true
             -- of. One root, one provider identity.
-            local tsfiles, _, tokfiles = ts.list_files(target, opts and opts.subdirs)
-            if #tokfiles > 0 and #tsfiles == 0 then
+            local prov, tokfiles, nleft, tsfiles = require('cartograph.providers.tokens')
+                .choose(target, opts and opts.subdirs)
+            if prov == 'tokens' then
                 local data2 = require('cartograph.providers.tokens')
                     .extract(target, { files = tokfiles })
                 require('cartograph.cache').save_bg(data2)
@@ -371,12 +372,12 @@ function M.open(dump_path, opts)
             -- a MIXED root opens as tree-sitter; the dialect files stay out
             -- rather than ride in under a claim that doesn't hold for them.
             -- Disclosed, never silent.
-            if #tokfiles > 0 then
-                vim.notify(('cartograph: %d forth/postscript file(s) are NOT in'
+            if nleft > 0 then
+                vim.notify(('cartograph: %d stack-language / AGC file(s) are NOT in'
                     .. ' this graph — a mixed root opens through tree-sitter, and'
                     .. ' the two providers make different promises about calls.'
                     .. ' Open that subtree on its own to browse them')
-                    :format(#tokfiles), vim.log.levels.WARN)
+                    :format(nleft), vim.log.levels.WARN)
             end
             local files = not (opts and opts.subdirs) and cfg.parallel ~= false
                 and tsfiles or {}
