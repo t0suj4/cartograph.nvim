@@ -926,6 +926,14 @@ local function v_graph_info(store)
                 table.concat(parts, ' · '), require('cartograph.boundary').DEPTH),
             evidence = { profile = pd.name, boundaries = pd.boundaries } }
     end
+    -- (and when this open REINDEXED by boundary — boundary phase 2, CART-2132 — one info line says how much it redid)
+    local br = store.data and store.data.boundary_reindex
+    if type(br) == 'table' and (br.files or 0) > 0 then
+        notes = notes or {}
+        notes[#notes + 1] = { kind = 'boundary-reindex', premise = 'cache',
+            why = ('the boundaries changed since this graph was cached: this open re-extracted the %d file(s) whose boundary now gives them another profile, and took the rest from the cache'):format(br.files),
+            evidence = { files = br.files } }
+    end
     if #pd.below > 0 then
         local parts, profs = {}, {}
         for i, r in ipairs(pd.below) do

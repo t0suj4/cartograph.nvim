@@ -2451,8 +2451,13 @@ local function read_manifest(root)
         -- resolution is stale ([[cartograph-repo-shapes]] stamping gap). A mismatch
         -- = a clean cache miss → cold re-extract. Profileless roots: nil == nil.
         local cur_prof, cur_stamp, cur_bounds = profile_id(nroot)
+        -- (a POLYGLOT root on both sides whose boundaries changed is not a whole miss: boundary phase 2, CART-2132 — the
+        -- files whose profile changed re-extract warm. The stale manifest rides as a THIRD value, only after every other
+        -- gate below passed; a non-nil FIRST value still means "fully valid" to every caller)
+        local rebound = false
         if m.profile ~= cur_prof or m.profile_stamp ~= cur_stamp or m.boundaries ~= cur_bounds then
-            return nil, dir
+            if not (m.boundaries and cur_bounds and type(m.profiles) == 'table') then return nil, dir end
+            rebound = true
         end
         -- ECOSYSTEM IDENTITY, same gate for the same reason: package-layout rules
         -- (identity, manifest name, precedence) shape resolution too. An OLD
@@ -2470,6 +2475,7 @@ local function read_manifest(root)
             local recorded = type(m.lua_dialect) == 'table' and m.lua_dialect.version or nil
             if recorded ~= (ld.resolve(nroot)) then return nil, dir end
         end
+        if rebound then return nil, dir, m end
         return m, dir
     end
     return nil, dir
@@ -2906,7 +2912,8 @@ function M.save(data, dirty)
         for f in pairs(data.stamps) do want[f] = true end
     end
     -- sizes for untouched shards carry over from the previous manifest
-    local old = dirty and read_manifest(data.root) or nil
+    local old = dirty and (read_manifest(data.root) or read_decoded(M.path(data.root) .. '/manifest.bin')) or nil
+    if type(old) ~= 'table' then old = nil end
     local sizes = {}
     for f in pairs(data.stamps) do
         sizes[f] = old and old.sizes and old.sizes[f] or nil
@@ -3087,9 +3094,10 @@ end
 --- Extraction is a pure function of file content, so the repair is
 --- exact. Only a bad MANIFEST misses the whole cache.
 --- Returns (data, bad) or nil.
-function M.load(root)
+function M.load(root, m_in)
     if require('cartograph.config').cache == false then return nil end
-    local m, dir = read_manifest(root)
+    local m, dir
+    if m_in then m, dir = m_in, (M.path(root)) else m, dir = read_manifest(root) end
     if not m then return nil end
     local data = empty_data(m)
     local files, bad = {}, {}
@@ -3117,9 +3125,10 @@ end
 --- is no manifest. on_chunk(data, done, total) fires as shards land (data
 --- grows in place); on_done(data, bad) fires once at the end. Deterministic:
 --- same sorted concat as M.load, just spread across ticks.
-function M.load_async(root, on_chunk, on_done)
+function M.load_async(root, on_chunk, on_done, m_in)
     if require('cartograph.config').cache == false then return nil end
-    local m, dir = read_manifest(root)
+    local m, dir
+    if m_in then m, dir = m_in, (M.path(root)) else m, dir = read_manifest(root) end
     if not m then return nil end
     local data = empty_data(m)
     local files, bad = {}, {}
@@ -3187,8 +3196,65 @@ end
 -- so past the break-even (≈ total/workers) we step aside WITHOUT reading a
 -- shard. note is nil for "no cache" (silent cold) and a string for a
 -- deliberate step-aside (diff unavailable / too many changed).
+-- ★ BOUNDARY PHASE 2 (CART-2132, user-approved 2026-11-17): THE BOUNDARY IS THE REINDEX UNIT. A polyglot root whose
+-- boundaries changed — a profile's stamp moved, a marker added or removed below, a file now under another boundary — was a
+-- WHOLE-ROOT cold miss, though a file's extraction depends only on the profile its own boundary gives it (measured: a
+-- second boundary switching lua-factorio <-> nvim moved 0 of the first boundary's 22 rows). The rule is per FILE, which
+-- covers every case at once: a file re-extracts iff the (runtime, stamp) its boundary gives it differs between the
+-- manifest's boundaries and today's. Those files join the warm diff BEFORE the warm limit (a big boundary falls to cold
+-- honestly); everything else stays cached, and relink runs over the whole graph as on any splice. A trivial <-> polyglot
+-- flip, or any other gate (VERSION, engine, ecosystem, dialect), is still a whole miss. -> plan | nil
+local function rebound_plan(m, root)
+    local bnd = require 'cartograph.boundary'
+    local ts = require 'cartograph.providers.treesitter'
+    local pmod = require 'cartograph.spec.profile'
+    local _, nroot = M.path(root)
+    local newB = bnd.detect(nroot)
+    if newB.trivial then return nil end
+    local oldB = bnd.from_data(m.profiles)
+    if not oldB then return nil end
+    local oldst = {}
+    for part in tostring(m.profile_stamp or ''):gmatch('[^|]+') do
+        local rt, st = part:match('^(.-):(.*)$')
+        if rt then oldst[rt] = st end
+    end
+    local files, stampof = {}, {}
+    local function cur_stamp(rt)
+        if stampof[rt] == nil then stampof[rt] = tostring(pmod.stamp_of(rt)) end
+        return stampof[rt]
+    end
+    for f in pairs(m.stamps) do
+        local lang = ts.lang_of(f)
+        if lang then
+            local o, n = bnd.resolve(oldB, f, lang), bnd.resolve(newB, f, lang)
+            if o ~= n or (n and oldst[o] ~= cur_stamp(n)) then files[#files + 1] = f end
+        end
+    end
+    table.sort(files)
+    return { B = newB, files = files, was = m.boundaries }
+end
+M._rebound_plan = rebound_plan
+-- the manifest a WARM open may build on: a valid one, or a stale polyglot one with its rebound plan -> m, plan | nil
+local function warm_manifest(root)
+    local m, _, stale = read_manifest(root)
+    if m then return m, nil end
+    if not stale then return nil end
+    local plan = rebound_plan(stale, root)
+    if not plan then return nil end
+    return stale, plan
+end
+-- put the boundaries in force on a warm-loaded graph BEFORE the splice re-extracts: the re-extracted files and the
+-- relink read data.profiles, and the save derives the new manifest identity from it (CART-2132)
+local function apply_rebound(data, plan)
+    if not plan then return end
+    local bnd = require 'cartograph.boundary'
+    data.profiles = bnd.to_data(plan.B)
+    data.profile = bnd.summary(plan.B)
+    data.boundary_reindex = { files = #plan.files }
+end
+
 local function warm_decision(root)
-    local m = read_manifest(root)
+    local m, plan = warm_manifest(root)
     if not m then return nil end
     local src = require 'cartograph.source'
     local p = src.provider(m)
@@ -3197,6 +3263,12 @@ local function warm_decision(root)
     local changed, deleted = p.diff(m)
     if not changed then
         return nil, 'diff unavailable (' .. tostring(deleted) .. ') — cold'
+    end
+    if plan and #plan.files > 0 then
+        local seen = {}
+        for _, f in ipairs(changed) do seen[f] = true end
+        for _, f in ipairs(plan.files) do if not seen[f] then changed[#changed + 1] = f end end
+        table.sort(changed)
     end
     local cfg = require 'cartograph.config'
     local total = vim.tbl_count(m.stamps)
@@ -3211,7 +3283,7 @@ local function warm_decision(root)
                 .. ' is faster, going parallel'):format(#changed, limit)
         end
     end
-    return m, changed, deleted
+    return m, changed, deleted, plan
 end
 
 -- Bring a freshly-loaded warm graph up to date: fold corrupted shards into
@@ -3231,6 +3303,19 @@ local function finalize_warm(data, bad, changed, deleted, total, tag)
         return ('%s — %d files unchanged'):format(tag, total)
     end
     local stats = require('cartograph.refresh').splice(data, changed, deleted)
+    -- (a rebound graph: the manifest's MINTED externals came back for the old boundaries — `node::JSON.stringify` minted
+    -- for a boundary that is gone. A cold extract mints only what a call resolves to, so after the splice a minted
+    -- external nothing references is the old boundaries' leftover, CART-2132)
+    if data.boundary_reindex then
+        local refd = {}
+        for _, c in ipairs(data.calls) do if c.to then refd[c.to] = true end end
+        for _, e in ipairs(data.edges) do refd[e.to] = true; refd[e.from] = true end
+        local kept = {}
+        for _, n in ipairs(data.nodes) do
+            if not (n.external and n.order == -1 and not refd[n.id]) then kept[#kept + 1] = n end
+        end
+        data.nodes = kept
+    end
     M.save(data, stats.dirty)
     return ('%s — %d re-extracted, %d deleted, %d shards rewritten, rest'
         .. ' untouched%s'):format(tag, #changed, #deleted, #(stats.dirty or {}),
@@ -3244,7 +3329,7 @@ end
 --- large corpus prefer M.open_async (init picks per warm_streamable).
 function M.open(root)
     if require('cartograph.config').cache == false then return nil end
-    local m, changed, deleted = warm_decision(root)
+    local m, changed, deleted, plan = warm_decision(root)
     if not m then return nil, changed end -- changed carries the note (or nil)
     -- a FULL open must never consume a thin (index-only) cache: it has no call
     -- graph, so finish() would serve a complete-looking graph with 0 calls. Treat
@@ -3252,10 +3337,12 @@ function M.open(root)
     if m.index_only then return nil end
     -- committed to warm: NOW read the shards. Corrupted ones cost exactly
     -- their own file — they join the changed set and re-extract.
-    local data, bad = M.load(root)
+    local data, bad = M.load(root, m)
     if not data then return nil end
+    apply_rebound(data, plan)
     local note = finalize_warm(data, bad, changed, deleted,
-        vim.tbl_count(m.stamps), 'warm open')
+        vim.tbl_count(m.stamps), plan and ('warm open (boundaries changed: %d file(s) under a new profile)')
+            :format(#plan.files) or 'warm open')
     return data, note
 end
 
@@ -3305,7 +3392,7 @@ function M.warm_streamable(root)
     if require('cartograph.config').cache == false then return false end
     local cfg = require 'cartograph.config'
     if cfg.parallel == false then return false end
-    local m = read_manifest(root)
+    local m = warm_manifest(root)
     if not m then return false end
     if m.index_only then return false end -- a thin cache never drives a full streamed open
     if not (m.provider == 'treesitter' or not m.provider) then return false end
@@ -3321,13 +3408,15 @@ end
 --- (async in flight), or (false, note) when the caller should go cold.
 function M.open_async(root, cb)
     if require('cartograph.config').cache == false then return false end
-    local m, changed, deleted = warm_decision(root)
+    local m, changed, deleted, plan = warm_decision(root)
     if not m then return false, changed end
     local total = vim.tbl_count(m.stamps)
     local files = M.load_async(root, cb.on_chunk, function (data, bad)
+        apply_rebound(data, plan)
         cb.on_done(data, finalize_warm(data, bad, changed, deleted, total,
-            'warm open (streamed)'))
-    end)
+            plan and ('warm open (streamed; boundaries changed: %d file(s) under a new profile)'):format(#plan.files)
+                or 'warm open (streamed)'))
+    end, m)
     if not files then return false end
     if cb.on_stub then cb.on_stub(files) end
     return true
