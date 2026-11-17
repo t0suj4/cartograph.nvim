@@ -102,9 +102,69 @@ local function compiles(text, lang, prof, root)
 end
 -- the identifiers in `text` spelled with a word the profile's language VERSION reserves (`spec.reserved_uses`, CART-1012)
 -- -> { version, n, words, unknown? } | nil (the language's spec cannot say)
+-- ★ THE FALLBACK FOR AN UNKNOWN VERSION (CART-1016, the user's ruling 2026-11-17: "build only the fallback form for
+-- unknown versions"). A language with no per-version reserved-word facts (every language but Lua, CART-1012) has its
+-- version unknown by construction; then — and only then — the GRAMMAR's own keyword tokens stand in, and the result is
+-- marked APPROXIMATE. tree-sitter's symbol table lists every anonymous token: the word-shaped ones are the grammar's
+-- keywords. It OVER-approximates (python's soft `match`, contextual keywords in js), so it never FAILs an edit: the
+-- version ruling stands — an unknown version is SAID (no-claim), never guessed into a refusal. Single-character tokens
+-- and `_` are dropped: bash's test operators (`a`, `e`) and the wildcard are no keywords anyone renames to.
+local GKW = {}
+function M.grammar_keywords(lang)
+    local got = GKW[lang]
+    if got ~= nil then return got or nil end
+    local ok, info = pcall(vim.treesitter.language.inspect, lang)
+    local set = false
+    if ok and type(info) == 'table' and type(info.symbols) == 'table' then
+        set = {}
+        for k, named in pairs(info.symbols) do
+            local w = type(k) == 'string' and named == false and k:match('^"([%a_][%w_]*)"$')
+            if w and #w > 1 then set[w] = true end
+        end
+        if next(set) == nil then set = false end
+    end
+    GKW[lang] = set
+    return set or nil
+end
+-- (a named LEAF spelled like a keyword is a name the code chose; a string's or a comment's text is not)
+local NOT_A_NAME = { 'string', 'comment', 'content', 'escape', 'char', 'heredoc', 'regex' }
+function M.grammar_reserved_uses(text, lang)
+    local kw = M.grammar_keywords(lang)
+    if not kw then return nil end
+    local okp, parser = pcall(vim.treesitter.get_string_parser, text, lang)
+    if not okp or not parser then return nil end
+    local tree = parser:parse()[1]
+    local out = { n = 0, words = {}, approximate = true,
+        unknown = ('the %s version is unknown, so this is the grammar\'s keyword list (APPROXIMATE: it over-approximates '
+            .. 'what any one version reserves)'):format(lang) }
+    local seen = {}
+    local function walk(nd)
+        local cc = nd:child_count()
+        if cc == 0 then
+            if nd:named() then
+                local t = nd:type()
+                for _, x in ipairs(NOT_A_NAME) do if t:find(x, 1, true) then return end end
+                local w = vim.treesitter.get_node_text(nd, text)
+                if kw[w] then
+                    out.n = out.n + 1
+                    if not seen[w] then seen[w] = true; out.words[#out.words + 1] = w end
+                end
+            end
+            return
+        end
+        for i = 0, cc - 1 do walk(nd:child(i)) end
+    end
+    walk(tree:root())
+    table.sort(out.words)
+    return out
+end
 local function reserved_uses(text, lang, prof)
     local oks, spec = pcall(require, 'cartograph.spec.' .. lang)
-    if not (oks and type(spec) == 'table' and spec.reserved_uses) then return nil end
+    if not (oks and type(spec) == 'table' and spec.reserved_uses) then
+        -- (no per-version facts for this language: its version is unknown — the grammar fallback, approximate)
+        local okg, g = pcall(M.grammar_reserved_uses, text, lang)
+        return okg and g or nil
+    end
     local ok, r = pcall(spec.reserved_uses, text, prof)
     return ok and r or nil
 end
@@ -174,7 +234,11 @@ M.GUARDS.parses = function (store, _, before, after)
                         local rb = ra and ra.n > 0 and pre and reserved_uses(pre, lang, prof) or nil
                         if ra and ra.n > (rb and rb.n or 0) then
                             local ws = '`' .. table.concat(ra.words, '`, `') .. '`'
-                            if ra.unknown then
+                            if ra.approximate then
+                                rows[#rows + 1] = { verdict = M.NO_CLAIM, file = rel, approximate = true,
+                                    why = ('the edited file uses %s as an identifier, spelled like a keyword of the %s '
+                                        .. 'grammar — %s (CART-1016)'):format(ws, lang, ra.unknown) }
+                            elseif ra.unknown then
                                 rows[#rows + 1] = { verdict = M.NO_CLAIM, file = rel,
                                     why = ('the edited file parses and compiles, but uses %s as an identifier — reserved '
                                         .. 'in some %s versions and not others, and %s'):format(ws, lang, ra.unknown) }
