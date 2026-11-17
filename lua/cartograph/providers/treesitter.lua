@@ -13140,4 +13140,19 @@ function M.relink(data, touched, opts)
     return unpack(r, 2, table.maxn(r))
 end
 
+-- ★ AN EXTRACTION RUNS THE COLLECTOR AT A PAUSE OF 110 (CART-2134, the solve's rule, flowtype's build): LuaJIT never
+-- returns its arena, so an extraction's GARBAGE peak becomes the process's floor for everything after it — the solve, the
+-- MCP host's whole life. Scoped (the caller's pause comes back, error or not); opts.gcpause = false keeps the caller's.
+-- The graph is the same by construction (the collector frees nothing reachable); measured w1 digest-identical
+-- (the raw function rides on M: this chunk is at Lua's 200-local limit, and a block-scoped local still counts)
+M._extract_raw = M.extract
+function M.extract(root, opts)
+    if opts and opts.gcpause == false then return M._extract_raw(root, opts) end
+    local prev = collectgarbage('setpause', (opts and opts.gcpause) or 110)
+    local ok, data = pcall(M._extract_raw, root, opts)
+    collectgarbage('setpause', prev)
+    if not ok then error(data, 0) end
+    return data
+end
+
 return M

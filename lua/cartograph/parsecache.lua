@@ -7,8 +7,8 @@
 -- cockpit) kept the tree of every text it had ever parsed — every edit a new entry, the old trees never freed. Past
 -- MAX_BYTES of cached source the OLDEST entries are dropped (a dropped text is parsed again on its next use, which is
 -- what every caller did before this cache). Trees cost ~25x their source in memory (the 428-file corpus: 9.5 MB of
--- source, 237 MB of trees), so the default 32 MB of source is ~800 MB of trees: a whole batch corpus of that size
--- stays cached, an editing session is capped. CARTOGRAPH_PARSECACHE_MB overrides it.
+-- source, 237 MB of trees), so the default 8 MB of source is ~200 MB of trees (32 MB until CART-2134, below: a corpus
+-- over the bound gets no cross-pass reuse at any size). CARTOGRAPH_PARSECACHE_MB overrides it.
 --   root(text, lang)        -> the root node (parsed on a miss) | nil
 --   put(text, lang, owner, root)   a tree parsed elsewhere (the extractor's reused raw parser)
 --   peek(text, lang)        -> the cached root | nil, never parsing (a caller with its own bounded cache)
@@ -18,7 +18,13 @@ local M = {}
 
 local CACHE, ORDER, HEAD, TAIL, BYTES = {}, {}, 1, 0, 0
 M.stats = { hits = 0, misses = 0, evictions = 0 }
-M.MAX_BYTES = (tonumber(vim.env.CARTOGRAPH_PARSECACHE_MB or '') or 32) * 1048576
+-- ★ 8 MB, not 32 (CART-2134). A whole-corpus pass walks the files IN ORDER, and an in-order scan through a smaller
+-- FIFO hits NOTHING it inserted: measured on WoW w1 (15 MB of source) at an 8 MB bound, the solve missed every file once
+-- (286 misses) after the extract had filled the cache — its 113 hits were a file asked for twice in a row, which a small
+-- window serves. So a corpus over the bound paid ~25x its bound in trees (32 MB = ~800 MB on w3's 58 MB of source)
+-- for no cross-pass reuse; under the bound the cache saves the solve a re-parse (w1: ~8 s of 71). 8 MB of source is
+-- ~200 MB of trees. CARTOGRAPH_PARSECACHE_MB still overrides
+M.MAX_BYTES = (tonumber(vim.env.CARTOGRAPH_PARSECACHE_MB or '') or 8) * 1048576
 
 -- (ORDER is a FIFO of { lang, text } in insertion order; HEAD its oldest live slot, TAIL its newest. Never `#ORDER`:
 -- once the front slots are nil'd the length is any border, so the loop stopped early and the bound never held — a

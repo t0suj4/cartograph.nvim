@@ -8241,19 +8241,23 @@ end
 -- 691 -> 762, unknown 693 -> 638; the schedule moves 204/174/171 -> 112/200/140; 2.3x the time. A second round of
 -- selection (103 functions) answered no more: unknown 645)
 local build1 = build
+local build2
 build = function (store, opts)
     opts = opts or {}
-    -- (a DUMP is a batch run: the collector runs at a pause of 110 for it — opts.gcpause, false for the caller's own.
-    -- LuaJIT never returns its arena, so the solve loop's GARBAGE peak is the process's floor: WoW w3's loop left
-    -- 8.26 GB at the default 200 and 5.42 GB at 110, and only at 110 does its full dump fit under 9.5 GB, CART-1664 /
-    -- CART-1835. The solution is the same — w2's dump byte-identical — for ~18% more time)
-    if opts.dump and opts.gcpause ~= false then
-        local prev = collectgarbage('setpause', opts.gcpause or 110)
-        local ok, R = pcall(build1, store, opts)
-        collectgarbage('setpause', prev)
-        if not ok then error(R, 0) end
-        return R
-    end
+    -- ★ EVERY SOLVE RUNS THE COLLECTOR AT A PAUSE OF 110 (opts.gcpause; false = the caller's own). LuaJIT never
+    -- returns its arena, so the solve loop's GARBAGE peak is the process's floor: WoW w3's loop left 8.26 GB at the
+    -- default 200 and 5.42 GB at 110 (CART-1664 / CART-1835), and that was applied to a DUMP only — the default solve, the
+    -- one the agent's w3 gate runs, kept the slack and the gate was killed at the 5 GB stop (CART-2134). Scoped: the
+    -- caller's pause comes back on return, error or not (inside the editor the pause is the whole process's). The
+    -- solution is the same, by construction (the collector frees nothing reachable); measured w1 digest-identical
+    if opts.gcpause == false then return build2(store, opts) end
+    local prev = collectgarbage('setpause', opts.gcpause or 110)
+    local ok, R = pcall(build2, store, opts)
+    collectgarbage('setpause', prev)
+    if not ok then error(R, 0) end
+    return R
+end
+build2 = function (store, opts)
     if opts.ctx == false or opts.ctxfns or opts.dump then return build1(store, opts) end
     local R1 = build1(store, setmetatable({ keepsat = true, ctxsel = true }, { __index = opts }))
     if (R1.nctx or 0) == 0 then return R1 end
