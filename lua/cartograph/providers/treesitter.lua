@@ -1611,16 +1611,28 @@ function M._class_veto(target, qcls, file, data, spec)
     end
     return tsutil.refusal('blocked', { target })
 end
-function M._callee_veto(target, cb, cbe, full, file, cfree)
+function M._callee_veto(target, cb, cbe, full, file, cfree, cba)
     -- (a name FREE at its site — the scope model found no binder, cfree — never reaches a lexical local OF ITS OWN FILE,
     -- CART-2128. NOT `cb == nil`: a forward declaration's binder is `byname`, cb nil, and `local walk; walk = function`
-    -- IS bound. Another file's local is CART-0230's confinement question — an ESCAPING one may have left by value —
-    -- and is not decided here)
+    -- IS bound. Another file's local is decided below, by the escape rule)
     if target and cfree and not full and target.exported == false and target.file == file and M._free_skips_locals(file) then
         return tsutil.refusal('blocked', { target })
     end
-    if not (target and cb and not full) or not M._bound_veto(cb, cbe, target, file) then return nil end
-    return tsutil.refusal('fn-value', { target })
+    if target and cb and not full and M._bound_veto(cb, cbe, target, file) then
+        return tsutil.refusal('fn-value', { target })
+    end
+    -- (after the binder's verdict: a bound callee's own refusal is the more specific one)
+    -- ★ ANOTHER FILE'S LOCAL IS REACHED THROUGH ITS ESCAPE, NEVER BY ITS NAME (CART-2129, the user's ruling narrowing
+    -- CART-0230). A `local function f` that ESCAPES (`M.H = { f = f }`, returned, passed) left its file as a VALUE: code
+    -- elsewhere reaches it through the table it went into — `H.f()`, or `local f = H.f; f()` (a same-name field alias,
+    -- cba) — and a bare `f()` in another file reads the global f, which the escape never set. Measured before the
+    -- ruling: 70 such bare calls on this repository, every one a global read in LuaJIT's bytecode (GGET). Asked only
+    -- where the spec asks escapes (tri-state: nil = not asked, CART-0230); a never-escaping local is already confined.
+    if target and target.file ~= file and target.exported == false and target.escapes == true
+        and (full == nil or full:find('^[%w_]+$')) and not cba then
+        return tsutil.refusal('blocked', { target })
+    end
+    return nil
 end
 -- (memo per file on M: this chunk is at Lua's 200-local limit)
 M._free_skips_memo = {}
@@ -12029,7 +12041,7 @@ local MATCH_OPTS = { match_limit = 65536 }
                 end
                 local veto = M._method_veto(target, p.full or p.call.callee, p.file) -- (CART-1491)
                     or M._anon_veto(target, p.file, p.at) -- (an anonymous body's member, from outside it: CART-2124)
-                    or M._callee_veto(target, p.call.cb, p.call.cbe, p.call.full, p.file, p.call.cfree) -- (CART-1602, CART-2128)
+                    or M._callee_veto(target, p.call.cb, p.call.cbe, p.call.full, p.file, p.call.cfree, p.call.cba) -- (CART-1602, CART-2128, CART-2129)
                     or (p.call.qcls and M._class_veto(target, p.call.qcls, p.file, data, select(2, elang_for(p.file)))) -- (CART-0735)
                 if veto then target, inferred, refused = nil, nil, veto end
                 if not target and p.call.qcls then -- (the class-chain pick, CART-2069: fills an empty slot only)
@@ -12942,7 +12954,7 @@ function M._relink(data, touched, opts)
                 end
                 local veto = M._method_veto(target, cfull or ccallee, cfile) -- (CART-1491)
                     or M._anon_veto(target, cfile, cget(i, 'at')) -- (an anonymous body's member, from outside it: CART-2124)
-                    or M._callee_veto(target, cget(i, 'cb'), cget(i, 'cbe'), cfull, cfile, cget(i, 'cfree')) -- (CART-1602, CART-2128)
+                    or M._callee_veto(target, cget(i, 'cb'), cget(i, 'cbe'), cfull, cfile, cget(i, 'cfree'), cget(i, 'cba')) -- (CART-1602, CART-2128, CART-2129)
                     or (cget(i, 'qcls') and M._class_veto(target, cget(i, 'qcls'), cfile, data, select(2, elang_for(cfile)))) -- (CART-0735)
                 if veto then target, inferred, refused = nil, nil, veto end
                 if not target and cget(i, 'qcls') then -- (the class-chain pick, CART-2069: fills an empty slot only)

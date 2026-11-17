@@ -4367,8 +4367,12 @@ test('lua: a confined file-local is not a cross-file call target', function ()
         'return M', '' }, '\n'))
     put('lua/caller.lua', table.concat({
         'local M = {}',
+        'local O = require "owner"',
         'function M.a() return confined() end',    -- must NOT resolve
-        'function M.b() return handoff() end',     -- must resolve
+        -- (CART-2129, the user's ruling: an escaping local is reached THROUGH its escape, never by its bare name)
+        'function M.b() return handoff() end',     -- bare: must NOT resolve
+        'function M.c() return O.H.handoff() end', -- through the escape table: resolves
+        'function M.d(H) local handoff = H.handoff; return handoff() end', -- a same-name alias of the table field: resolves
         'return M', '' }, '\n'))
     local data = ts.extract(root)
     local byname = {}
@@ -4380,10 +4384,13 @@ test('lua: a confined file-local is not a cross-file call target', function ()
 
     local got = {}
     for _, c in ipairs(data.calls) do
-        if c.file == 'lua/caller.lua' then got[tostring(c.callee)] = c.to end
+        if c.file == 'lua/caller.lua' then got[c.line .. ' ' .. tostring(c.callee)] = c end
     end
-    eq(nil, got['confined'], 'a confined file-local is refused, not resolved')
-    ok(got['handoff'], 'an escaping file-local still resolves')
+    eq(nil, got['2 confined'].to, 'a confined file-local is refused, not resolved')
+    eq(nil, got['3 handoff'].to, 'a BARE call to an escaping local reads the global: refused (CART-2129)')
+    eq('blocked', got['3 handoff'].refused and got['3 handoff'].refused.rule)
+    eq(byname['handoff'].id, got['4 handoff'].to, 'through the escape table: O.H.handoff()')
+    eq(byname['handoff'].id, got['5 handoff'].to, 'through a same-name alias of the table field')
     vim.fn.delete(root, 'rf')
 end)
 

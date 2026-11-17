@@ -96,11 +96,13 @@ end)
 test('use-without-require: a LOCAL def is not reachable by name, so it is no finding', function ()
     if not parser_available('lua') then skip('no lua parser') end
     local data = graph()
-    ok(resolved(data, 'user3.lua', 'loc.lua::Hidden@0'), 'the resolver did link it (a guess)')
+    -- (the resolver used to link it by name, a guess; an escaping local is reached through its escape table, never by
+    -- its bare name, CART-2129)
+    ok(not resolved(data, 'user3.lua', 'loc.lua::Hidden@0'), 'the resolver does not link a bare name to another file\'s local')
     ok(not lint_files()['user3.lua'], 'but `local function Hidden` is not a global')
-    local r = row(classify(data), 'user3.lua')
-    eq('not-global', r.class)
-    eq('unexplained', r.sub, 'and nothing in user3 names loc.lua')
+    -- (classify sorts the cross-file EDGES; the guess it filed as `not-global:unexplained` — nothing in user3 names
+    -- loc.lua — is no longer minted, so there is no row to sort)
+    eq(nil, row(classify(data), 'user3.lua'), 'no guessed edge, no row')
 end)
 
 test('use-without-require: a module published GLOBALLY by another file is the finding', function ()
