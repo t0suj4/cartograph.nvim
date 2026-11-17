@@ -63,7 +63,10 @@ end)
 test('helm: the MCP verb `helm_chart` answers through agent.answer — findings as rows, the render and the soft edges as notes', function ()
     if not ready() then skip 'no helm binary (or no yaml parser)' end
     local agent = require 'cartograph.agent'
-    local d, status = agent.answer(require 'cartograph.store', 'helm_chart', { chart = chart(CHART), release = 'r3' })
+    local store = require 'cartograph.store'
+    local dir = chart(CHART)
+    store.ingest({ schema = 1, root = dir, nodes = {}, edges = {} }) -- (a host reads only the root it serves, CART-1918)
+    local d, status = agent.answer(store, 'helm_chart', { chart = dir, release = 'r3' })
     eq('ok', status)
     local found = {}
     for _, row in ipairs(d.result) do found[row.finding] = (found[row.finding] or 0) + 1 end
@@ -147,4 +150,31 @@ test('helm: F18 GUARDS — a `required` value and an unvendored dependency keep 
     d = verb('negative/missing-dependency', '.')
     ok(d.refusal.reason:find('^a dependency Chart.yaml declares is not vendored in charts/'), d.refusal.reason)
     eq('vendor the chart dependencies, or pass the values the chart requires', d.refusal.remedy)
+end)
+
+-- CART-1918: a host reads only the root it serves. A chart, a values file or a toolbelt subject outside it is refused
+-- `outside-root` by name, whether written absolute, with `..`, or through a symlink inside the root.
+test('helm: chart / values / toolbelt `at` outside the served root are refused outside-root (CART-1918)', function ()
+    local agent = require 'cartograph.agent'
+    local store = require 'cartograph.store'
+    local root = chart({ ['inside/Chart.yaml'] = 'apiVersion: v2\nname: c\nversion: 0.1.0\n' })
+    local other = chart({ ['Chart.yaml'] = 'apiVersion: v2\nname: o\nversion: 0.1.0\n', ['v.yaml'] = 'a: 1\n' })
+    vim.uv.fs_symlink(other, root .. '/link')
+    store.ingest({ schema = 1, root = root, nodes = {}, edges = {} })
+    if ready() then -- (without helm, M.answer refuses `no-helm` before the verb runs)
+        for _, c in ipairs({ other, root .. '/../' .. vim.fn.fnamemodify(other, ':t'), 'link', '../' }) do
+            local d = agent.answer(store, 'helm_chart', { chart = c })
+            eq('outside-root', d.refusal and d.refusal ~= vim.NIL and d.refusal.rule, c .. ': ' .. vim.inspect(d.refusal))
+        end
+        local dv = agent.answer(store, 'helm_chart', { chart = 'inside', values = { other .. '/v.yaml' } })
+        eq('outside-root', dv.refusal and dv.refusal ~= vim.NIL and dv.refusal.rule, 'a values file outside')
+    end
+    local dt = agent.answer(store, 'toolbelt_list', { at = other })
+    eq('outside-root', dt.refusal and dt.refusal ~= vim.NIL and dt.refusal.rule, 'a toolbelt subject outside')
+    -- (a path that does not exist has no realpath: its `..` must still be resolved before the prefix test)
+    local dn = agent.answer(store, 'toolbelt_list', { at = '../does-not-exist' })
+    eq('outside-root', dn.refusal and dn.refusal ~= vim.NIL and dn.refusal.rule, 'a non-existent path above the root')
+    local ok_in = agent.answer(store, 'toolbelt_list', { at = 'inside' })
+    ok(not (ok_in.refusal and ok_in.refusal ~= vim.NIL and ok_in.refusal.rule == 'outside-root'), 'a subject inside is read')
+    vim.fn.delete(root, 'rf'); vim.fn.delete(other, 'rf')
 end)

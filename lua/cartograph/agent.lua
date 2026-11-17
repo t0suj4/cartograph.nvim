@@ -691,6 +691,7 @@ M.RUN_RULES = {
     ['unencodable-recipe'] = { none = 'an argument of the planner is not data; nothing re-encodes it' },
     ['unrecordable-plan'] = { none = 'a gap in the planner that minted it, not in the call' },
     ['unrenderable'] = { none = 'the chart needs its dependencies vendored or its required values passed' },
+    ['outside-root'] = { none = 'a host reads only the root it serves; start one on the directory that holds the path (CART-1918)' },
 }
 
 local function producers_of(kind)
@@ -3797,6 +3798,11 @@ local function v_toolbelt_list(store, args)
     -- ★ LOOKUP (CART-1446): `name` or `tag` narrows through the tactic scope (the binding, what it shadows, each tag with
     -- its source); `at` is the subject whose scoped tags and applicability count (default: the graph's root)
     local at = (args.at ~= nil and args.at ~= NUL and args.at ~= '') and args.at or root
+    if at ~= root then -- (a subject outside the served root is not this host's to read, CART-1918)
+        local abs, why = M._within_root(store, at)
+        if not abs then return refuse('outside-root', tostring(why), 'pass a subject inside the graph root (relative to it, or absolute under it)') end
+        at = abs
+    end
     local found = {}
     local query = (args.name ~= nil and args.name ~= NUL and args.name ~= '') and args.name
         or ((args.tag ~= nil and args.tag ~= NUL and args.tag ~= '') and { tag = args.tag } or nil)
@@ -4921,13 +4927,38 @@ local function v_k8s_traces(store, args)
     return { result = {}, absence = 'absent', absence_why = { premise = 'no-peer',
         why = ids[1] .. ' names no peer: no *_SERVICE_ADDR env, no URL host among its containers', evidence = { object = ids[1] } } }
 end
+-- ★ A HOST READS ONLY THE ROOT IT SERVES (CART-1918, from the CART-0607 audit). A path an agent passes — a chart, a values
+-- file, a toolbelt subject — resolves under the graph root, relative or absolute, `..` and symlinks resolved; one that
+-- lands outside is refused `outside-root` by name. An absolute `chart` had been used as-is and `values` went to `helm
+-- template -f` unchecked: a read-only host rendered any chart directory and parsed any YAML the process could read.
+-- -> the absolute path, or nil + why
+function M._within_root(store, p)
+    local root = store and store.data and store.data.root
+    if type(p) ~= 'string' or p == '' then return nil, 'no path' end
+    if not root then return nil, 'this graph records no root to confine the path to' end
+    local abs = vim.fn.simplify(p:sub(1, 1) == '/' and p or (root .. '/' .. p))
+    local real = vim.uv.fs_realpath(abs) or abs
+    local rroot = vim.uv.fs_realpath(root) or vim.fn.simplify(root)
+    if real == rroot or real:sub(1, #rroot + 1) == rroot .. '/' then return abs end
+    return nil, ('%s resolves outside the root this host serves (%s)'):format(p, rroot)
+end
 local function chart_dir(store, rel)
-    local root = store.data and store.data.root or vim.fn.getcwd()
-    local dir = rel:sub(1, 1) == '/' and rel or (root .. '/' .. rel)
-    return dir:gsub('/Chart%.ya?ml$', ''):gsub('/$', '')
+    local dir, why = M._within_root(store, rel)
+    if not dir then return nil, why end
+    return (dir:gsub('/Chart%.ya?ml$', ''):gsub('/$', ''))
 end
 local function v_helm_chart(store, args)
-    local dir = chart_dir(store, args.chart)
+    local dir, dwhy = chart_dir(store, args.chart)
+    if not dir then return refuse('outside-root', tostring(dwhy), 'pass a chart inside the graph root, relative to it') end
+    if args.values ~= nil and args.values ~= NUL then
+        local vs = {}
+        for _, v in ipairs(args.values) do
+            local abs, vwhy = M._within_root(store, v)
+            if not abs then return refuse('outside-root', 'values file ' .. tostring(vwhy), 'pass values files inside the graph root') end
+            vs[#vs + 1] = abs
+        end
+        args = vim.tbl_extend('force', {}, args, { values = vs })
+    end
     local H = require 'cartograph.helm'
     -- (the helm binary is a declared need since CART-1975: M.answer refuses `no-helm` before this runs)
     local s, why, cause = H.attach(dir, { release = args.release, values = args.values, set = args.set, schema = false })
@@ -5094,15 +5125,15 @@ M.VERBS = {
     },
     helm_chart = {
         answers = 'deployment',
-        refuses = { 'unrenderable' },
+        refuses = { 'outside-root', 'unrenderable' },
         summary = 'a Helm chart RENDERED by Helm itself and read: dangling references, empty selectors, and the silent-success lints on its templates (dangling / orphan values, chomped separators, checksum coverage)',
         subject = 'query',
         tier_basis = 'observation', absences = { 'absent', 'refused', 'frontier' },
         needs = { 'helm' }, -- CART-1975: checked by M.answer, disclosed by graph_info and tools/list
         args = {
-            { name = 'chart', type = 'string', required = true, desc = 'the chart directory (or its Chart.yaml), relative to the graph root or absolute' },
+            { name = 'chart', type = 'string', required = true, desc = 'the chart directory (or its Chart.yaml), relative to the graph root or absolute under it' },
             { name = 'release', type = 'string', desc = 'release name (default "release")' },
-            { name = 'values', type = 'array', items = 'string', desc = 'values files, applied in order (absolute paths)' },
+            { name = 'values', type = 'array', items = 'string', desc = 'values files, applied in order (relative to the graph root, or absolute under it)' },
             { name = 'set', type = 'array', items = 'string', desc = '--set k=v overrides' },
         },
         run = v_helm_chart,
@@ -5570,7 +5601,7 @@ M.VERBS = {
     },
     toolbelt_list = {
         answers = 'already-here',
-        refuses = {},
+        refuses = { 'outside-root' },
         summary = 'the NAMED TACTICS in the toolbelt: each entry\'s kind (write | discovery), params, the ticket a discovery measures, its EXAMPLES (the usage, which the toolbelt fence also runs as tests), its TAGS with their source (declared | derived | scope) and its binding CHAIN (the mount that runs it and what it shadows); `name` or `tag` looks tactics up, `at` is the subject whose scoped tags and applicability count',
         subject = 'graph',
         tier_basis = 'observation',
@@ -5578,7 +5609,7 @@ M.VERBS = {
         args = {
             { name = 'name', type = 'string', desc = 'look up ONE tactic by name: its binding and the chain of what it shadows' },
             { name = 'tag', type = 'string', desc = 'only the tactics carrying this tag (declared, derived, or added by a scope)' },
-            { name = 'at', type = 'string', desc = 'the subject (absolute path: file, dir, tree) whose scoped tags and applicability count; default the graph root' },
+            { name = 'at', type = 'string', desc = 'the subject (a file, dir or tree inside the graph root: relative to it, or absolute under it) whose scoped tags and applicability count; default the graph root' },
         },
         run = v_toolbelt_list,
     },
