@@ -199,7 +199,7 @@ end)
 -- eight languages captured no field at all — and python's case is the sharpest:
 -- it had 909 flds ENTRIES and zero NAMES, every one the '' whole-var key.
 test('writeaxis: a language with a member form and a write classifier captures FIELDS', function ()
-    local want = { 'python', 'go', 'java', 'rust', 'javascript', 'c', 'cpp' }
+    local want = { 'python', 'go', 'java', 'rust', 'javascript', 'c', 'cpp', 'zig' }
     for _, lang in ipairs(want) do
         local sp = ts.spec[lang]
         ok(sp.member_positions ~= nil, lang .. ' declares a member form')
@@ -208,12 +208,12 @@ test('writeaxis: a language with a member form and a write classifier captures F
     -- and the gate is INERT without the classifier, which is why widening it
     -- alone measured zero before v147: the attachment site is inside `if wmode`.
     -- WHAT IS LEFT, and each for a reason rather than an oversight: haskell, which
-    -- declares no vars query; zig, which declares none either — a correct zig
-    -- classifier was built, measured to fire zero times, and reverted (CART-0538).
+    -- declares no vars query. (zig was here until it gained container vars, CART-0538, and its classifier with
+    -- them, CART-2130.)
     -- (ruby was left for its corpora's ONE var node in total; its INSTANCE
     -- variables are the population now — `@x ||= v`, 1337 sites in discourse — so
     -- it declares the pair for cartograph.fieldstate, CART-1584)
-    for _, lang in ipairs({ 'haskell', 'zig' }) do
+    for _, lang in ipairs({ 'haskell' }) do
         eq(nil, ts.spec[lang].is_write)
     end
     ok(ts.spec.ruby.is_write and ts.spec.ruby.write_gate, 'ruby declares the pair')

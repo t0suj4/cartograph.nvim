@@ -453,6 +453,44 @@ local function zig_std_aliases(tsroot, src)
     return out
 end
 
+-- THE WRITE AXIS FOR ZIG (CART-2130; CART-0532 left zig out until it had var nodes, CART-0538). A zig assignment is a
+-- variable_declaration with NO leading `const` / `var` token — the same node type as a declaration, which BINDS and is
+-- never a write: `counter = loc;`, `counter += 1;`, `arr[i] = 2;`, `s.a = 3;`. The target chains up through the OBJECT
+-- side of a field_expression (its member is a field name, not the var) and of an index_expression (the index reads);
+-- it must stand BEFORE the assignment operator — the value side reads. A compound `+=` is a write, as rust's.
+-- ORACLE: zig refuses to reassign a container `const`, so a rebind reported against one is a false write (lib/std: 0).
+local ZIG_DECL_TOK = { const = true, var = true }
+local function zig_is_write(c, n)
+    local cur, p = c, n
+    while p do
+        local pt = p:type()
+        if pt == 'field_expression' then
+            -- (only the OBJECT side is the written var: the MEMBER names a field of whatever the object holds —
+            -- `ais.indent_delta = x` had counted as a rebind of the file's `const indent_delta`, a zig compile error)
+            local obj = p:field('object')[1]
+            if not (obj and obj:id() == cur:id()) then return false end
+            cur, p = p, p:parent()
+        elseif pt == 'index_expression' then
+            if p:named_child(0) ~= cur then return false end -- the INDEX reads
+            cur, p = p, p:parent()
+        else
+            break
+        end
+    end
+    if not (p and p:type() == 'variable_declaration') then return false end
+    local cid = cur:id()
+    for _, ch in tsutil.inext, p, -1 do
+        if not ch:named() then
+            local t = ch:type()
+            if ZIG_DECL_TOK[t] then return false end -- a declaration binds
+            if t:sub(-1) == '=' then return false end -- past the operator: the value reads
+        elseif ch:id() == cid then
+            return true
+        end
+    end
+    return false
+end
+
 return {
     -- DESCENT (CART-0466): zig's `enum_declaration` holds its members as direct children
     -- (`enum { a, b }` -> container_field, container_field), so it IS a block — in zig.
@@ -512,6 +550,10 @@ return {
         -- assignment cannot stand there), and the name is the identifier right after the `const` / `var` token — the
         -- value sits after `=`, never there. `extern var x: T;` / `extern const x: T addrspace(.input);` declare with no
         -- value (@vdecl: no `=` in the declaration at all — an `addrspace(…)` after the type defeated a positional form).
+        is_write = zig_is_write, -- CART-2130
+        -- the PREFILTER: every immediate parent type a zig write mention can have (the classifier is never called
+        -- without it)
+        write_gate = { variable_declaration = true, field_expression = true, index_expression = true },
         vars = [=[
             (source_file (variable_declaration ["const" "var"] . (identifier) @vname "=" . _ @value) @vdef)
             (source_file ((variable_declaration ["const" "var"] . (identifier) @vname) @vdecl (#not-match? @vdecl "=")))

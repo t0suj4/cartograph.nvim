@@ -38,3 +38,45 @@ test('zig vars: container-scope var / const are var nodes; a value, a struct mem
     ok(used['m.zig::var:counter@1'] and used['m.zig::var:limit@2'], 'f uses the container state: ' .. vim.inspect(used))
     vim.fn.delete(root, 'rf')
 end)
+
+-- CART-2130: the WRITE AXIS for zig. An assignment is a variable_declaration with no `const` / `var` token; the target
+-- chains through the OBJECT side of a field / index expression and stands before the operator. Oracle on lib/std: zig
+-- refuses to reassign a container `const`, and 0 rebinds are reported against one (4 were, before the member rule).
+test('zig writes: an assignment writes its target; a declaration, a value, an index and a MEMBER name do not (CART-2130)', function ()
+    if not parser_available('zig') then skip 'no zig parser' end
+    local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
+    local fd = assert(io.open(root .. '/w.zig', 'w'))
+    fd:write(table.concat({
+        'var counter: u32 = 0;',
+        'var arr: [4]u8 = undefined;',
+        'var s: S = .{};',
+        'const limit = 10;',
+        'const indent = 4;',
+        'pub fn f(loc: u32, i: usize, ais: *A) u32 {',
+        '    counter += 1; counter = loc; arr[i] = 2; s.a = 3;',
+        '    ais.indent = 9;',                       -- a MEMBER named like the const: no rebind of it
+        '    const x = counter; var y = x; y = 4;',
+        '    y = limit; arr[limit] = 1;',            -- limit on the VALUE side, and as an INDEX: reads
+        '    var other = limit; other += 1;',        -- a declaration's value reads limit
+        '}',
+        'pub fn g() u32 {',
+        '    const indent = 2;',                     -- a DECLARATION named like the container const: binds
+        '    return counter + y + limit + indent;',
+        '}',
+    }, '\n') .. '\n'); fd:close()
+    local data = ts.extract(root); data.root = root
+    local store = require 'cartograph.store'
+    store.ingest(data)
+    local atlas = require 'cartograph.atlas'
+    local got = {}
+    for _, n in ipairs(store.data.nodes) do
+        if n.kind == 'var' then
+            local r = atlas.classify(store, n.id)
+            got[n.name] = ('%s nw=%d rebinds=%d mutations=%d'):format(r.label, r.nw or 0, r.rebinds or 0, r.mutations or 0)
+        end
+    end
+    eq({ counter = 'single-writer nw=1 rebinds=1 mutations=0', arr = 'dead nw=1 rebinds=0 mutations=1',
+        s = 'dead nw=1 rebinds=0 mutations=1', limit = 'const nw=0 rebinds=0 mutations=0',
+        indent = 'const nw=0 rebinds=0 mutations=0' }, got)
+    vim.fn.delete(root, 'rf')
+end)
