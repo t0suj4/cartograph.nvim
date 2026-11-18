@@ -20,6 +20,9 @@ function M.walker(S, files)
     local new, newobj, addobj, edge, ofp, field, storec, callc, port, fnports =
         S.new, S.newobj, S.addobj, S.edge, S.ofp, S.field, S.storec, S.callc, S.port, S.fnports
     local inset = {}
+    -- (CART-2155: the GLOBALS the tree reads, writes and declares at a file's top level — a global it only READS is the
+    -- host's or unknown code's: `window`, `globalThis`, `JSON`, CommonJS `require` — seeded EXT once every file is walked)
+    local gread, gwrite, gdecl, dynimport = {}, {}, {}, false
     for _, f in ipairs(files) do inset[f] = true end
     local function norm(p)
         local out = {}
@@ -87,6 +90,29 @@ function M.walker(S, files)
         end
         return try(norm((dir ~= '' and (dir .. '/') or '') .. spec))
     end
+    -- (the PACKAGE NAMES the tree holds — every package.json `name` in a directory above a walked file: a pnpm / yarn
+    -- workspace's `@ark/util` is the tree's own code, which `resolve` does not link yet, not unknown code — CART-2155)
+    local treepkgs
+    local function treepkg(spec)
+        if not treepkgs then
+            treepkgs = {}
+            local seen = {}
+            for _, f in ipairs(files) do
+                local d = f:match('^(.*)/[^/]+$')
+                while d and not seen[d] do
+                    seen[d] = true
+                    local fd = type(S.root) == 'string' and io.open(S.root .. '/' .. d .. '/package.json', 'rb')
+                    if fd then
+                        local ok, j = pcall(vim.json.decode, fd:read('a')); fd:close()
+                        if ok and type(j) == 'table' and type(j.name) == 'string' then treepkgs[j.name] = true end
+                    end
+                    d = d:match('^(.*)/[^/]+$')
+                end
+            end
+        end
+        local name = spec:match('^(@[^/]+/[^/]+)') or spec:match('^([^/]+)')
+        return name and treepkgs[name] or false
+    end
     local modobj = {}
     local stars = {} -- { module object, source module object }: `export * from './x'`, linked once every file is walked
     local function module_of(file)
@@ -144,11 +170,15 @@ function M.walker(S, files)
         local exportto = { mod }
         local function export(name, v) edge(v, ofp(exportto[#exportto], name)) end
         local scopes = { {} }
-        local function lookup(name)
+        local function lookup(name, w)
             for i = #scopes, 1, -1 do local p = scopes[i][name]; if p then return p end end
+            if w then gwrite[name] = true else gread[name] = true end
             return port('gjs:' .. name) -- (JS's globals, never Lua's: a tree may hold both)
         end
-        local function declare(name, p) local q = p or new(); scopes[#scopes][name] = q; return q end
+        local function declare(name, p)
+            if #scopes == 1 then gdecl[name] = true end -- (a script's top level is global: the tree's, if unlinked)
+            local q = p or new(); scopes[#scopes][name] = q; return q
+        end
         local fnstack = {} -- { fp, this port }
         local guard_of -- (cond) -> name, prototype port | nil: an `x instanceof C` condition
         local guards = {} -- { name, the guarding class's `prototype` port }: active `instanceof` narrowings
@@ -175,7 +205,7 @@ function M.walker(S, files)
             local t = pat:type()
             if t == 'identifier' or t == 'shorthand_property_identifier_pattern' then
                 local nm = txt(pat)
-                local target = decl and declare(nm) or lookup(nm)
+                local target = decl and declare(nm) or lookup(nm, true)
                 edge(v, target)
             elseif t == 'object_pattern' then
                 for _, c in kids(pat) do
@@ -323,7 +353,7 @@ function M.walker(S, files)
             while f and f:type() == 'await_expression' and n:field('type_arguments')[1] do f = f:named_child(0) end
             if not f then return res end
             local ft = f:type()
-            if ft == 'import' then return port('mod:?') end
+            if ft == 'import' then dynimport = true; return port('mod:?') end
             local aps
             if ft == 'member_expression' then
                 local obj, prop = f:field('object')[1], f:field('property')[1]
@@ -543,7 +573,9 @@ function M.walker(S, files)
                 local srcn = n:field('source')[1]
                 local fr = srcn and srcn:named_child(0)
                 local target = fr and resolve(file, txt(fr))
+                -- (a module the tree does not hold — a package, a host module — is unknown code: CART-2155)
                 local mp = target and port('mod:' .. target) or new()
+                if not target and S.EXT and fr and not txt(fr):match('^%.') and not treepkg(txt(fr)) then addobj(mp, S.EXT) end
                 for _, c in kids(n) do
                     if c:type() == 'import_clause' then
                         for _, x in kids(c) do
@@ -668,6 +700,15 @@ function M.walker(S, files)
     -- (`export * from`: every field either side knows — the source's exports, the names importers read — flows
     -- source → re-exporter; a chain of barrels to a fixpoint. `default` is not re-exported)
     local function finish()
+        -- (CART-2155: a global the tree only reads holds unknown code's value — it was an EMPTY port, so `JSON.parse(s).m()`
+        -- or `window.foo.m()` answered none, and an instanceof guard over it narrowed. One the tree writes or declares at
+        -- a top level is the tree's own; a dynamic import() of anything, unknown code's too)
+        if S.EXT then
+            for nm in require('cartograph.flowtype').sorted(gread) do
+                if not gwrite[nm] and not gdecl[nm] then addobj(port('gjs:' .. nm), S.EXT) end
+            end
+            if dynimport then addobj(port('mod:?'), S.EXT) end
+        end
         local done = {}
         for _ = 1, 20 do
             local grew = false

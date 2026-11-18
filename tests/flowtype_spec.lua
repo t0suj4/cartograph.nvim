@@ -1402,6 +1402,54 @@ test('flowtype (ts): open mode seeds an exported function\'s parameters with unk
     eq('unknown', o[4], 'the default export too')
     eq({ 'none', 'none', 'none', 'none' }, { c[1], c[2], c[3], c[4] }, 'closed mode: unchanged')
 end)
+
+-- ★ AN UNKNOWN SOURCE IS UNKNOWN CODE'S VALUE, NOT NOTHING (CART-2155): a global the tree only READS (`JSON`,
+-- `globalThis`, `window`, CommonJS `require`), a module the tree does not hold, and a dynamic import() were EMPTY ports, so
+-- `k ? pick(1) : JSON.parse(s)` answered a confident set of the tree's classes and a call on one alone answered none. They
+-- hold EXT now. NOT seeded: a global the tree writes, a name a file declares at its top level (a script's global: the
+-- tree's own, if unlinked), a package the tree holds (a workspace's package.json `name`), a relative import
+test('flowtype (ts): a global the tree only reads, an outside module and import() hold unknown code\'s value', function ()
+    if not parser_available('typescript') then skip 'no typescript parser' end
+    local root = tree({
+        ['src/m.ts'] = table.concat({
+            'import { mk } from "nowhere";',
+            'import { own } from "@me/util";',
+            'import { gone } from "./missing";',
+            'class Leaf { name(): string { return "leaf"; } }',
+            'class Node2 { name(): string { return "node"; } }',
+            'function pick(k: number) { return k > 0 ? new Leaf() : new Node2(); }',
+            'const a = k ? pick(1) : JSON.parse("x"); a.name();',
+            'const b = k ? pick(1) : globalThis.foo; b.name();',
+            'const c = k ? pick(1) : require("x").mk(); c.name();',
+            'const d = k ? pick(1) : mk(); d.name();',
+            'const e = pick(1); e.name();',
+            'myGlobal = new Leaf(); const f = k ? pick(1) : myGlobal; f.name();',
+            'const g = k ? pick(1) : shared; g.name();',
+            'const h = k ? pick(1) : own(); h.name();',
+            'const i = k ? pick(1) : gone(); i.name();',
+            'const j = k ? pick(1) : import("x"); j.name();',
+        }, '\n'),
+        ['src/other.ts'] = 'let shared;\n',
+        ['util/package.json'] = '{ "name": "@me/util" }',
+        ['util/index.ts'] = 'export function own() { return 1; }\n',
+    })
+    store.ingest(ts.extract(root))
+    local by = {}
+    for _, p in ipairs(flowtype.of(store, { open = false }).probes) do
+        if p.member == 'name' and p.file == 'src/m.ts' then by[p.line] = p.kind end
+    end
+    vim.fn.delete(root, 'rf')
+    eq('unknown', by[6], 'JSON.parse(...): a host global\'s result')
+    eq('unknown', by[7], 'globalThis.foo')
+    eq('unknown', by[8], 'require(...) — a global the tree never defines')
+    eq('unknown', by[9], 'an import of a module the tree does not hold')
+    eq('unknown', by[15], 'a dynamic import()')
+    eq('set', by[10], 'the tree\'s own value: unchanged')
+    eq('set', by[11], 'a global the tree WRITES is the tree\'s')
+    eq('set', by[12], 'a name another file declares at its top level is the tree\'s')
+    eq('set', by[13], 'a workspace package the tree holds is no unknown code')
+    eq('set', by[14], 'nor is a relative import the tree does not hold')
+end)
 test('flowtype (ts): namespaces, re-exports, tsconfig paths and template substitutions reach the function', function ()
     if not parser_available('typescript') then skip 'no typescript parser' end
     local root = tree({
@@ -1543,6 +1591,11 @@ test('flowtype: a non-partial answer is the same under every schedule and a bigg
     local FIX = vim.fn.getcwd() .. '/tests/fixtures/flowsched/ark/schema/shared/'
     local files = {}
     for _, f in ipairs({ 'errors.ts', 'traversal.ts' }) do files['ark/schema/shared/' .. f] = assert(io.open(FIX .. f)):read('a') end
+    -- (the fixture is TRIMMED: its imports and some declarations were cut, so these names read as globals the tree never
+    -- defines — unknown code's since CART-2155, and every answer here would read partial. In arktype they are the
+    -- tree's own (@ark/util, locals): declared here at a top level, they stay what they were — empty)
+    files['ark/schema/shared/trimmed.ts'] = 'let CastableBase, ReadonlyPath, TraversalError, basePath, byPath, existingIndex,'
+        .. ' flatMorph, path, stringifyPath\n'
     local root = tree(files)
     store.ingest(ts.extract(root))
     local function rows(order)
