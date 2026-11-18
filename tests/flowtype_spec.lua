@@ -1322,7 +1322,7 @@ test('flowtype (ts): an instanceof guard with an unknown class, a hasInstance or
     eq('Leaf Node2', run({ 'import { Ext } from "nowhere";', 'if (v instanceof Ext) { v.name(); }' }, { open = true })[5],
         'an unresolved class keeps the whole source')
     eq('Leaf Node2', run({ 'export function g(C: any) { if (v instanceof C) { v.name(); } }' }, { open = true })[4],
-        'a class an exported function is handed keeps the whole source (empty today, unknown code\'s once CART-2052 seeds it)')
+        'a class an exported function is handed — unknown code\'s since CART-2052 — keeps the whole source')
     local guards = {
         'class Sub extends Leaf {}',
         'if (v instanceof Leaf) { v.name(); }',
@@ -1371,6 +1371,37 @@ end)
 -- and a bare specifier resolves through tsconfig `paths` (typebox-codegen, scored: `Formatter.Format(…)` from
 -- `export namespace Formatter`, reached via `export * from './formatter'` and `@sinclair/typebox-codegen` → src/index.ts:
 -- 12 → 183 of 183 exact-right). A call inside a template string's `${…}` is a probe too
+
+-- ★ OPEN SEEDS A TS / JS MODULE'S EXPORTS (CART-2052): the open seeding walked only Lua modules' values, so an exported
+-- TS function's parameter held NOTHING under open — a call on it answered `none`, a confident "no target", and an
+-- instanceof guard could never meet unknown code's class or object (G7.gfunk's / G7.gfpass's EXT clauses were
+-- equivalent mutants). Each file's module object is now an export root: its functions' parameters hold unknown code's
+-- value. Closed mode is unchanged (the other side)
+test('flowtype (ts): open mode seeds an exported function\'s parameters with unknown code\'s value', function ()
+    if not parser_available('typescript') then skip 'no typescript parser' end
+    local root = tree({ ['src/m.ts'] = table.concat({
+        'class Leaf { name(): string { return "leaf"; } }',
+        'export function h(w: any) { return w.name(); }',
+        'export function g(w: any) { if (w instanceof Leaf) { w.name(); } }',
+        'function k(w: any) { return w.name(); }',
+        'export default function (w: any) { return w.name(); }',
+    }, '\n') })
+    store.ingest(ts.extract(root))
+    local function kinds(open)
+        local by = {}
+        for _, p in ipairs(flowtype.of(store, { open = open }).probes) do
+            if p.member == 'name' then by[p.line] = p.kind end
+        end
+        return by
+    end
+    local o, c = kinds(true), kinds(false)
+    vim.fn.delete(root, 'rf')
+    eq('unknown', o[1], 'an exported function\'s parameter: unknown code\'s value, not nothing')
+    eq('unknown', o[2], 'and it passes an instanceof guard of a known class (its chain is not ours)')
+    eq('none', o[3], 'a function NOT exported is not seeded')
+    eq('unknown', o[4], 'the default export too')
+    eq({ 'none', 'none', 'none', 'none' }, { c[1], c[2], c[3], c[4] }, 'closed mode: unchanged')
+end)
 test('flowtype (ts): namespaces, re-exports, tsconfig paths and template substitutions reach the function', function ()
     if not parser_available('typescript') then skip 'no typescript parser' end
     local root = tree({

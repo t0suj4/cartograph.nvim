@@ -91,7 +91,12 @@ function M.walker(S, files)
     local stars = {} -- { module object, source module object }: `export * from './x'`, linked once every file is walked
     local function module_of(file)
         local o = modobj[file]
-        if not o then o = newobj('module:' .. file); modobj[file] = o; addobj(port('mod:' .. file), o) end
+        if not o then
+            o = newobj('module:' .. file); modobj[file] = o; addobj(port('mod:' .. file), o)
+            -- (an EXPORT ROOT of the open seeding, as a Lua module's value is: outside code may call what it exports — its
+            -- parameters may hold anything. A tree file only: a resolved import of a file not walked has no exports here)
+            if inset[file] and S.modports then S.modports[#S.modports + 1] = port('mod:' .. file) end
+        end
         return o
     end
     local function walk(file, src)
