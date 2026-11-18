@@ -258,7 +258,13 @@ M.EXPECTED = {
     -- nio: the annotated-lua tier (CART-0240). Calibrated on arrival rather than
     -- left reporting `~`, because it is PINNED and a pinned corpus can hold a
     -- baseline — an uncalibrated row is a note forever and gates nothing.
-    nio = { ['binding-as-use'] = 9, ['df-over-collects'] = 105 }, -- @ 21f5324
+    -- recalib 2026-11-18 (CART-2140), bisected, both steps a larger COMPARED population, both classes on the legacy side:
+    -- 1166f44c (CART-0813, a lua inline closure is a node) fns 158 -> 297, stmts 567 -> 1054: 9 / 105 -> 16 / 281;
+    -- 088669e0 (CART-0926/0927, a nested returned closure and a bracketed-key field fn are nodes) fns 319, stmts 1124:
+    -- -> 18 / 287. df-over-collects = the closure-leak granularity above (the outer row absorbs what is now the
+    -- closure's own node); binding-as-use = all 18 a value-less `local x` the legacy builder reads as a USE and flow
+    -- (rightly) as a def — the same wart the use axis has (CART-2136).
+    nio = { ['binding-as-use'] = 18, ['df-over-collects'] = 287 }, -- @ 21f5324
     -- synthetic corpora (tools/gen.lua): deterministic content, so these
     -- censuses are exact for (GEN_VERSION, seed) — recalibrate on gen bumps
     synlua = { ['df-over-collects'] = 49 }, -- closure-leak, flow-correct (@ gen v5)

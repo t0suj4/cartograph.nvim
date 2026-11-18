@@ -182,8 +182,11 @@ M.EXPECTED = {
         for_in_statement = 30, for_statement = 43, if_statement = 370, switch_case = 31,
         ['switch_case:opaque'] = 1, switch_default = 5, switch_statement = 11,
         try_statement = 9, while_statement = 8 },
-    nio = { rows = 924, opened = 201, opaque = 0, elseif_statement = 19, for_statement = 38,
-        if_statement = 141, while_statement = 3 },
+    -- recalib 2026-11-18 (CART-2140), bisected: 924 -> 1483 rows / 201 -> 238 opened at 1166f44c (CART-0813, a lua
+    -- inline closure is a node: its control statements are its own rows), -> 1580 / 256 at 088669e0 (CART-0926/0927,
+    -- nested returned closures and bracketed-key field fns are nodes). opaque stays 0.
+    nio = { rows = 1580, opened = 256, opaque = 0, elseif_statement = 21, for_statement = 50,
+        if_statement = 182, while_statement = 3 },
     php = { rows = 22372, opened = 5016, opaque = 282, case_statement = 434,
         ['case_statement:opaque'] = 276, catch = 13, ['cond:opaque'] = 4,
         default_statement = 78, ['default_statement:opaque'] = 1, do_statement = 4,

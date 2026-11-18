@@ -460,8 +460,10 @@ M.EXPECTED = {
         ['extra:match_expression'] = 2 },
     -- (CART-0433: 17 -> 1 — the compound-assignment binders were all of it but one for_statement)
     mootools = { total = 1, ['binder:for_statement'] = 1 },
-    nio = { total = 34, ['missing:return_statement'] = 15, ['missing:variable_declaration'] = 9,
-        ['missing:assignment_statement'] = 6, ['missing:function_call'] = 4 },
+    -- recalib 2026-11-18 (CART-2140): 34 -> 61 as closures became nodes (CART-0813 / 0926: more subjects, 395 of 395
+    -- covered), then 61 -> 0 at 58184371 (CART-0403): every disagreement was a table-constructor KEY du had read as a
+    -- variable, as synlua's 49 were.
+    nio = { total = 0 },
     -- ★★ FIRST PIN EVER (CART-0423). odin could not be censused at ALL until the per-file
     -- parse landed — it ran out of memory at subject 4150 of 32370 and reported nothing,
     -- so this corpus has been listed, extracted and pinned for `counts` while contributing
