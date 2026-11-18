@@ -1256,6 +1256,8 @@ return {
     -- half the time. The key is the LAST NAMED CHILD (base, key), which holds for
     -- the bracket/subscript grammars this contract targets.
     dynamic_callee_static_key = { string = true, number = true },
+    -- `t['k']` and `t.k` are one index in lua: a literal identifier key keys the call `t.k` (CART-0470)
+    bracket_literal_member = true,
     -- a lua def name is FULLY SELF-CONTAINED (`function X.prototype:m` carries its
     -- own qualifier — no enclosing class block to truncate, unlike php/c). So tear
     -- only defs whose OWN subtree holds the error, not everything after the first

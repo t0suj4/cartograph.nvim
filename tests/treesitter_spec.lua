@@ -5109,7 +5109,8 @@ test('treesitter: an indexed callee is DYNAMIC, a literal-keyed one is not', fun
     -- ★ A LITERAL KEY IS NOT DYNAMIC. Claiming we cannot see a member that is
     -- written down would be a false negative fact, and it is not a rare shape:
     -- measured 11 literal-keyed callees against 11 computed ones in this repo.
-    eq(false, seen['M.handlers["init"]'], 'a quoted key names its member')
+    -- (and since CART-0470 lua keys it as the member it names: `M.handlers.init`)
+    eq(false, seen['M.handlers.init'], 'a quoted key names its member: ' .. vim.inspect(seen))
     eq(false, seen['t[1]'], 'a numeric key too')
     eq(false, seen['M.plain'], 'and an ordinary call is untouched')
     vim.fn.delete(root, 'rf')

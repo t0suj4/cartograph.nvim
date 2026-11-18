@@ -1266,6 +1266,17 @@ end
 --- the BINDER an expression's ROOT name has at its site, as a key (CART-1715): `L` in `L.scratch()` / `function
 --- L.scratch()` -> 'local@<scope row>:<binder row>' | 'param@<scope row>:nil' | 'g' (a global) | nil (a bare name, or no
 --- scope model). Two dotted names with the same spelling name the same table only where their roots' keys agree
+--- `obj['name']` -> 'obj.name' when the LAST named child is a quoted identifier-shaped string and the object's text
+--- holds no bracket of its own (`a[i]['x']` stays as it is) | nil (CART-0470)
+function M._bracket_member(n, src)
+    local nk = n:named_child_count()
+    if nk < 2 then return nil end
+    local key, obj = n:named_child(nk - 1), n:named_child(0)
+    local kn = key and node_text(key, src):match('^["\']([%a_][%w_]*)["\']$')
+    local ot = kn and obj and node_text(obj, src)
+    if not (ot and ot:match('^[%a_][%w_.]*$')) then return nil end
+    return ot .. '.' .. kn
+end
 function M._root_key(x)
     if not jvt_sm or not x then return nil end
     local t = x:type()
@@ -9449,6 +9460,11 @@ local MATCH_OPTS = { match_limit = 65536 }
                     -- constrained ctor's member-init, CART-1090) and hand back the real one
                     if spec.name_node then namen = spec.name_node(defn) or namen end
                     name = name_text(namen, src)
+                    -- (the CALL side's rule, applied to the def: `M0['assert'] = function` defines `M0.assert`, so a
+                    -- call spelled either way meets it — CART-0470)
+                    if spec.bracket_literal_member and spec.dynamic_callee_types and spec.dynamic_callee_types[namen:type()] then
+                        name = M._bracket_member(namen, src) or name
+                    end
                     if spec.qualify then name = spec.qualify(name, defn, src) end
                 end
                 local sp = pos_of(defn)
@@ -10531,6 +10547,12 @@ local MATCH_OPTS = { match_limit = 65536 }
                 if calln and namen
                     and not (spec.call_skip or {})[node_text(namen, src)] then
                     local full = name_text(namen, src)
+                    -- ★ A LITERAL KEY IS THE MEMBER where the language says so (CART-0470): lua's `H['b'](x)` is
+                    -- `H.b(x)`, but keyed by its text it named no def and was stamped external no-def. Rewritten
+                    -- HERE, before qualification, so every pass below sees the dotted spelling it already handles
+                    if spec.bracket_literal_member and spec.dynamic_callee_types and spec.dynamic_callee_types[namen:type()] then
+                        full = M._bracket_member(namen, src) or full
+                    end
                     -- ★★ THE VERB IS THE SOURCE'S NAME, NOT THE RESOLUTION KEY.
                     -- `callee` is derived below by taking `full`'s last `[%w_]+`
                     -- run, and `full` is REWRITTEN by qualify_call — so a spec

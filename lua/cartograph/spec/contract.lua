@@ -251,6 +251,9 @@ M.SLOTS = {
     -- names its member in the source. Cross-language by construction — every
     -- bracket/subscript grammar has literal keys (CART-0345)
     dynamic_callee_static_key = 'TYPES',
+    -- a literal IDENTIFIER-shaped string key IS the member: `t['name']()` is `t.name()` (lua; not python, whose
+    -- `d['k']` is no attribute) — the call keys `t.name`, so it resolves where the dotted spelling does (CART-0470)
+    bracket_literal_member = 'TYPES',
     -- local-type inference ([[cartograph-local-type-inference]]): local_ret
     -- captures a set-once local's determining call (→ c.rt), methodsep is the
     -- return-typed method-key separator (Ret<sep>m) the generic pass reads.

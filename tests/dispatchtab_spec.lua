@@ -171,3 +171,33 @@ test('dispatchtab: an arm that is the caller is kept — recursion through the t
     eq({ 'a.py::ev@0>a.py::ev@0 closed a.py::var:OPS@4', 'a.py::ev@0>a.py::lit@2 closed a.py::var:OPS@4' }, edges(data))
     vim.fn.delete(root, 'rf')
 end)
+
+test('lua: a literal identifier key IS the member — H[\'b\'](x) keys H.b, a def M0[\'f\'] = function is named M0.f; python keeps d[\'k\'] apart (CART-0470)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local data, root = tree({ ['m.lua'] = table.concat({
+        'local M = {}',                                       -- 0
+        'local function on_b(x) return x end',                -- 1
+        'local H = { b = on_b }',                             -- 2
+        "M['f'] = function (x) return x end",                 -- 3  a def spelled with a literal key
+        "function M.go(x) return H['b'](x), M.f(x), M[\"f\"](x), H[1](x), T[1]['b'](x) end", -- 4
+        'return M' }, '\n') .. '\n' })
+    local by = {}
+    for _, c in ipairs(data.calls) do by[c.callee] = c end
+    eq('H.b', by.b.full)
+    eq('m.lua::on_b@1', by.b.to, 'the literal key resolves where H.b does')
+    local f = 0
+    for _, c in ipairs(data.calls) do
+        if c.callee == 'f' then f = f + 1; eq('M.f', c.full); eq('m.lua::M.f@3', c.to, 'either spelling meets the def') end
+    end
+    eq(2, f)
+    ok(by['H[1]'], 'a NUMBER key is no member name: kept as written')
+    for _, c in ipairs(data.calls) do eq(nil, (c.full or ''):find('T[1].b', 1, true), 'an object with a bracket of its own is kept as written') end
+    for _, n in ipairs(data.nodes) do ok(not n.name:find("['", 1, true), n.name) end
+    vim.fn.delete(root, 'rf')
+    if not parser_available('python') then return end
+    local pd, proot = tree({ ['a.py'] = "def add(x):\n    return x\nOPS = {'add': add}\ndef run(x):\n    return OPS['add'](x)\n" })
+    for _, c in ipairs(pd.calls) do
+        if c.fn == 'a.py::run@3' then eq(nil, c.full and c.full:find('OPS.add', 1, true), 'python: d[\'k\'] is no attribute') end
+    end
+    vim.fn.delete(proot, 'rf')
+end)
