@@ -3715,7 +3715,63 @@ test('flowdump: a type guard through a local alias of type(v), and a same-tag di
     o, n = run('local t = type(v.x);', 't == "table"'); eq(0, n, 'an alias of a heap path'); eq(all, o)
     o, n = run('local t, u = type(v), 1;', 't == "table"'); eq(0, n, 'a multiple declaration'); eq(all, o)
     o, n = run('local type = function () return "table" end; local t = type(v);', 't == "table"'); eq(0, n, 'a shadowed type'); eq(all, o)
-    o, n = run('local t = type(v);', 't == "table" and t == "table"'); eq(0, n, 'a conjunction is not a disjunction'); eq(all, o)
+    -- (a conjunction is no disjunction: since CART-2055 it is a CHAIN — one filter per conjunct)
+    o, n = run('local t = type(v);', 't == "table" and t == "table"'); eq(2, n, 'a conjunction: two chained filters')
+    eq(run(nil, 'type(v) == "table"'), o, 'and it narrows as one guard does')
+end)
+
+-- (CART-2055: a guard inside a CONJUNCTION — `type(t) == "table" and getmetatable(t) == c`, vimruntime iter.lua's packed
+-- check — filters too: every conjunct holds in the then-block, so each is a filter there, chained on the same y (the
+-- second reads the first's x). A bare local conjunct (`arg and getmetatable(arg) == cls`) is a truthiness test, no filter;
+-- any other conjunct (a call, a global) leaves the whole condition unfiltered)
+test('flowdump: guards inside a conjunction filter in a chain (CART-2055)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local n0 = #vim.split(CLASSES, '\n') - 1 -- (dump puts CLASSES first)
+    local function run(guard, extra)
+        local l = { 'local Z = {}', 'local A = {}', 'local mt = {}', 'local E = setmetatable({}, mt)', 'local function F() end' }
+        for _, x in ipairs(extra or {}) do l[#l + 1] = x end
+        l[#l + 1] = 'local function g(v, u) if ' .. guard .. ' then local w = v; Z.w = w end end'
+        l[#l + 1] = 'g(A, 1); g(E, 1); g(F, 1)'
+        local D = dump(table.concat(l, '\n') .. '\n')
+        local lab, vv, out, fs = {}, {}, {}, {}
+        for _, x in ipairs(D.sites) do lab[x.id] = x.label end
+        for _, e in ipairs(D.solution.v) do vv[e[1]] = e[2] end
+        for _, Fn in ipairs(D.functions) do
+            for _, i in ipairs(Fn.body) do
+                if i[1] == 'filterType' or i[1] == 'filterMeta' then fs[#fs + 1] = i end
+                if i[1] == 'store' and D.names.fields[i[3] + 1] == 'w' then
+                    for _, s0 in ipairs(vv[i[4]] or {}) do
+                        local lb = lab[s0]
+                        out[#out + 1] = lb:match('^tbl') and (({ 'Z', 'A', 'mt', 'E' })[tonumber(lb:match(':(%d+):%d+$')) - n0 + 1] or lb) or 'F'
+                    end
+                end
+            end
+        end
+        table.sort(out)
+        return table.concat(out, ' '), fs, D
+    end
+    local o, fs, D = run('type(v) == "table" and getmetatable(v) == mt')
+    eq('E', o, 'only E: a table whose metatable is mt')
+    eq(2, #fs, 'two filters'); eq('filterType', fs[1][1]); eq('filterMeta', fs[2][1])
+    eq(fs[1][2], fs[2][3], 'chained: the meta filter reads the type filter\'s x')
+    eq(0, flowcheck.check(D).failed, 'closed')
+    o, fs, D = run('(getmetatable(v) == mt) and type(v) == "table"'); eq('E', o, 'either order, parenthesized'); eq(2, #fs)
+    eq(fs[1][2], fs[2][3], 'chained in evaluation order'); eq(0, flowcheck.check(D).failed, 'closed')
+    o, fs, D = run('v and getmetatable(v) == mt'); eq('E', o, 'a truthiness conjunct: no filter of its own'); eq(1, #fs)
+    eq(0, flowcheck.check(D).failed, 'closed')
+    o, fs = run('u and type(v) == "function"'); eq('F', o, 'a truthiness test of ANOTHER local'); eq(1, #fs)
+    o, fs = run('type(u) == "number" and type(v) == "function"'); eq('F', o, 'guards on two locals: each filters'); eq(2, #fs)
+    ok(fs[1][3] ~= fs[2][3], 'not chained across variables')
+    -- (refused: the whole condition stays unfiltered)
+    for _, c in ipairs({
+        { 'G and getmetatable(v) == mt', 'a global conjunct' },
+        { 'Z.k and getmetatable(v) == mt', 'a heap read' },
+        { 'next(v) and getmetatable(v) == mt', 'a call between the guards' },
+        { 'type(v) == "table" or getmetatable(v) == mt', 'mixed disjunction' },
+        { 'not v and getmetatable(v) == mt', 'a negation is not a truthiness test of a local' },
+    }) do
+        local oo, ff = run(c[1]); eq(0, #ff, c[2]); eq('A E F', oo, c[2])
+    end
 end)
 
 -- (CART-2064, flowpath FLOW-0106 step 2, CORE.md D61; lua5.2 checked: probes in the ticket) At a STATED 5.2+, the

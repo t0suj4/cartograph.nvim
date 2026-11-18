@@ -2208,6 +2208,34 @@ local function build(store, opts)
         if not tag or (op == '~=' and tag == 'object' and lit ~= 'table') then return nil end
         return { nm = nm, y = p, tag = tag, pos = op == '==' }
     end
+    -- ★ A CONJUNCTION OF GUARDS (CART-2055): `if type(t) == "table" and getmetatable(t) == c then` — every conjunct holds in
+    -- the then-block, so each guard is a filter there, applied in order: x1 = filter(y), x2 = filter(x1), the block reads
+    -- the last (and guards on two locals filter each). A conjunct may also be a bare local (`arg and getmetatable(arg) ==
+    -- cls`): a truthiness test, no filter. Anything else in the chain → no filter at all (a precaution: a call there runs
+    -- between the guards). -> the guards in evaluation order, or nil when there is none
+    function G7.guards(c, lookup, reasg, txt, strval)
+        while c and c:type() == 'parenthesized_expression' and c:named_child_count() == 1 do c = c:named_child(0) end
+        if not c then return nil end
+        local g = G7.typeguard(c, lookup, reasg, txt, strval) or G7.metaguard(c, lookup, reasg, txt)
+        if g then return { g } end
+        if c:type() ~= 'binary_expression' then return nil end
+        local op, l, r
+        for _, x in tsutil.inext, c, -1 do if not x:named() then op = txt(x) elseif not l then l = x elseif not r then r = x end end
+        if op ~= 'and' or not (l and r) then return nil end
+        local out = {}
+        for _, side in ipairs({ l, r }) do
+            local gs = G7.guards(side, lookup, reasg, txt, strval)
+            if gs then
+                for _, x in ipairs(gs) do out[#out + 1] = x end
+            elseif side:type() == 'identifier' then
+                local _, glob = lookup(txt(side))
+                if glob then return nil end
+            else
+                return nil
+            end
+        end
+        return #out > 0 and out or nil
+    end
     -- (does the block hold a function — a closure that could CAPTURE the filtered variable? flowpath boxes captured
     -- variables, D32, and a filter writing a BOX is untested there: such a block is not refined — a precaution)
     function G7.hasfn(b)
@@ -5336,31 +5364,37 @@ local function build(store, opts)
                 scopes[#scopes + 1] = {}
                 for _, x in tsutil.inamed, n, -1 do stmt(x); if raises(x) then break end end
                 scopes[#scopes] = nil
-            elseif t == 'if_statement' and not G7.EXP['no-guard-filters'] and (G7.typeguard(n:field('condition')[1], lookup, reasg, txt, strval)
-                or G7.metaguard(n:field('condition')[1], lookup, reasg, txt)) and not G7.hasfn(n:field('consequence')[1]) then
-                -- (a TYPE GUARD: its then-block reads a filtered y, CART-1920 — G7.tagpass; or a METATABLE guard, G7.metaguard)
-                local g = G7.typeguard(n:field('condition')[1], lookup, reasg, txt, strval) or G7.metaguard(n:field('condition')[1], lookup, reasg, txt)
+            elseif t == 'if_statement' and not G7.EXP['no-guard-filters'] and G7.guards(n:field('condition')[1], lookup, reasg, txt, strval)
+                and not G7.hasfn(n:field('consequence')[1]) then
+                -- (a TYPE GUARD: its then-block reads a filtered y, CART-1920 — G7.tagpass; or a METATABLE guard, G7.metaguard;
+                -- or a conjunction of them, G7.guards — chained, each filter reading the one before it on the same y)
+                local gs = G7.guards(n:field('condition')[1], lookup, reasg, txt, strval)
                 local cq = n:field('consequence')[1]
                 for _, x in tsutil.inamed, n, -1 do
                     local xt = x:type()
                     if cq and x:id() == cq:id() then
+                        local sc = {}
+                        for _, g in ipairs(gs) do
+                        local y = sc[g.nm] or g.y
                         local xp = new()
                         local tag, pos = g.tag, g.pos
                         if g.c then -- (a metatable guard: nothing passes until the solve is done — G7.gfix)
-                            G7.MFILT[#G7.MFILT + 1] = { g.y, xp, g.c, {} }
-                            G7.TFILT[#G7.TFILT + 1] = { g.y, xp }
-                            G7.ins({ 'filterMeta', xp, g.y, g.c, '__metatable' })
+                            G7.MFILT[#G7.MFILT + 1] = { y, xp, g.c, {} }
+                            G7.TFILT[#G7.TFILT + 1] = { y, xp }
+                            G7.ins({ 'filterMeta', xp, y, g.c, '__metatable' })
                         else
                         -- (MUTED: what y holds now reaches x through the filter alone — a `new x a` per passing literal made x
                         -- non-fresh, D21's π-node condition, and a closure's second creation; flowpath FLOW-0189)
-                        G7.mu(function () filter(g.y, xp, function (o) return G7.tagpass(o, tag, pos) end) end)
-                        G7.TFILT[#G7.TFILT + 1] = { g.y, xp }
-                        G7.ins({ 'filterType', xp, g.y, tag, pos })
+                        G7.mu(function () filter(y, xp, function (o) return G7.tagpass(o, tag, pos) end) end)
+                        G7.TFILT[#G7.TFILT + 1] = { y, xp }
+                        G7.ins({ 'filterType', xp, y, tag, pos })
                         end
                         -- (walked after a frame write was seen — a closed function's instance, during the solve: it passes
                         -- all at once; MUTED, x's only writer stays the filter, D53)
-                        if G7.TFILTW then G7.mu(function () edge(g.y, xp) end) end
-                        scopes[#scopes + 1] = { [g.nm] = xp }
+                        if G7.TFILTW then G7.mu(function () edge(y, xp) end) end
+                        sc[g.nm] = xp
+                        end
+                        scopes[#scopes + 1] = sc
                         stmt(x)
                         scopes[#scopes] = nil
                     elseif xt == 'block' or xt:find('statement', 1, true) then stmt(x) else expr(x) end
