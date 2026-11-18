@@ -320,6 +320,270 @@ local function local_all(id, src, depth, seen, pred, tag)
     return false
 end
 
+-- ★ A MODULE VALUE THROUGH A LOADER (CART-1406): `local A = require('cartograph.algebra').load(); A.eq(x, y)` — the
+-- receiver's value is what `load` RETURNS, and load returns `require('cartograph.algebra.core')`'s module through a
+-- `pcall(require, …)` local and an upvalue cache. LV.value classifies an expression where its value is a module:
+--   { mod = 'name' }  a `require 'name'` (the global require, unshadowed), or a local only ever bound to one — its
+--                     nearest declaration and every assignment in the declaring scope, `pcall(require, 'name')`'s second
+--                     result included (a flow-insensitive superset of the reaching definitions, as `stringish`'s)
+--   { call = node }   the result of a call to an in-tree function: the CALLEE expression (the call record's `at`), so
+--                     the resolver can ask what that function returns
+--   LV.NIL            nil (a bare `local x`, `return nil, err`): skipped — a member call on nil raises, and a caller
+--                     that tests the result before use takes the other value
+--   nil               anything else, or values that disagree: no claim
+-- `assert(e)` is e (the global assert, unshadowed). Depth-bounded, cycle-guarded per binding.
+local LV = { NIL = {} }
+-- (one pass per SOURCE, by a query — the scan runs in C: the names the file BINDS anywhere (a local, a parameter, a loop
+-- variable, a local function) and, per name, every statement that binds it in source order: { statement, 'fn' for a
+-- `function name()` | false })
+LV.FQ_SRC = [[
+    (variable_declaration (variable_list (identifier) @n)) @s
+    (variable_declaration (assignment_statement (variable_list (identifier) @n))) @s
+    (assignment_statement (variable_list (identifier) @a)) @as
+    (parameters (identifier) @n)
+    (for_generic_clause (variable_list (identifier) @n))
+    (for_numeric_clause name: (identifier) @n)
+    (function_declaration "local" name: (identifier) @n)
+    (function_declaration name: (identifier) @fn) @f
+    (return_statement) @ret
+]]
+function LV.file(n, src)
+    if LV.src == src and LV.F then return LV.F end
+    LV.src = src
+    local r = n
+    while tsutil.parent(r) do r = tsutil.parent(r) end
+    LV.FQ = LV.FQ or vim.treesitter.query.parse('lua', LV.FQ_SRC)
+    local binds, stmts, rets = {}, {}, {}
+    local function put(nm, st, fn)
+        local l = stmts[nm]; if not l then l = {}; stmts[nm] = l end
+        l[#l + 1] = { st, fn }
+    end
+    for _, match in LV.FQ:iter_matches(r, src, 0, -1, { all = true }) do
+        local nm, st, fn
+        for id, nodes in pairs(match) do
+            local cap = LV.FQ.captures[id]
+            local x = nodes[#nodes]
+            if cap == 'n' then binds[node_text(x, src)] = true; nm = nm or node_text(x, src)
+            elseif cap == 'a' or cap == 'fn' then nm = node_text(x, src); fn = cap == 'fn' and 'fn' or false
+            elseif cap == 's' or cap == 'as' or cap == 'f' then st = x
+            elseif cap == 'ret' then
+                -- (a return, grouped by its nearest enclosing function: LV.returns)
+                local q = tsutil.parent(x)
+                while q and q:type() ~= 'function_definition' and q:type() ~= 'function_declaration' do q = tsutil.parent(q) end
+                if q then local l = rets[q:id()]; if not l then l = {}; rets[q:id()] = l end; l[#l + 1] = x end
+            end
+        end
+        if st and nm then put(nm, st, fn or false) end
+    end
+    for _, l in pairs(stmts) do table.sort(l, function (a, b) return select(3, a[1]:start()) < select(3, b[1]:start()) end) end
+    LV.F = { binds = binds, stmts = stmts, rets = rets }
+    return LV.F
+end
+function LV.shadowed(name, n, src)
+    -- (the extractor's scope model, where the hook was handed one: lexical and memoized — no file scan for a builtin)
+    if LV.sm then return LV.sm.binder(name, n) ~= nil end
+    return LV.file(n, src).binds[name] or false
+end
+function LV.same(a, b)
+    if a == LV.NIL or b == LV.NIL then return a == b end
+    if a.mod then return b.mod == a.mod end
+    return b.call ~= nil and a.call:id() == b.call:id()
+end
+function LV.combine(vals)
+    local out
+    for _, v in ipairs(vals) do
+        if v == nil then return nil end
+        if v ~= LV.NIL then
+            if out and not LV.same(out, v) then return nil end
+            out = out or v
+        end
+    end
+    return out or LV.NIL
+end
+-- (the string a `require` call names, or nil)
+function LV.reqlit(call, src)
+    local nm = call:field('name')[1]
+    if not (nm and nm:type() == 'identifier' and node_text(nm, src) == 'require') then return nil end
+    if LV.shadowed('require', call, src) then return nil end
+    local args = call:field('arguments')[1]
+    local a = args and (args:type() == 'string' and args or (args:named_child_count() == 1 and args:named_child(0)))
+    if not (a and a:type() == 'string') then return nil end
+    local t = node_text(a, src)
+    return t:match('^"([^"]*)"$') or t:match("^'([^']*)'$")
+end
+-- (the value a name in variable list `vl` receives from expression list `el`, by position; a position past a CALL at
+-- the end is that call's extra result — `pcall(require, 'x')`'s second is the module; LV.NIL when nothing is assigned)
+function LV.slot(vl, el, name, src, depth, seen)
+    local i, at = 0, nil
+    for _, v in tsutil.inamed, vl, -1 do
+        i = i + 1
+        if v:type() == 'identifier' and node_text(v, src) == name then at = i; break end
+    end
+    if not at then return nil end
+    local exprs = {}
+    if el then for _, x in tsutil.inamed, el, -1 do exprs[#exprs + 1] = x end end
+    if at <= #exprs then return LV.value(exprs[at], src, depth, seen) end
+    local last = exprs[#exprs]
+    if last and last:type() == 'function_call' then
+        local nm = last:field('name')[1]
+        local args = last:field('arguments')[1]
+        if at - #exprs + 1 == 2 and nm and nm:type() == 'identifier' and node_text(nm, src) == 'pcall'
+            and not LV.shadowed('pcall', last, src) and args and args:named_child_count() == 2 then
+            local f, a = args:named_child(0), args:named_child(1)
+            if f:type() == 'identifier' and node_text(f, src) == 'require' and not LV.shadowed('require', last, src)
+                and a:type() == 'string' then
+                local t = node_text(a, src)
+                local lit = t:match('^"([^"]*)"$') or t:match("^'([^']*)'$")
+                if lit then return { mod = lit } end
+            end
+        end
+        return nil
+    end
+    return LV.NIL
+end
+-- (every value a local name holds: its nearest declaration and every assignment to it in the declaring scope; nil when
+-- the name is a parameter, a loop variable, a global, or any binding is not classifiable)
+function LV.local_value(id, src, depth, seen)
+    local name = node_text(id, src)
+    -- (a global, or a parameter, holds no value this file proves: answered by the scope model before any scan)
+    if LV.sm then
+        local b = LV.sm.binder(name, id)
+        if not b or b.kind == 'param' then return nil end
+    elseif not LV.shadowed(name, id, src) then return nil end
+    local n = id
+    while n do
+        local p = tsutil.parent(n)
+        if not p then return nil end
+        local t = p:type()
+        if t == 'function_declaration' or t == 'function_definition' or t == 'for_generic_clause' or t == 'for_numeric_clause' then
+            for _, c in tsutil.inext, p, -1 do
+                if c:type() == 'parameters' or c:type() == 'variable_list' then
+                    for _, v in tsutil.inext, c, -1 do if v:named() and node_text(v, src) == name then return nil end end
+                end
+            end
+        end
+        local nbyte = select(3, n:start())
+        -- (p's direct declarations, by the names they bind, indexed ONCE per scope node per source: { statement, is a
+        -- function declaration } in order — the per-call scan of every statement of a big chunk was the cost)
+        if LV.dsrc ~= src then LV.dsrc, LV.didx = src, {} end
+        local idx = LV.didx[p:id()]
+        if not idx then
+            idx = {}
+            for _, c in tsutil.inext, p, -1 do
+                local function put(nm, fn) local l = idx[nm]; if not l then l = {}; idx[nm] = l end; l[#l + 1] = { c, fn } end
+                if c:type() == 'variable_declaration' then
+                    local a = c:named_child(0)
+                    local vl = a and (a:type() == 'assignment_statement' and a:named_child(0) or a)
+                    if vl then
+                        if vl:type() == 'identifier' then put(node_text(vl, src), false) end
+                        if vl:type() == 'variable_list' then
+                            for _, v in tsutil.inamed, vl, -1 do if v:type() == 'identifier' then put(node_text(v, src), false) end end
+                        end
+                    end
+                elseif c:type() == 'function_declaration' then
+                    local nm = c:field('name')[1]
+                    if nm and nm:type() == 'identifier' then put(node_text(nm, src), true) end
+                end
+            end
+            LV.didx[p:id()] = idx
+        end
+        local nearest
+        for _, e in ipairs(idx[name] or {}) do
+            if select(3, e[1]:end_()) <= nbyte then
+                if e[2] then return nil end -- (a function declaration of this name: a function, no module)
+                nearest = e[1]
+            end
+        end
+        if nearest then
+            local key = 'lv:' .. nearest:id() .. ':' .. name
+            if seen[key] ~= nil then return seen[key] or nil end
+            -- (memo per SOURCE: a file-level `M` is the receiver of most of a file's calls, and its declaring scope is the
+            -- whole file — walked once, not once per call. A value a query's cycle guard cut is conservative: cached)
+            if LV.msrc ~= src then LV.msrc, LV.mval = src, {} end
+            local mv = LV.mval[key]
+            if mv ~= nil then return mv or nil end
+            seen[key] = false -- (a cycle — `x = y; y = x` — decides nothing)
+            -- (an unclassifiable binding is `bad`: appending a nil would append nothing and drop it)
+            local vals, bad = {}, false
+            local function push(v) if v == nil then bad = true else vals[#vals + 1] = v end end
+            local function bind(stmt)
+                local a = stmt:named_child(0)
+                if stmt:type() == 'variable_declaration' then
+                    if a and a:type() == 'assignment_statement' then
+                        push(LV.slot(a:named_child(0), a:named_child(1), name, src, depth + 1, seen))
+                    elseif a then
+                        local vl = a:type() == 'variable_list' and a or nil
+                        if vl or (a:type() == 'identifier' and node_text(a, src) == name) then
+                            push(vl and LV.slot(vl, nil, name, src, depth + 1, seen) or LV.NIL)
+                        end
+                    end
+                else
+                    push(LV.slot(stmt:named_child(0), stmt:named_child(1), name, src, depth + 1, seen))
+                end
+            end
+            -- (every statement in p's subtree that binds the name, from the file's index: those inside p's bytes, from the
+            -- nearest declaration on)
+            local nstart = select(3, nearest:start())
+            local pend = select(3, p:end_())
+            for _, e in ipairs(LV.file(p, src).stmts[name] or {}) do
+                local st = e[1]
+                local sb = select(3, st:start())
+                if sb >= nstart and sb < pend then
+                    if e[2] == 'fn' then bad = true else bind(st) end
+                end
+            end
+            local v = not bad and LV.combine(vals) or nil
+            seen[key] = v or false
+            LV.mval[key] = v or false
+            return v
+        end
+        n = p
+    end
+    return nil
+end
+function LV.value(e, src, depth, seen)
+    if not e or depth > 12 then return nil end
+    local t = e:type()
+    if t == 'parenthesized_expression' then return LV.value(e:named_child(0), src, depth + 1, seen) end
+    if t == 'nil' then return LV.NIL end
+    if t == 'identifier' then return LV.local_value(e, src, depth + 1, seen) end
+    if t == 'function_call' then
+        local lit = LV.reqlit(e, src)
+        if lit then return { mod = lit } end
+        local nm = e:field('name')[1]
+        if nm and nm:type() == 'identifier' and node_text(nm, src) == 'assert' and not LV.shadowed('assert', e, src) then
+            local args = e:field('arguments')[1]
+            return LV.value(args and args:named_child(0), src, depth + 1, seen)
+        end
+        if nm and (nm:type() == 'identifier' or nm:type() == 'dot_index_expression' or nm:type() == 'method_index_expression') then
+            return { call = nm }
+        end
+    end
+    return nil
+end
+-- (the function's RETURNED value where it is a module, over every return statement of its own body — nested functions
+-- excluded; nil when any return is unclassifiable or two disagree)
+function LV.returns(fn, src)
+    local body = fn:field('body')[1]
+    if not body then return nil end
+    -- (every return statement of the FILE, from the file's one query pass (LV.file), grouped by its nearest enclosing
+    -- function: a query per function body cost a cursor each and rescanned nested functions' returns)
+    local vals, seen = {}, {}
+    for _, x in ipairs(LV.file(fn, src).rets[fn:id()] or {}) do
+        do
+            local el = x:named_child(0)
+            local e = el and (el:type() == 'expression_list' and el:named_child(0) or el)
+            local v
+            if e then v = LV.value(e, src, 0, seen) else v = LV.NIL end
+            if v == nil then return nil end
+            vals[#vals + 1] = v
+        end
+    end
+    if #vals == 0 then return nil end
+    local v = LV.combine(vals)
+    return v ~= LV.NIL and v or nil
+end
+
 -- ★ BUILT-IN RECORDS (CART-1150, record types): the Lua builtins whose result is a TABLE of known shape, and the
 -- fields of it that are strings — the reference manual's own statement, declared here. `debug.getinfo(1, 'S').source`
 -- is the tools' bootstrap idiom: 179 of the remaining `:sub` receivers on this repo. A PROJECT record's fields need
@@ -1654,6 +1918,23 @@ return {
     end,
     -- which LOCAL names this import: `local util = require 'x'`
     -- binds util (positional in multi-assignments; nil when unclear)
+    -- (CART-1406) what a member call's RECEIVER holds where it is a module — { mod = name } | { call = callee node } | nil
+    -- — and what a function RETURNS so: the loader chain `require('x').load().f()`, `local A = A_(); A.f()` (LV above)
+    receiver_value = function (calln, src, sm)
+        LV.sm = sm
+        local nm = calln:field('name')[1]
+        if not nm then return nil end
+        local t = nm:type()
+        if t ~= 'dot_index_expression' and t ~= 'method_index_expression' then return nil end
+        local v = LV.value(nm:field('table')[1], src, 0, {})
+        return v ~= LV.NIL and v or nil
+    end,
+    fn_returns = function (defn, src, sm)
+        LV.sm = sm
+        local t = defn:type()
+        if t ~= 'function_declaration' and t ~= 'function_definition' then return nil end
+        return LV.returns(defn, src)
+    end,
     import_bind = function (calln, src)
         local el = calln:parent()
         if not el or el:type() ~= 'expression_list' then return nil end

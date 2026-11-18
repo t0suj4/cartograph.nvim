@@ -78,7 +78,7 @@ function M.enrich(data, opts)
     -- not proven": that would pull in every same-file exact match (~2x the candidates on
     -- self) and each candidate costs lua-ls an open file. Same reach as before, minus the
     -- accidental loss.
-    local BINDING_DERIVED = { module_alias = true, field_alias = true }
+    local BINDING_DERIVED = { module_alias = true, field_alias = true, loader = true } -- (loader: CART-1406)
     local inferred_in, want_tail = {}, {}
     for _, c in ipairs(calls) do
         if c.file:match('%.lua$') and not c.dynamic then

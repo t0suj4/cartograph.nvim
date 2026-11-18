@@ -1720,7 +1720,9 @@ test('flowtype: a profile function returning its generic parameter (assert) retu
     local root = tree({
         ['a.lua'] = 'local A = {}\nfunction A.run(self) return 1 end\nreturn A\n',
         ['b.lua'] = 'local B = {}\nfunction B.run(self) return 2 end\nreturn B\n',
-        ['main.lua'] = 'local A = require "a"\nlocal x = assert(A, "no a")\nreturn x:run()\n',
+        -- (through a table FIELD: `assert(A)` of a required A is a receiver the extractor proves since CART-1406 — the
+        -- loader pass links x:run() by binding, and flow answers only what the extractor left ambiguous)
+        ['main.lua'] = 'local A = require "a"\nlocal t = { a = A }\nlocal x = assert(t.a, "no a")\nreturn x:run()\n',
     })
     store.ingest(ts.extract(root))
     local R = flowtype.solve(store, { open = false })
@@ -1744,10 +1746,13 @@ test('flowtype: a closure whose parameter saturates gets an instance per call si
         ['main.lua'] = table.concat({
             'local A = require "a"',
             'local count = 0',
+            -- (use returns its upvalue through a FIELD: `return A` of a required A is a module the extractor proves since
+            -- CART-1406, and `r:run()` would be linked by binding before flow is asked)
+            'local T = { a = A }',
             'local function use(x)',
             '  count = count + 1',
             '  x:run()',
-            '  return A',
+            '  return T.a',
             'end',
             'use(A); use({ n = 1 })',
             'local r = use({ n = 2 })',
@@ -1958,7 +1963,9 @@ test('flowtype: pcall(require, "m") reaches module m', function ()
         ['lua/fx/other.lua'] = 'local O = {}\nfunction O.run() return 2 end\nreturn O\n',
         ['lua/fx/main.lua'] = table.concat({
             'local ok, A = pcall(require, "fx.core")',
-            'local function load() return A end',
+            -- (through a table FIELD: `return A` of a pcall-required A is a module the extractor proves since CART-1406)
+            'local H = { a = A }',
+            'local function load() return H.a end',
             'return load().run()',
         }, '\n'),
         ['plugin/fx.lua'] = 'require("fx.main"); require("fx.other")\n',
@@ -1968,7 +1975,7 @@ test('flowtype: pcall(require, "m") reaches module m', function ()
     local callrec, atr = require 'cartograph.callrec', require 'cartograph.at'
     local v, refused
     for _, c in ipairs(store.data.calls) do
-        if callrec.file(c) == 'lua/fx/main.lua' and c.at and atr.sl(c.at) == 2 and (callrec.callee(c) == 'run') then v = R.verdict(c); refused = c.refused end
+        if callrec.file(c) == 'lua/fx/main.lua' and c.at and atr.sl(c.at) == 3 and (callrec.callee(c) == 'run') then v = R.verdict(c); refused = c.refused end
     end
     vim.fn.delete(root, 'rf')
     if not refused then skip 'the extractor already decides load().run()' end
