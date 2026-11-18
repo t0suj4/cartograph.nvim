@@ -5049,6 +5049,20 @@ local function resolve_local_callable(cv, node_index, exact, addref, parent_fn, 
                         cset(i, 'refused', { rule = 'fn-value' })
                     end
                     n = n + 1
+                elseif not regime and cget(i, 'cb') ~= nil and cget(i, 'cin') then
+                    -- ★ BOUND AT ITS SITE, IN A BLOCK fn.locals DOES NOT HOLD (CART-2146). callee_binding reads fn.locals,
+                    -- which is POSITION-BLIND and so holds only the binders visible across the body (go_fn_locals: a
+                    -- nested block's `:=` and a range clause's variables stay out, or they would shadow every call of
+                    -- the name in the function). The scope model saw the binder at the call's own site (cb, CART-1602):
+                    -- hugo `if … { d := debounce.New(…); d(…) }`, `for _, handler := range xs { handler(e) }`. Such a
+                    -- call goes through a local value, so it is refused fn-value — never searched by name (a same-file
+                    -- `func d` is shadowed, which the callee veto already says when one exists), never stamped external
+                    -- (no-def was a wrong fact) and never noise for being short. Only an INNER binder (cin): a file-level
+                    -- `local assert = assert` / `local unpack = unpack or table.unpack` is a module alias the stdlib
+                    -- reading already answers (se, bnw).
+                    cset(i, 'ext', nil)
+                    cset(i, 'refused', { rule = 'fn-value' })
+                    n = n + 1
                 end
             end
         end
@@ -11058,13 +11072,16 @@ local MATCH_OPTS = { match_limit = 65536 }
                     -- go through a local — the languages declaring fn_locals; ruby / java / php call a method or a
                     -- function by name; and lua, whose forward declaration IS the later def — CART-1602 — once its
                     -- binders said which are no value of their own, `byname`: CART-1651)
-                    local cb, cbe, cba, cfree
+                    local cb, cbe, cba, cfree, cin
                     if (spec.fn_locals or spec.bound_names_shadow) and not method and (full == nil or full == callee) and namen then
                         cb, cbe, cba = M._bound_value(callee, namen)
                         -- (FREE: no binder at all in any enclosing scope — true or absent, a flag; CART-2128)
                         if cb == nil and spec.free_names_skip_locals and M._binder(callee, namen) == -1 then cfree = true end
+                        -- (bound in an INNER scope — a block, a function — not at the file's outermost one: the binders
+                        -- fn.locals may miss, CART-2146. A file-level `local assert = assert` keeps its stdlib reading)
+                        if cb ~= nil then local bd = M._binder(callee, namen); if bd and bd < -1 then cin = true end end
                     end
-                    local c = { callee = callee, args = args, argv = argv, cb = cb, cbe = cbe, cba = cba, cfree = cfree,
+                    local c = { callee = callee, args = args, argv = argv, cb = cb, cbe = cbe, cba = cba, cfree = cfree, cin = cin,
                         crk = (full and full ~= callee and namen) and M._root_key(calln:field('name')[1]) or nil,
                         -- (a flag is true or absent, never false: the cache's segment stores flags as bits, so a false
                         -- came back absent and a warm call was another record than the cold one, CART-1844)

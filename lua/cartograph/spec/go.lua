@@ -292,6 +292,10 @@ local GO_LEXICAL_SCOPES = {
     if_statement = { kind = 'local', harvest = go_ctrl }, for_statement = { kind = 'local', harvest = go_ctrl },
     expression_switch_statement = { kind = 'local', harvest = go_ctrl },
     type_switch_statement = { kind = 'local', harvest = go_ctrl },
+    -- (a CASE CLAUSE is a scope of its own — its statements hang off the clause, no block node: hugo's
+    -- `case reflect.String: stringLess, close := collatorStringLess(p); defer close()`, CART-2146)
+    expression_case = { kind = 'local', harvest = go_block }, type_case = { kind = 'local', harvest = go_block },
+    default_case = { kind = 'local', harvest = go_block }, communication_case = { kind = 'local', harvest = go_block },
 }
 -- the call-argument / callee gate's binders (fn.locals, CART-1597's hook). That gate is POSITION-BLIND — a name in
 -- fn.locals shadows every call of it in the function — so it gets only the binders visible across the body: the
