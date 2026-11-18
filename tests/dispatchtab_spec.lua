@@ -138,6 +138,14 @@ test('dispatchtab: the agent labels the arms population:dispatch-table, not a me
     eq({ 'population:dispatch-table' }, by.c.prov)
     eq('inferred', by.on_a.tier, 'hedged')
     vim.fn.delete(root, 'rf')
+    -- an OPEN table's arms say so
+    local d2, r2 = tree({ ['m.lua'] = 'local M = {}\nlocal function f(x) return x end\nlocal function g(x) return x end\n'
+        .. 'local H = { a = f, b = g }\nfunction M.add(z) H.z = z end\nfunction M.go(k) return H[k](1) end\nreturn M\n' })
+    require('cartograph.postpass').run(d2, { say = function () end })
+    store.ingest(d2)
+    local b = require('cartograph.agent').answer(store, 'edges_callees', { node = 'm.lua::M.go@5' })
+    eq({ 'population:dispatch-table:open' }, b.result[1].prov, vim.inspect(b.result))
+    vim.fn.delete(r2, 'rf')
 end)
 
 test('dispatchtab: an arm is named only when exactly one function answers — two same-named, it is counted unnamed; the caller itself stays an arm (CART-0470)', function ()
@@ -200,4 +208,77 @@ test('lua: a literal identifier key IS the member — H[\'b\'](x) keys H.b, a de
         if c.fn == 'a.py::run@3' then eq(nil, c.full and c.full:find('OPS.add', 1, true), 'python: d[\'k\'] is no attribute') end
     end
     vim.fn.delete(proot, 'rf')
+end)
+
+test('dispatchtab: a ref naming only a function NESTED in another is no arm — the module-level name is something else (CART-0470)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local data, root = tree({ ['m.lua'] = table.concat({
+        "local f = require('x').f",                                           -- 0  the module-level f: no function node
+        'local function outer() local function f() return 0 end return f end', -- 1  the only function NAMED f, nested
+        'local function g(x) return x end',                                   -- 2
+        'local H = { a = f, b = g }',                                         -- 3
+        'local function go(k) return H[k](1) end',                            -- 4
+        'return go, outer' }, '\n') .. '\n' })
+    local s = DT.attach(data)
+    eq({ '4 H[k] m.lua::var:H@3 named=1 unnamed=1 closed' }, rows(s))
+    eq({ 'm.lua::go@4>m.lua::g@2 closed m.lua::var:H@3' }, edges(data), 'never go -> outer\'s nested f')
+    vim.fn.delete(root, 'rf')
+end)
+
+test('dispatchtab: a write from ANOTHER file opens the table — a python import, a lua global (CART-0470)', function ()
+    if not parser_available('lua') or not parser_available('python') then skip 'no lua / python parser' end
+    local data, root = tree({
+        ['a.py'] = 'def add(x):\n    return x\ndef sub(x):\n    return x\nOPS = {\'add\': add, \'sub\': sub}\ndef run(op, x):\n    return OPS[op](x)\n',
+        ['b.py'] = 'import a\ndef plug(f):\n    a.OPS[\'y\'] = f\n',
+        ['h.lua'] = 'local function f(x) return x end\nlocal function g(x) return x end\nH = { a = f, b = g }\nfunction go(k) return H[k](1) end\n',
+        ['w.lua'] = 'function plug(z) H.z = z end\n',
+    })
+    local s = DT.attach(data)
+    eq({ '3 H[k] h.lua::var:H@2 named=2 unnamed=0 open', '6 OPS[op] a.py::var:OPS@4 named=2 unnamed=0 open' }, rows(s))
+    vim.fn.delete(root, 'rf')
+end)
+
+test('dispatchtab: attach twice changes nothing; a pair already called directly gets no hedged copy (CART-0470)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local data, root = tree({ ['m.lua'] = table.concat({
+        'local function f(x) return x end',
+        'local function g(x) return x end',
+        'local H = { a = f, b = g }',
+        'local function go(k) return H[k](1), f(2) end',
+        'return go' }, '\n') .. '\n' })
+    DT.attach(data)
+    local once, n = edges(data), #data.edges
+    DT.attach(data)
+    eq(once, edges(data))
+    eq(n, #data.edges)
+    eq({ 'm.lua::go@3>m.lua::g@1 closed m.lua::var:H@2' }, once, 'go -> f is a call edge already')
+    local base = 0
+    for _, e in ipairs(data.edges) do if e.kind == 'ref' and e.from == 'm.lua::go@3' and e.to == 'm.lua::f@0' then base = base + 1 end end
+    eq(1, base)
+    vim.fn.delete(root, 'rf')
+end)
+
+test('lua literal key: parallel extraction names and keys it the same — the bracket-named def, the call (CART-0470)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
+    local files = {
+        ['a.lua'] = "local M = {}\nM['f'] = function (x) return x end\nlocal function on_b(x) return x end\nlocal H = { b = on_b, c = on_b }\nfunction M.go(x) return H['b'](x), M.f(x), M['f'](x) end\nreturn M\n",
+        ['b.lua'] = "local A = require('a')\nreturn function (x) return A['go'](x), A.f(x) end\n",
+    }
+    for rel, text in pairs(files) do local fd = assert(io.open(root .. '/' .. rel, 'w')); fd:write(text); fd:close() end
+    local function sig(d)
+        local t = {}
+        for _, c in ipairs(d.calls) do t[#t + 1] = ('%s:%d %s %s %s'):format(c.file, c.line, c.callee, tostring(c.full), tostring(c.to)) end
+        for _, n in ipairs(d.nodes) do if n.kind == 'function' then t[#t + 1] = 'node ' .. n.id end end
+        table.sort(t)
+        return t
+    end
+    local inline = sig(ts.extract(root))
+    local done
+    require('cartograph.parallel').extract(root, { workers = 2, on_done = function (d) done = d end })
+    vim.wait(120000, function () return done ~= nil end, 50)
+    ok(done, 'parallel finished')
+    eq(inline, sig(done))
+    ok(vim.tbl_contains(inline, 'node a.lua::M.f@1'), vim.inspect(inline))
+    vim.fn.delete(root, 'rf')
 end)

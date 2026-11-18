@@ -1423,7 +1423,8 @@ local function edge_provs(store, from, to)
             if e.kind == 'ref' and type(e.pop) == 'table' and e.pop.rule and e.from and e.to then
                 local k = e.from .. '\31' .. e.to
                 local set = idx[k]; if not set then set = {}; idx[k] = set end
-                set['population:' .. tostring(e.pop.rule)] = true
+                -- (`:open` when the population is a lower bound — dispatchtab's open table)
+                set['population:' .. tostring(e.pop.rule) .. (e.pop.closed == false and ':open' or '')] = true
             end
         end
         c = { gen = gen, data = data, idx = idx }
@@ -5221,7 +5222,7 @@ M.VERBS = {
     edges_callers = {
         answers = 'who-uses-it',
         refuses = { 'ambiguous-file', 'no-address', 'no-subject', 'stale-ref', 'unknown-file', 'unknown-node' },
-        summary = 'who calls this — each row with its own resolution tier and `prov`, the resolvers that landed its edge (base = a name match, recv = the receiver TYPE keyed it, super, typed_receiver, … ; population:<rule> for a candidate of a dynamic call (an arm of a dispatch table, an implementer of a behaviour); not-a-call for a reference)',
+        summary = 'who calls this — each row with its own resolution tier and `prov`, the resolvers that landed its edge (base = a name match, recv = the receiver TYPE keyed it, super, typed_receiver, … ; population:<rule> for a candidate of a dynamic call (an arm of a dispatch table, an implementer of a behaviour; :open when that set is a lower bound); not-a-call for a reference)',
         subject = 'node',
         tier_basis = 'resolution', tier_headline = 'floor', needs_calls = true,
         absences = { 'absent', 'refused', 'frontier' },
