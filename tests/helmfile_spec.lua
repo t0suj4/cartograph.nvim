@@ -172,7 +172,7 @@ test('helmfile: a .gotmpl layer RENDERED by helmfile itself — state values, .R
     })
     vim.system({ 'sh', '-c', 'cd "$1" && git init -q && git add -A', 'sh', root }):wait()
     local data = { root = root, nodes = {}, edges = {} }
-    local st = H.attach(data)
+    local st = H.attach(data, { render = true })
     eq({}, st.render_refusals)
     eq({ 'secrets/app.yaml' }, st.standins, 'the private file is stood in by {} and listed')
     local by = {}
@@ -188,8 +188,82 @@ test('helmfile: a .gotmpl layer RENDERED by helmfile itself — state values, .R
     local f = io.open(root .. '/config/other.yaml.gotmpl', 'w'); f:write('gone: {{ .Values.nope }}\n'); f:close()
     vim.system({ 'sh', '-c', 'cd "$1" && git add -A', 'sh', root }):wait()
     local data2 = { root = root, nodes = {}, edges = {} }
-    local st2 = H.attach(data2)
+    local st2 = H.attach(data2, { render = true })
     eq(1, #st2.render_refusals)
     ok(st2.render_refusals[1]:find('map has no entry for key "nope"', 1, true), st2.render_refusals[1])
     eq(true, data2.helmfile.releases[1].lower_bound)
+end)
+
+-- ★ CART-1919: rendering EXECUTES the analysed repo (a values template may exec / readFile), so an ingest that did not
+-- ask renders nothing. A stand-in `helmfile` on PATH leaves a mark when it runs: unasked, no mark, the layer stays a
+-- lower bound and the helmfile is listed as not rendered; config or opts.render = true runs it; opts.render = false
+-- beats the config.
+test('helmfile: rendering a .gotmpl layer is OPT-IN — an unasked ingest runs nothing of the repo (CART-1919)', function ()
+    ready()
+    local config = require 'cartograph.config'
+    local bin = vim.fn.tempname(); vim.fn.mkdir(bin, 'p')
+    local mark = bin .. '/ran'
+    local fd = assert(io.open(bin .. '/helmfile', 'w'))
+    fd:write('#!/bin/sh\necho x >> "' .. mark .. '"\nexit 1\n'); fd:close()
+    vim.fn.setfperm(bin .. '/helmfile', 'rwx------')
+    local root = repo({
+        ['clusters/c.yaml'] = 'releases:\n  - name: app\n    chart: x/app\n    values:\n      - ../config/app.yaml.gotmpl\n',
+        ['config/app.yaml.gotmpl'] = 'a: {{ exec "id" (list) }}\n',
+    })
+    vim.system({ 'sh', '-c', 'cd "$1" && git init -q && git add -A', 'sh', root }):wait()
+    local was_path, was_cfg = vim.env.PATH, config.helmfile_render
+    local function runs() return vim.fn.filereadable(mark) == 1 end
+    local ok_, err = pcall(function ()
+        vim.env.PATH = bin .. ':' .. was_path
+        eq(bin .. '/helmfile', H.binary(), 'the stand-in is the helmfile found')
+        config.helmfile_render = false
+        local data = { root = root, nodes = {}, edges = {} }
+        local st = H.attach(data)
+        eq(false, runs(), 'unasked: helmfile never ran')
+        eq({ 'clusters/c.yaml' }, st.render_off)
+        eq({}, st.render_refusals, 'not a failure of helmfile: it was not asked')
+        eq('templated', data.helmfile.releases[1].layers[1].state)
+        eq(true, data.helmfile.releases[1].lower_bound)
+        ok(H.summary(st):find('1 helmfile(s) with templated layers not rendered (opt-in)', 1, true), H.summary(st))
+        -- the config asks
+        config.helmfile_render = true
+        local st2 = H.attach({ root = root, nodes = {}, edges = {} })
+        eq(true, runs(), 'asked: helmfile ran')
+        eq({}, st2.render_off)
+        eq(1, #st2.render_refusals, 'the stand-in fails: refused by name')
+        -- opts.render = false beats the config; opts.render = true beats a config that says no
+        vim.fn.delete(mark)
+        H.attach({ root = root, nodes = {}, edges = {} }, { render = false })
+        eq(false, runs(), 'opts.render = false')
+        config.helmfile_render = false
+        H.attach({ root = root, nodes = {}, edges = {} }, { render = true })
+        eq(true, runs(), 'opts.render = true')
+    end)
+    vim.env.PATH, config.helmfile_render = was_path, was_cfg
+    vim.fn.delete(bin, 'rf'); vim.fn.delete(root, 'rf')
+    assert(ok_, err)
+end)
+
+test('helmfile_releases: the agent names the helmfiles it did not render and why (CART-1919)', function ()
+    ready()
+    local config = require 'cartograph.config'
+    local store = require 'cartograph.store'
+    local root = repo({
+        ['clusters/c.yaml'] = 'releases:\n  - name: app\n    chart: x/app\n    values:\n      - ../config/app.yaml.gotmpl\n',
+        ['config/app.yaml.gotmpl'] = 'a: {{ .Values.x }}\n',
+    })
+    local was = config.helmfile_render
+    config.helmfile_render = false
+    local data = { root = root, nodes = {}, edges = {} }
+    H.attach(data)
+    config.helmfile_render = was
+    store.ingest(data)
+    local a = require('cartograph.agent').answer(store, 'helmfile_releases', {})
+    local note
+    for _, n in ipairs(a.notes or {}) do if n.premise == 'render-not-asked' then note = n end end
+    ok(note, vim.inspect(a.notes))
+    eq('frontier', note.kind)
+    eq({ 'clusters/c.yaml' }, note.evidence.helmfiles)
+    ok(note.why:find('opt-in', 1, true), note.why)
+    vim.fn.delete(root, 'rf')
 end)

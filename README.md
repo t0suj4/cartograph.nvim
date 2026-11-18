@@ -1279,7 +1279,11 @@ chart over its effective values: what all deployments of the chart share, and th
 each one sets.
 
 It is honest about what it cannot read: a `.gotmpl` values file is a template, not data, so it
-is skipped and the release is marked as a **lower bound**; `secrets:` point into a private
+is skipped and the release is marked as a **lower bound**. Helmfile itself can render it
+(`helmfile build --embed-values` on a scratch copy, network cut), but a values template may run
+commands and read files, so that is **opt-in**: set `helmfile_render = true` (or
+`CARTOGRAPH_HELMFILE_RENDER=1`) for a repo you trust, and `helmfile_releases` names every
+helmfile it did not render and why. `secrets:` point into a private
 repository and are counted as a frontier. And it **claims** its files, so the manifest reader
 no longer counts every values file as a failed manifest. On jenkins-infra's
 `kubernetes-management` that is 4 clusters, 55 releases and 65 values layers; the manifest

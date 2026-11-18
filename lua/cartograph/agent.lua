@@ -5058,6 +5058,11 @@ local function v_helmfile_releases(store)
         notes[#notes + 1] = { kind = 'frontier', premise = 'private-file', why = s .. ' does not exist here (a private repo): rendered as an empty {} stand-in' }
     end
     for _, s in ipairs(hf.render_refusals or {}) do notes[#notes + 1] = { kind = 'refused', premise = 'helmfile-render', why = s } end
+    if #(hf.render_off or {}) > 0 then
+        notes[#notes + 1] = { kind = 'frontier', premise = 'render-not-asked', why = 'not rendered: '
+            .. table.concat(hf.render_off, ', ') .. ' — ' .. require('cartograph.helmfile').NOT_ASKED,
+            evidence = { helmfiles = hf.render_off } }
+    end
     if secrets > 0 then
         notes[#notes + 1] = { kind = 'frontier', premise = 'secrets', why = ('%d secrets file reference(s): they live outside this repo (private), never read'):format(secrets) }
     end

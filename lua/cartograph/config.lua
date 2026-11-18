@@ -229,6 +229,12 @@ M.sync_on_ascend = true
 -- { source = '<mcp name>', prefix = 'wp_'? } (prefix auto-detects)
 M.db = nil
 
+-- RENDER a helmfile's `.gotmpl` values layers with helmfile itself during the post-pass (CART-1318). Off by default
+-- (CART-1919): helmfile templates can exec commands and read files, so rendering RUNS what the analysed repo says, as
+-- you, with only the network cut. Turn it on for a repo you trust; off, a templated layer is a lower bound, and
+-- helmfile_releases says why it was not rendered.
+M.helmfile_render = vim.env.CARTOGRAPH_HELMFILE_RENDER == '1'
+
 -- YOUR OWN lint rules, run beside the built-in ones by :CartographLint, :CartographLintSigns and the agent's
 -- lint_run (CART-0127). A list of { name, run = function (store) -> { {file, line, message, col?}, … },
 -- severity?, quantifier?, closed_over?, disposition? } — the shape and the defaults are in cartograph/lint.lua.

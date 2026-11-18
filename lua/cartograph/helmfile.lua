@@ -280,6 +280,16 @@ end
 
 local R0 = { start = { line = 0, char = 0 }, ['end'] = { line = 0, char = 0 } }
 
+M.NOT_ASKED = 'a values template can exec commands of the analysed repo\'s choosing, so rendering it is opt-in'
+    .. ' (config.helmfile_render = true, or CARTOGRAPH_HELMFILE_RENDER=1): its layers stay a lower bound'
+
+--- does this attach render `.gotmpl` layers? `opts.render` (true / false) decides; unset, the host's config does —
+--- and the default is NO (CART-1919)
+function M.render_wanted(opts)
+    if opts and opts.render ~= nil then return opts.render == true end
+    return require('cartograph.config').helmfile_render == true
+end
+
 --- Mint the release layer into `data`. Idempotent under refresh.
 --- @return table stats
 function M.attach(data, opts)
@@ -306,12 +316,17 @@ function M.attach(data, opts)
         end
     end
     if #hfs == 0 then data.helmfile = nil; return stats end
-    -- the `.gotmpl` layers, RENDERED by helmfile itself where it is installed (CART-1318)
-    stats.rendered, stats.standins, stats.render_refusals = 0, {}, {}
+    -- the `.gotmpl` layers, RENDERED by helmfile itself where it is installed (CART-1318) — ONLY ON A HOST THAT ASKED
+    -- (CART-1919): a values template may exec / readFile, so rendering runs commands the ANALYSED repo chooses, as the
+    -- user, with only the network cut. An ingest is a read; unasked, a templated layer stays the lower bound it was.
+    stats.rendered, stats.standins, stats.render_refusals, stats.render_off = 0, {}, {}, {}
+    local render = M.render_wanted(opts)
     for i, hf in ipairs(hfs) do
         local templated = false
         for _, rr in ipairs(hf.releases) do for _, l in ipairs(rr.layers) do if l.state == 'templated' then templated = true end end end
-        if templated and not (opts and opts.render == false) then
+        if templated and not render then
+            stats.render_off[#stats.render_off + 1] = hf.file
+        elseif templated then
             local rendered, extra = M.render_templated(data.root, hf)
             if rendered then
                 local again = M.read(data.root, hf.file, rendered)
@@ -374,7 +389,7 @@ function M.attach(data, opts)
     end
     for _ in pairs(served) do stats.hosts = stats.hosts + 1 end
     data.helmfile = { helmfiles = hfs, releases = releases, charts = charts, served = served, claimed = claimed,
-        standins = stats.standins, render_refusals = stats.render_refusals }
+        standins = stats.standins, render_refusals = stats.render_refusals, render_off = stats.render_off }
     return stats
 end
 
@@ -399,6 +414,7 @@ function M.summary(s)
     return ('helmfile: %d helmfile(s), %d release(s), %d values layer(s) (%d templated, %d missing), %d secrets ref(s)'
         .. ' (private — a frontier), %d no-op override(s), %d chart(s) with version skew, %d served host(s)')
         :format(s.helmfiles, s.releases, s.layers, s.templated, s.missing, s.secrets, s.noops, s.skew, s.hosts)
+        .. (#(s.render_off or {}) > 0 and ('; %d helmfile(s) with templated layers not rendered (opt-in)'):format(#s.render_off) or '')
 end
 
 return M
