@@ -8020,6 +8020,10 @@ local function reduce_mentions(file, buf, L)
         if eligible and not callee and fnrefs and fnref_ok
             and not (write and memset and memset[ord]) then
             local u = L.fn_unique[name]
+            -- ★ ANOTHER FILE'S CONFINED LOCAL IS NO TARGET BY NAME (CART-2142) — the call resolver's rule (CART-0230 /
+            -- CART-1081, `confined`), which this walk never asked: nvim-nio's `tasks.wrap(...)` sites, and its own
+            -- `function nio.tasks.wrap`, linked (hedged) to scripts/gendocs.lua's never-escaping `local function wrap`
+            if u and L.confined and L.confined(u, file) then u = nil end
             if u and sameonly and u.file ~= file then u = nil end -- (a vocabulary word reaches only this file's def)
             if u and L.scopes and L.scopes[u.file] ~= L.scopes[file] then
                 u = nil -- unique, but across a boundary
@@ -8387,7 +8391,8 @@ function M.lookups(nodes, root, narrow, edges)
             for _, k in ipairs(keys_of(n)) do
                 if (not want or want[k]) and count[k] == 1 then
                     fn_unique[k] = { id = n.id, file = n.file,
-                        line = atr.sl(n.range), rebinds = (n.kind == 'function' and not n.cbarg) or nil } -- (CART-0629)
+                        line = atr.sl(n.range), rebinds = (n.kind == 'function' and not n.cbarg) or nil, -- (CART-0629)
+                        exported = n.exported, escapes = n.escapes, flocal = n.flocal } -- (confined(), CART-2142)
                 end
             end
         elseif want and not want[n.name] then -- outside the narrowed name set
@@ -8514,6 +8519,7 @@ local function idpass_sink(lookups)
     local refEdge = {}
     local L = {
         fn_unique = lookups.fn_unique,
+        confined = confined, -- (CART-2142)
         var_named = lookups.var_named,
         fn_ranges = lookups.fn_ranges,
         scopes = lookups.scopes,
@@ -12229,6 +12235,7 @@ local MATCH_OPTS = { match_limit = 65536 }
             if #fns == 1 then
                 fn_unique[name] = { id = fns[1].id, file = fns[1].file,
                     line = atr.sl(fns[1].range), node = fns[1],
+                    exported = fns[1].exported, escapes = fns[1].escapes, flocal = fns[1].flocal, -- (confined(), CART-2142)
                     -- (a plain function def — not a field / method value — BINDS its name where it is written, CART-0629)
                     rebinds = (fns[1].kind == 'function' and not fns[1].cbarg) or nil }
             end
@@ -12253,6 +12260,7 @@ local MATCH_OPTS = { match_limit = 65536 }
         end
         local L = {
             fn_unique = fn_unique,
+            confined = confined, -- (CART-2142)
             var_named = var_named,
             fn_ranges = fnRanges,
             scopes = seq_any and seq_scopes or nil,

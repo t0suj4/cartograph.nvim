@@ -21,6 +21,13 @@ test('lookups: a def\'s altkeys are unique names too, counted with the names (CA
     eq('a.lua::h@1', L.fn_unique['T.alias'] and L.fn_unique['T.alias'].id)
     eq(nil, L.fn_unique.shared, 'two defs answer to it: not unique')
     eq('c.lua::alias2@1', L.fn_unique.alias2.id)
+    -- (the workers apply the call resolver's confinement to these entries, CART-2142: a small tree stays inline, below
+    -- config.parallel_threshold, so the worker path is pinned here, on the index it reads)
+    local C = ts.lookups({ { id = 'd.lua::wrap@0', name = 'wrap', kind = 'function', file = 'd.lua', range = R,
+        exported = false, escapes = false } }, '/x')
+    eq(false, C.fn_unique.wrap.exported)
+    eq(false, C.fn_unique.wrap.escapes)
+
     -- a narrowed index keeps an altkey it was asked for
     local N = ts.lookups(nodes, '/x', { names = { alias = true } })
     eq('a.lua::h@1', N.fn_unique.alias and N.fn_unique.alias.id)
@@ -67,5 +74,34 @@ test('relink: a callback argument\'s site is its CALL\'s range, so two calls on 
     local got = sites(data)
     eq({ '3:25', '3:4' }, got, 'two calls, two occurrences, each at its call — was one line-only `3:0`')
     for _, s in ipairs(got) do ok(vim.tbl_contains(inline, s), s .. ' is an inline site too') end
+    vim.fn.delete(root, 'rf')
+end)
+
+-- CART-2142: the MENTION walk applies the call resolver's confinement. nvim-nio's `tasks.wrap(...)` (and its own
+-- `function nio.tasks.wrap`) linked, hedged, to scripts/gendocs.lua's never-escaping `local function wrap`: 9 refs and
+-- 6 regs, every one wrong.
+test('mention walk: another file\'s confined local is no target by name; an escaping one, or the same file\'s, still is (CART-2142)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
+    local files = {
+        ['docs.lua'] = 'local function wrap(s) return s end\nlocal function keep(s) return wrap(s) end\nprint(keep(1))\n',
+        ['lib.lua'] = 'local M = {}\nlocal function shared(x) return x end\nM.shared = shared\nreturn M\n',
+        ['use.lua'] = 'local tasks = require("tasks")\nlocal function go(f) return pcall(tasks.wrap, f), pcall(shared, f) end\nreturn go\n',
+    }
+    for rel, text in pairs(files) do local fd = assert(io.open(root .. '/' .. rel, 'w')); fd:write(text); fd:close() end
+    local function refs(d)
+        local t = {}
+        for _, e in ipairs(d.edges) do if e.kind == 'ref' or e.kind == 'reg' then t[#t + 1] = e.kind .. ' ' .. e.from .. ' > ' .. e.to end end
+        table.sort(t)
+        return t
+    end
+    local inline = refs(ts.extract(root))
+    for _, x in ipairs(inline) do ok(not x:find('use.lua.*docs.lua::wrap'), 'a confined local reached by name: ' .. x) end
+    ok(vim.tbl_contains(inline, 'ref docs.lua::keep@1 > docs.lua::wrap@0'), 'the same file still reaches it: ' .. vim.inspect(inline))
+    local done
+    require('cartograph.parallel').extract(root, { workers = 2, on_done = function (d) done = d end })
+    vim.wait(120000, function () return done ~= nil end, 50)
+    ok(done, 'parallel finished')
+    eq(inline, refs(done), 'inline and parallel agree')
     vim.fn.delete(root, 'rf')
 end)
