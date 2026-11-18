@@ -1,8 +1,19 @@
 -- The MATRIX runner: corpus × invariant, one command, one grid.
 --
 --   nvim --headless -u NONE -l tools/matrix.lua [<corpus>...] [--quick]
---        [--cols a,b,c] [--save] [--jobs N] [--mem-mb M] [--timeout S]
+--        [--cols a,b,c] [--save] [--jobs N] [--mem-mb M] [--cap-mb M] [--timeout S]
 --        [--file <lua-pattern>] [--no-retry]
+--
+-- ★★ MEMORY: --mem-mb IS AN ADMISSION BUDGET, --cap-mb IS THE LIMIT (CART-2151). --mem-mb only decides which rows
+--   may START together (the in-flight sum of their budget_mb weights); a row bigger than it still runs, alone, and
+--   nothing watches its RSS — v8 reached 4.8 GB under `--mem-mb 3000`. --cap-mb M runs EVERY row in its own cgroup
+--   scope (`systemd-run --user --scope -p MemoryMax=M M -p MemorySwapMax=0 -p OOMPolicy=kill`): the kernel kills
+--   the row AND everything it spawned (the `par` child, its workers) at M MiB, and the grid says CAPPED, not DIED —
+--   a cap kill is deterministic, so it is never retried. --mem-mb M alone implies --cap-mb M (it is what everyone
+--   passing it meant); --cap-mb 0 turns the cap off. No systemd user manager → the sweep REFUSES (exit 2) rather
+--   than run uncapped under a flag that says capped. The cap is PER ROW: with --jobs N the sum can reach N x M.
+-- ★ A ROW DIES WITH ITS PARENT: every row and `par` child sets PR_SET_PDEATHSIG, so a TERM / KILL / OOM of the
+--   process above it kills it instead of orphaning it (the v8 row kept growing after its sweep was TERMed).
 --
 -- Every "these two computations must agree" claim the repo makes, swept
 -- across the corpus registry in ONE run — the push-time sweep that used to
@@ -36,7 +47,8 @@
 -- Cell states: OK · FAIL · ~ (ran, report-only/uncalibrated) · -- (n/a)
 --   · SAVED (--save) · NOBASE (no baseline yet). Row states: SKIP (pinned
 --   corpus moved/dirty — mirror of gate's exit-2) · ERR (row crashed) · DIED (the row never finished: killed
---   by a signal, past its deadline, or never collected — no verdict about the code at all, CART-0408).
+--   by a signal, past its deadline, or never collected — no verdict about the code at all, CART-0408) · CAPPED
+--   (the --cap-mb cgroup OOM-killed it: a DIED with its cause witnessed, never retried — CART-2151).
 -- Exit: 1 any FAIL/ERR · 3 no FAIL but a row DIED (INCONCLUSIVE) · 2 clean but SKIP/NOBASE present · 0 all green.
 -- ★ A ROW KILLED BY A SIGNAL WE DID NOT SEND IS RUN ONCE MORE, AND THE GRID SAYS SO (CART-0408): a row shot by the
 --   OOM killer under contention read `MATRIX: FAIL`, and the learned answer to a flaky FAIL is to re-run the sweep —
@@ -84,6 +96,12 @@ do
         elseif a == '--mem-mb' then
             i = i + 1
             opts.mem_mb = tonumber(arg[i])
+        elseif a == '--cap-mb' then
+            i = i + 1
+            opts.cap_mb = tonumber(arg[i])
+        elseif a == '--parent' then
+            i = i + 1
+            opts.parent = tonumber(arg[i])
         elseif a == '--timeout' then
             i = i + 1
             opts.timeout = tonumber(arg[i])
@@ -103,6 +121,23 @@ do
         i = i + 1
     end
 end
+-- ── A CHILD DIES WITH ITS PARENT (CART-2151) ─────────────────────────────────────────────────
+--
+-- A TERM to the sweep left its v8 row running, orphaned, RSS still climbing, until it was killed by PID. A signal
+-- handler in the parent cannot fix that (a SIGKILL or an OOM kill runs no handler), and a timer in the child cannot
+-- either (the extract is one synchronous Lua run, no event loop turns). The kernel can: PR_SET_PDEATHSIG delivers
+-- SIGKILL to this process when the one that spawned it exits, however it exits. --parent closes the race where the
+-- parent died before the prctl: then the parent pid we were handed is no longer our parent, and we leave at once.
+if opts.row or opts.pardump then
+    pcall(function ()
+        local ffi = require('ffi')
+        if ffi.os ~= 'Linux' then return end
+        pcall(ffi.cdef, 'int prctl(int option, unsigned long a2, unsigned long a3, unsigned long a4, unsigned long a5);')
+        ffi.C.prctl(1 --[[PR_SET_PDEATHSIG]], 9 --[[SIGKILL]], 0, 0, 0)
+    end)
+    if opts.parent and vim.uv.os_getppid() ~= opts.parent then os.exit(1) end
+end
+
 -- ── --file: SCOPE EVERY COLUMN AT ONCE (CART-0429) ────────────────────────────────────
 --
 -- ★ WHY IT LIVES HERE AND NOT IN THE CENSUS TOOLS. I filed this as "--file on rowcensus /
@@ -785,7 +820,7 @@ local function run_row(name)
             collectgarbage(); collectgarbage()
             local tmp = vim.fn.tempname() .. '.parslim'
             local proc = vim.system({ vim.v.progpath, '--headless', '-u',
-                'NONE', '-l', SELF, name, '--par-dump', tmp },
+                'NONE', '-l', SELF, name, '--par-dump', tmp, '--parent', tostring(vim.uv.os_getpid()) },
                 { text = true }):wait(3600 * 1000)
             local pslim
             local fd = io.open(tmp, 'rb')
@@ -968,9 +1003,46 @@ local JOBS = math.max(1, opts.jobs or 4) -- bounded parallel pool (see below)
 -- not escalating at all is that the deadline does nothing whatsoever.
 local TIMEOUT = opts.timeout or 2400
 local GRACE = 10 -- seconds between the TERM and the SIGKILL
-say(('matrix: %d corpora × %s%s  [jobs %d%s]'):format(#names,
+
+-- ── THE ENFORCED PER-ROW MEMORY CAP (CART-2151; the header explains --mem-mb vs --cap-mb) ───────────────────────────
+-- ★ A CAP THAT IS NOT APPLIED MUST NOT BE PRINTED. The flag is honoured by a probe of the real mechanism, not by its
+-- presence on this machine's PATH: a scope that cannot be created (no user manager — a container, a plain ssh login)
+-- refuses the sweep, because the failure this replaces was a run whose command line said 3000 and whose row was not
+-- limited at all.
+local CAP = opts.cap_mb
+if CAP == nil then CAP = opts.mem_mb end
+if CAP and CAP <= 0 then CAP = nil end
+local CAP_PROPS -- the systemd-run prefix, minus the per-launch --unit
+if CAP then
+    CAP = math.floor(CAP)
+    CAP_PROPS = { 'systemd-run', '--user', '--scope', '-q', '-p', ('MemoryMax=%dM'):format(CAP),
+        '-p', 'MemorySwapMax=0', '-p', 'OOMPolicy=kill' }
+    local probe = vim.list_extend(vim.deepcopy(CAP_PROPS), { 'true' })
+    local okp, pr = pcall(function () return vim.system(probe, { text = true }):wait(30000) end)
+    if not okp or pr.code ~= 0 then
+        say(('matrix: --cap-mb %d (or --mem-mb, which implies it) needs a systemd user scope, and creating one'
+            .. ' failed: %s — refusing to run UNCAPPED under a flag that says capped (--cap-mb 0 runs without one)')
+            :format(CAP, okp and ((pr.stderr or '') .. ' code ' .. tostring(pr.code)) or tostring(pr)))
+        os.exit(2)
+    end
+end
+local unit_seq, units, capped = 0, {}, {} -- name -> this launch's scope unit · name -> true when the CAP killed it
+-- (the unit's Result after the row exited: 'oom-kill' is the kernel's cgroup OOM, i.e. the cap — the one witness
+-- that tells a cap kill from a machine-wide OOM or a stray SIGKILL, all of which arrive as signal 9)
+-- (pure Lua: these run from on_exit, a fast context where vim.fn.shellescape raises E5560 and the row is lost)
+local function shq(x) return "'" .. tostring(x):gsub("'", "'\\''") .. "'" end
+local function unit_result(u)
+    local fd = io.popen(('systemctl --user show -p Result --value %s 2>/dev/null'):format(shq(u .. '.scope')))
+    if not fd then return nil end
+    local r = fd:read('a'); fd:close()
+    return (r or ''):match('^%s*(.-)%s*$')
+end
+local function unit_reset(u) os.execute(('systemctl --user reset-failed %s >/dev/null 2>&1'):format(shq(u .. '.scope'))) end
+
+say(('matrix: %d corpora × %s%s  [jobs %d%s%s]'):format(#names,
     table.concat(colnames, ','), opts.save and '  [--save]' or '', JOBS,
-    TIMEOUT > 0 and (', timeout %ds/row'):format(TIMEOUT) or ', NO row deadline'))
+    TIMEOUT > 0 and (', timeout %ds/row'):format(TIMEOUT) or ', NO row deadline',
+    CAP and (', cap %d MiB/row (cgroup)'):format(CAP) or ', NO memory cap'))
 
 local W = 14 -- corpus column width
 local head = { ('%-' .. W .. 's %7s'):format('corpus', 'wall') }
@@ -986,7 +1058,17 @@ say(table.concat(head, ' '))
 -- renders in roster order once all rows land (deterministic output).
 local function build_cmd(name)
     local cmd = { vim.v.progpath, '--headless', '-u', 'NONE', '-l', SELF,
-        name, '--row' }
+        name, '--row', '--parent', tostring(vim.uv.os_getpid()) }
+    if CAP then
+        -- (one unit per LAUNCH, so a retried row never meets its first run's failed unit; `--scope` EXECs the command,
+        -- so the row's parent is still this process and its PDEATHSIG still fires)
+        unit_seq = unit_seq + 1
+        units[name] = ('cartograph-matrix-%d-%d-%s'):format(vim.uv.os_getpid(), unit_seq,
+            (tostring(name):gsub('[^%w_.-]', '_')):sub(-80))
+        local pre = vim.deepcopy(CAP_PROPS)
+        table.insert(pre, 5, '--unit=' .. units[name])
+        cmd = vim.list_extend(pre, cmd)
+    end
     if opts.save then cmd[#cmd + 1] = '--save' end
     -- ★ THE ROW RUNS IN A CHILD, SO EVERY FLAG THAT CHANGES THE ROW MUST BE FORWARDED.
     -- Omitting this made `--file` a silent no-op: the parent trimmed the column list and
@@ -1022,6 +1104,7 @@ for _, n in ipairs(names) do if not HEAVY[n] then pending[#pending + 1] = n end 
 -- real par/dfpar peak (~10 GB) is close to the machine ceiling, so nothing may
 -- share with it — while server(3000)+mids still co-run and v8/server never
 -- overlap (the pair that OOM'd). --mem-mb overrides.
+-- ★ ADMISSION ONLY: nothing here limits a row once it runs — that is --cap-mb (CART-2151, the header).
 local total_mb = (vim.uv.get_total_memory() or (8 * 2 ^ 30)) / 2 ^ 20
 local MEM_BUDGET = opts.mem_mb or math.floor(total_mb * 0.5)
 local function weight(name) return (reg[name] and reg[name].budget_mb) or (derived_weight(name)) end
@@ -1057,7 +1140,12 @@ local function launch(name)
         timers[name] = nil
         -- (killed by a signal WE did not send — not our deadline — and not yet retried: once more, at the front)
         local ksig = KILLED(proc)
-        if not opts.noretry and ksig and not timedout[name] and not retried[name] then
+        local u = units[name]
+        if u then
+            if ksig and not timedout[name] and unit_result(u) == 'oom-kill' then capped[name] = true end
+            unit_reset(u)
+        end
+        if not opts.noretry and ksig and not timedout[name] and not retried[name] and not capped[name] then
             retried[name] = ksig
             table.insert(pending, 1, name)
             io.stderr:write(('  [retry] %s was killed by signal %d — running it once more\n'):format(name, proc.signal))
@@ -1088,6 +1176,10 @@ local function launch(name)
     at(TIMEOUT + GRACE, function ()
         hardkill[name] = true
         pcall(function () obj:kill(9) end)
+        -- (under a cap the whole scope goes: the row's `par` child and its workers with it)
+        if units[name] then
+            os.execute(('systemctl --user kill --signal=KILL %s >/dev/null 2>&1'):format(shq(units[name] .. '.scope')))
+        end
     end)
 end
 -- pump: keep the pool full under BOTH the job count and the memory budget,
@@ -1164,6 +1256,10 @@ for _, name in ipairs(names) do
                     .. ' expired — it was not killed and no result was ever collected')
                 or ('the row was NEVER LAUNCHED — it was still queued when the pool'
                     .. ' deadline expired')
+        elseif capped[name] then
+            why = ('the row was KILLED BY THE MEMORY CAP: its cgroup (row + `par` child + workers) passed --cap-mb %d'
+                .. ' MiB and the kernel OOM-killed it (systemd Result=oom-kill) — no verdict about the code; it needs'
+                .. ' more than the cap, so it is not retried'):format(CAP)
         elseif timedout[name] then
             why = ('the row hit its %ds DEADLINE (--timeout) and was %s — it did not FAIL,'
                 .. ' it never finished (code %s, signal %s)'):format(TIMEOUT,
@@ -1179,7 +1275,7 @@ for _, name in ipairs(names) do
             why = 'the row process exited 0 (signal 0) but emitted no @@MATRIX line — it'
                 .. ' really did run and say nothing, which is a REPORTING failure'
         else why = ('the row process exited %s'):format(tostring(code)) end
-        res = { corpus = name, died = died or nil, err = why .. (proc and proc.stderr and #proc.stderr > 0
+        res = { corpus = name, died = died or nil, capped = capped[name] or nil, err = why .. (proc and proc.stderr and #proc.stderr > 0
             and ': ' .. proc.stderr:sub(-400) or '') }
     end
 
@@ -1207,7 +1303,7 @@ for _, name in ipairs(names) do
         anysoft = true
     elseif res.died then
         -- (a row that never finished says nothing about the code: INCONCLUSIVE, not FAIL — CART-0408)
-        io.stdout:write(('%7s DIED\n'):format(''))
+        io.stdout:write(('%7s %s\n'):format('', res.capped and 'CAPPED' or 'DIED'))
         details[#details + 1] = { name, { res.err } }
         anydied = true
     elseif res.err then
