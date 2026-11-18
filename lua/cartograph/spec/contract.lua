@@ -116,6 +116,9 @@ M.SLOTS = {
                                    -- KEY, which is an expression, so this is a
                                    -- different question from member_positions
                                    -- and gets its own slot. CART-0533
+    scope_paths = 'SCOPE&KEY',     -- { member_positions parent type = true } whose qualifier is a SCOPE — a namespace or
+                                   -- class (`N::f`), not a receiver value: a READ there may still name the scope's
+                                   -- unique def by name, a receiver member may not (CART-2145)
     member_positions = 'SCOPE&KEY', -- parent type -> the child holding a MEMBER
                                    -- NAME (a name reached through a receiver).
                                    -- OPTIONAL, unlike call_positions: a language

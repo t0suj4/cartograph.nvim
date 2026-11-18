@@ -740,6 +740,8 @@ return {
         member_access_expression = 'name', -- $o->NAME
         class_constant_access_expression = 1, -- C::NAME
     },
+    -- of those, the ones whose qualifier is a SCOPE (a class), not a receiver value (CART-2145)
+    scope_paths = { class_constant_access_expression = true },
     -- CALL POSITIONS (CART-0499): parent node type -> which child holds the
     -- CALLEE NAME, as a field name or a named-child index. Replaces a
     -- hardcoded four-name or-chain inline in the provider that php, java,

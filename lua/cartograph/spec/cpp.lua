@@ -311,6 +311,9 @@ return {
         field_expression = 'field', -- o.NAME
         qualified_identifier = 'name', -- N::NAME
     },
+    -- of those, the ones whose qualifier is a SCOPE (namespace / class), not a receiver: `Math::Rand` names that
+    -- scope's def, so the mention walk's member-read veto spares it (CART-2145)
+    scope_paths = { qualified_identifier = true },
     -- CALL POSITIONS (CART-0499): parent node type -> which child holds the
     -- CALLEE NAME, as a field name or a named-child index. Replaces a
     -- hardcoded four-name or-chain inline in the provider that php, java,

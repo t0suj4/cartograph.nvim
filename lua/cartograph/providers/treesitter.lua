@@ -7635,6 +7635,13 @@ local function collect_mentions(buf, tsroot, src, spec, dfreg, dfrec, esc)
                         local l = buf.mem
                         if not l then l = {}; buf.mem = l end
                         l[#l + 1] = nm
+                        -- (a SCOPE PATH, `Math::Rand`: the qualifier is a namespace / class, not a receiver value —
+                        -- the read veto spares it, CART-2145; the write veto does not)
+                        if spec.scope_paths and spec.scope_paths[nt] then
+                            local sl = buf.msp
+                            if not sl then sl = {}; buf.msp = sl end
+                            sl[#sl + 1] = nm
+                        end
                     end
                 end
                 if qop then -- (ordinal + qualifier name: the reduce resolves it through the import binding)
@@ -7934,6 +7941,8 @@ local function reduce_mentions(file, buf, L)
     if buf.mem then
         memset = {}
         for _, o in ipairs(buf.mem) do memset[o] = true end
+        -- (a scope-path member is no receiver read: the READ veto below skips it, CART-2145)
+        for _, o in ipairs(buf.msp or {}) do memset[o] = 'path' end
     end
     local qualmap -- ordinal -> the qualifier's name, for a package-qualified member (CART-1580)
     if buf.qual then
@@ -8009,7 +8018,7 @@ local function reduce_mentions(file, buf, L)
                 end
             end
         end
-        -- `not (memset and memset[ord])`: a MEMBER NAME has a receiver, and
+        -- `memset[ord]`: a MEMBER NAME has a receiver, and
         -- L.fn_unique is a corpus-wide index of BARE names — matching one against
         -- the other is not evidence, it is a coincidence of spelling. Measured
         -- fabrications this removes: `db.ResetProfile = DBObjectLib.ResetProfile`
@@ -8017,8 +8026,16 @@ local function reduce_mentions(file, buf, L)
         -- `_G.debugstack():match(…)` -> another module's local `match`.
         -- The REFERENCE is real; the target was invented, and absence beats a
         -- fabricated target until receiver typing can name the right one.
+        -- ★ READS TOO, NOT ONLY WRITES (CART-2145). The veto had been `write and …`, so a member READ still reached
+        -- any unique def that was not confined: `x:gsub(…)` -> hazard.lua's gsub (1,155 sites on self),
+        -- `basket.currency` -> a template filter, `data.components` -> library.lua's, a def head
+        -- `function Command.teleport_to_zone(` -> another file's function. Measured over 17 corpora: ~4,800 edges
+        -- gone, every sampled one wrong but two that a unique name made right by coincidence.
+        -- ✗ EXCEPT A SCOPE PATH (spec.scope_paths): C++ `Math::Rand()` names the namespace's def, and today this
+        -- index is the only route to it (cppmodern 367 right edges) — CART-2148 is the resolver's own path.
+        local mk = memset and memset[ord]
         if eligible and not callee and fnrefs and fnref_ok
-            and not (write and memset and memset[ord]) then
+            and not (mk and (write or mk ~= 'path')) then
             local u = L.fn_unique[name]
             -- ★ ANOTHER FILE'S CONFINED LOCAL IS NO TARGET BY NAME (CART-2142) — the call resolver's rule (CART-0230 /
             -- CART-1081, `confined`), which this walk never asked: nvim-nio's `tasks.wrap(...)` sites, and its own
