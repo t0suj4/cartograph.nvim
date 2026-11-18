@@ -563,6 +563,19 @@ return {
             end
             return name
         end,
+        -- a def's enclosing NAMESPACE path, outermost first ('' at global scope; an anonymous namespace adds nothing, its
+        -- members are named through the enclosing one): what `Math::Rand()` may name (CART-2148)
+        def_namespace = function (defn, src)
+            local parts, p = {}, defn:parent()
+            while p do
+                if p:type() == 'namespace_definition' then
+                    local nn = p:field('name')[1]
+                    if nn then table.insert(parts, 1, node_text(nn, src)) end
+                end
+                p = p:parent()
+            end
+            return table.concat(parts, '::')
+        end,
         -- Engine::go, inline class methods, destructors: all dispatch-ish
         is_method = function (name, def)
             if name:find('::') or name:find('~', 1, true) then return true end

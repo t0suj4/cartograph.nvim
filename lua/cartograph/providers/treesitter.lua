@@ -1586,6 +1586,33 @@ function M._class_chain_pick(qcls, full, file, data, spec)
     end
     return nil
 end
+-- ★ A NAMESPACE-QUALIFIED CALL NAMES A FREE FUNCTION OF THAT NAMESPACE (CART-2148). Where the spec says a dotted call is a
+-- method call (dot_calls_are_methods: C++), `Math::Rand()` admitted only methods, so the free `Rand` declared in
+-- `namespace Math` — its ONE candidate — was refused `blocked`; colobot's 1,005 such sites linked only through the
+-- mention walk's bare-name index. A def whose namespace path (spec.def_namespace -> n.nsp, '' at global scope) is the
+-- call's qualifier, or ends with it at a `::` boundary (`B::f` inside namespace A, for A::B), is admitted; `::f` names
+-- a global f. Nothing else changes: uniqueness, confinement, the language join still decide.
+-- (`::f` — an EMPTY qualifier — names a function at global scope and never a method: 7kaa's `return ::seek(file, …)`
+-- inside FileInputStream::seek was ambiguous between file_util.cpp's seek and five classes' seek methods. `::A::m` keeps
+-- its methods: a class may follow the leading `::`)
+function M._union_ids(a, b) -- (two candidate lists, each node once, a's order first)
+    local out, seen = {}, {}
+    for _, l in ipairs({ a, b }) do
+        for _, n in ipairs(l) do if not seen[n.id] then seen[n.id] = true; out[#out + 1] = n end end
+    end
+    return out
+end
+function M._global_q(name)
+    return type(name) == 'string' and name:match('^::[^:]+$') ~= nil
+end
+function M._ns_fits(spec, name, n)
+    local nsp = n.nsp
+    if not (nsp and spec and spec.def_namespace and n.kind ~= 'method' and type(name) == 'string') then return false end
+    local q = name:match('^(.*)::[^:]+$')
+    if not q then return false end
+    if q == '' then return nsp == '' end
+    return nsp == q or (#nsp > #q + 2 and nsp:sub(-(#q + 2)) == '::' .. q)
+end
 function M._class_veto(target, qcls, file, data, spec)
     -- ★ A NESTED CLASS WRITTEN QUALIFIED (java `ImmutableOpenMap.Builder`, CART-1963): the target must live in the
     -- outer class's file — the same-file tier had landed it on the CALLER's own nested Builder
@@ -9745,6 +9772,8 @@ local MATCH_OPTS = { match_limit = 65536 }
                     retflow = dretflow,
                     -- the NESTED-CLASS PATH of its class (java `Outer.a_args._Fields`): a same-file pick by lexical class (CART-1077)
                     cpath = spec.def_path and spec.def_path(defn, src) or nil,
+                    -- its enclosing NAMESPACE path (c++ `A::B`, '' at global scope): what a qualified call may name (CART-2148)
+                    nsp = spec.def_namespace and spec.def_namespace(defn, src) or nil,
                     -- the ANONYMOUS body around it (java): its name reaches it only from inside that body (CART-2124)
                     abody = spec.def_abody and spec.def_abody(defn, src) or nil,
                     -- an INCLUDER by its body (php): which parameter ends the path it includes (CART-2126)
@@ -11731,6 +11760,12 @@ local MATCH_OPTS = { match_limit = 65536 }
         end
         local tl = name:match('([%w_]+)$')
         local tc = tl and (tail[tl] or exact[tl])
+        -- (a `::`-qualified call reaches the BARE definitions too, where the spec records namespaces: the tail list holds the
+        -- `X::f` methods and answers first, so the free `f` of a namespace — exact's — was never a candidate: 7kaa's
+        -- `::seek(file, …)` saw five classes' seek and not file_util.cpp's, CART-2148)
+        if tc and tail[tl] and exact[tl] and spec and spec.def_namespace and name:find('::', 1, true) then
+            tc = M._union_ids(tail[tl], exact[tl])
+        end
         -- (a BARE call binds a bare name only, in a language with no implicit receiver — Lua's `tonumber(x)` is the
         -- builtin, never some file's `T.tonumber` field: the tail join linked 714 such calls on lua/ to a wrong def and
         -- refused ~3,100 more as ambiguous (CART-1487). The exact tier above already tried the bare definitions, so
@@ -11751,7 +11786,7 @@ local MATCH_OPTS = { match_limit = 65536 }
                 local fits
                 if dotted then
                     fits = not (spec and spec.dot_calls_are_methods)
-                        or n.kind == 'method'
+                        or (n.kind == 'method' and not M._global_q(name)) or M._ns_fits(spec, name, n)
                     -- WoW addons: a qualified/method name's receiver is
                     -- the addon's OWN object (its vendored Ace copy) —
                     -- qualified names stay scope-local too. Single-scope
@@ -11820,7 +11855,7 @@ local MATCH_OPTS = { match_limit = 65536 }
                 local lt, le = tail[tl], exact[tl]
                 for _, list in ipairs({ lt and M._lang_list(lt, clang) or {}, le and M._lang_list(le, clang) or {} }) do
                     for _, n in ipairs(list) do
-                        if recv_agrees(name, n.name) and admits(n) then
+                        if (recv_agrees(name, n.name) or M._ns_fits(spec, name, n)) and admits(n) then -- (a namespace path agrees as well, CART-2148)
                             if agree and agree.id ~= n.id then agree = nil; goto no_agree end
                             agree = n
                         end
@@ -12451,7 +12486,7 @@ local function build_symtab(nodes)
             end
         end
         local stub = { id = n.id, kind = n.kind, file = n.file, name = n.name, order = n.order or (n.range and n.range.start and n.range.start.line), mtab = n.mtab, drk = n.drk,
-            ret = n.ret, retclass = n.retclass, retflow = n.retflow, cpath = n.cpath, abody = n.abody, incl = n.incl, clink = n.clink, flocal = n.flocal, arrow = n.arrow,
+            ret = n.ret, retclass = n.retclass, retflow = n.retflow, cpath = n.cpath, nsp = n.nsp, abody = n.abody, incl = n.incl, clink = n.clink, flocal = n.flocal, arrow = n.arrow,
             vfn = n.vfn, -- (the callback upgrade's target test in a language without bare method values, CART-1969)
             exported = n.exported, escapes = n.escapes, cbarg = n.cbarg,
             -- `override` rides along or the monkey-patch fence dies in the copy
@@ -12823,6 +12858,12 @@ function M._relink(data, touched, opts)
         end
         local tl = name:match('([%w_]+)$')
         local tc = tl and (tail[tl] or exact[tl])
+        -- (a `::`-qualified call reaches the BARE definitions too, where the spec records namespaces: the tail list holds the
+        -- `X::f` methods and answers first, so the free `f` of a namespace — exact's — was never a candidate: 7kaa's
+        -- `::seek(file, …)` saw five classes' seek and not file_util.cpp's, CART-2148)
+        if tc and tail[tl] and exact[tl] and spec and spec.def_namespace and name:find('::', 1, true) then
+            tc = M._union_ids(tail[tl], exact[tl])
+        end
         -- (a BARE call binds a bare name only, in a language with no implicit receiver — Lua's `tonumber(x)` is the
         -- builtin, never some file's `T.tonumber` field: the tail join linked 714 such calls on lua/ to a wrong def and
         -- refused ~3,100 more as ambiguous (CART-1487). The exact tier above already tried the bare definitions, so
@@ -12843,7 +12884,7 @@ function M._relink(data, touched, opts)
                 local fits
                 if dotted then
                     fits = not (spec and spec.dot_calls_are_methods)
-                        or n.kind == 'method'
+                        or (n.kind == 'method' and not M._global_q(name)) or M._ns_fits(spec, name, n)
                     -- WoW addons: a qualified/method name's receiver is
                     -- the addon's OWN object (its vendored Ace copy) —
                     -- qualified names stay scope-local too. Single-scope
@@ -12912,7 +12953,7 @@ function M._relink(data, touched, opts)
                 local lt, le = tail[tl], exact[tl]
                 for _, list in ipairs({ lt and M._lang_list(lt, clang) or {}, le and M._lang_list(le, clang) or {} }) do
                     for _, n in ipairs(list) do
-                        if recv_agrees(name, n.name) and admits(n) then
+                        if (recv_agrees(name, n.name) or M._ns_fits(spec, name, n)) and admits(n) then -- (a namespace path agrees as well, CART-2148)
                             if agree and agree.id ~= n.id then agree = nil; goto no_agree end
                             agree = n
                         end

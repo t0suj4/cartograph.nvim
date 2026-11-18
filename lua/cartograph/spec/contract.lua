@@ -98,6 +98,7 @@ M.SLOTS = {
     nested_file = 'SCOPE&KEY', -- (CART-1963) java: the file a qualified nested class `Outer.Inner` lives in
     def_includes = 'IMPORTS', include_path = 'IMPORTS', -- (CART-2126) php: an includer by its body, and the path its call names
     import_fold = 'IMPORTS', -- (CART-0944) php: fold a computed include path (__DIR__, dirname, a set-once local)
+    def_namespace = 'SCOPE&KEY', -- (CART-2148) c++: a def's enclosing namespace path, '' at global scope — what `N::f()` names
     def_path = 'SCOPE&KEY', call_path = 'SCOPE&KEY', def_abody = 'SCOPE&KEY', -- (CART-2124: an anonymous body's range)
     -- (CART-1077) java: the nested-class path of a def's class / of the class a call's key names
     alt_keys = 'SCOPE&KEY',        -- extra exact keys for one def (dual-key)
