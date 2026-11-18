@@ -377,7 +377,7 @@ return {
         root = HOME .. '/.cache/cartograph-tools/syn/lua-g6-s1',
         synthetic = { lang = 'lua', seed = 1, files = 8 },
         lang = 'lua',
-        expected = { refs = 117, nodes = 203 }, -- recalib 2026-07-31 (v107 MODULE-LEVEL OWNER): +15 refs (nodes unchanged) = top-level calls now owned by their statement-run REGION. Δrefs == edges added, 0 removed. The generator already plants module-level require/registry calls, so this is the synthetic answer-key exercising the new owner (m1.lua::region@147 -> usec1). Prior: 102 -- recalibrated @ gen v5 (+registry idiom + RNG shift)
+        expected = { refs = 117, nodes = 209 }, -- recalib 2026-11-18 (CART-2140): +6 nodes = one receiver-FIELD node per generated class (C1.x … C8.x, 6 classes) from CART-1575's instance-state write axis (22c92eed), refs unchanged; the same re-save moved 29 cross-module `m.f()` refs matched -> ~ (CART-1715, d6591844: a module_alias fit is confirmed only as a NAMED module table's member, and the generator returns an anonymous `{ f = f }` literal); the answer key (`key`) agrees on every site. Prior: recalib 2026-07-31 (v107 MODULE-LEVEL OWNER): +15 refs (nodes unchanged) = top-level calls now owned by their statement-run REGION. Δrefs == edges added, 0 removed. The generator already plants module-level require/registry calls, so this is the synthetic answer-key exercising the new owner (m1.lua::region@147 -> usec1). Prior: 102 -- recalibrated @ gen v5 (+registry idiom + RNG shift)
         notes = 'synthetic lua (gen.lua g2 seed 1): the resolution-ladder'
             .. ' bestiary — fwd-decls, fn-values, higher-order, shadows,'
             .. ' smt classes, requires, goto',

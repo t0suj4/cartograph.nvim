@@ -8335,22 +8335,37 @@ end
 --- (edges: the graph's IMPORT edges, for the import binding a qualified member resolves through — bind_of, CART-1580)
 function M.lookups(nodes, root, narrow, edges)
     local want = narrow and narrow.names or nil
+    -- ★ A DEF'S ALT KEYS ARE NAMES TOO (CART-2140). Inline extraction builds fn_unique from `exact`, which holds every
+    -- def under its name AND its persisted altkeys (the escape aliases `T.alias = f` gives f, zig's dual key); this
+    -- parent-built index for the parallel workers counted names only, so a top-level mention through an alias
+    -- (`script.on_event(ev, BnwForce.handle_pre_surface_deleted)`, f = handle_clear) linked inline and not in parallel.
+    -- One key list per node, counted together, so uniqueness means what it means inline.
+    local function keys_of(n)
+        if not n.altkeys then return { n.name } end
+        local ks, seen = { n.name }, { [n.name] = true }
+        for _, k in ipairs(n.altkeys) do if not seen[k] then seen[k] = true; ks[#ks + 1] = k end end
+        return ks
+    end
     local count = {}
     for _, n in ipairs(nodes) do
-        if (not want or want[n.name])
-            and (n.kind == 'function' or n.kind == 'method') and not n.torn
+        if (n.kind == 'function' or n.kind == 'method') and not n.torn
             and not n.decl then -- a prototype declaration is not a call target
-            count[n.name] = (count[n.name] or 0) + 1
+            for _, k in ipairs(keys_of(n)) do
+                if not want or want[k] then count[k] = (count[k] or 0) + 1 end
+            end
         end
     end
     local fn_unique, var_named = {}, {}
     for _, n in ipairs(nodes) do
-        if want and not want[n.name] then -- outside the narrowed name set
-        elseif n.torn then -- beyond a parse error: never name-matched
-        elseif (n.kind == 'function' or n.kind == 'method')
-            and not n.decl and count[n.name] == 1 then
-            fn_unique[n.name] = { id = n.id, file = n.file,
-                line = atr.sl(n.range), rebinds = (n.kind == 'function' and not n.cbarg) or nil } -- (CART-0629)
+        if n.torn then -- beyond a parse error: never name-matched
+        elseif (n.kind == 'function' or n.kind == 'method') and not n.decl then
+            for _, k in ipairs(keys_of(n)) do
+                if (not want or want[k]) and count[k] == 1 then
+                    fn_unique[k] = { id = n.id, file = n.file,
+                        line = atr.sl(n.range), rebinds = (n.kind == 'function' and not n.cbarg) or nil } -- (CART-0629)
+                end
+            end
+        elseif want and not want[n.name] then -- outside the narrowed name set
         elseif n.kind == 'var' and not n.sql and not n.ctype then
             -- interface types/macros (ctype) are browse-only, not use targets
             var_named[n.name] = var_named[n.name] or {}
@@ -13048,15 +13063,15 @@ function M._relink(data, touched, opts)
                     cv.aset(i, j, 'k', 'func'); cv.aset(i, j, 'to', t2.id); cv.aset(i, j, 'up', true)
                     if touched then touched[cfile] = true end
                     local cline = cget(i, 'line')
+                    -- (the CALL's own range, as extract records it — `p.at`. A line-only site collapsed two calls on
+                    -- one line passing the same callback, `table.sort(a, rank); table.sort(b, rank)`, into one
+                    -- occurrence: inline 2, parallel 1, on 8 edges of this repo, CART-2140)
+                    local cat = cget(i, 'at') or { start = { line = cline, char = 0 }, ['end'] = { line = cline, char = 0 } }
                     if cfn then
-                        addref(cfn, t2.id,
-                            { start = { line = cline, char = 0 },
-                                ['end'] = { line = cline, char = 0 } }, true)
+                        addref(cfn, t2.id, cat, true)
                     else
                         -- the MARK happened in the pre-scan (see extract)
-                        addreg(cfile, t2.id,
-                            { start = { line = cline, char = 0 },
-                                ['end'] = { line = cline, char = 0 } })
+                        addreg(cfile, t2.id, cat)
                         if touched then touched[t2.file] = true end
                     end
                 end
