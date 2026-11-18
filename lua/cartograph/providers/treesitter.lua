@@ -7181,6 +7181,10 @@ local MF_GW = 64      -- x2 bits: write's guard class (0 unguarded / 1 guarded
 -- holds functions), just the two spec facts the reduce needs
 local function mention_buf(spec)
     return { names = {}, nidx = {}, ok = {}, parts = {}, n = 0,
+        -- (the generic name kind, `identifier`: a vocabulary word mentioned as one is a value that may name a function,
+        -- CART-2135. NOT spec.df_ids — bash's is `variable_name`, where only variables are named: `local exit=0` linked
+        -- to ble.sh's exit wrapper. Carried here because the walk is at LuaJIT's 60-upvalue limit)
+        vid = MENTION_ID,
         fnrefs = spec.id_fn_refs ~= false,
         noindex = spec.name_index == false,
         -- a write classifier ran: use edges may carry rw. Absent = the
@@ -7582,6 +7586,19 @@ local function collect_mentions(buf, tsroot, src, spec, dfreg, dfrec, esc)
                 if wgate and wgate[nt] then iswrite, wfld, wread = is_write(c, n, src) end
                 if iswrite then flags = flags + MF_WRITE end
                 nm = nm + 1
+                -- ★ A VOCABULARY WORD AS A VALUE (CART-2135). stdlib_names are CALL words a project def must not absorb
+                -- (python's `add`, `get`), so such a name is never an eligible reference — and `OPS = {'add': add}`
+                -- registered nothing to the module's own `def add`. A plain IDENTIFIER of that name (the grammar's name
+                -- kind, `identifier`) not in call position still names a def of THIS file; the walk lets it
+                -- through same-file only. Not a shell WORD or VARIABLE: `builtin bind`, `x=exit`, `local exit=0` in bash
+                -- name the builtin, a string or a variable (ble.sh: 31 such links to its own bind / exit / read
+                -- wrappers, every one wrong); nor a member name (`value.split`, checked at the walk). Bare
+                -- ordinals, as buf.rdw: the flag byte has no bit left.
+                if not callee and #name >= 3 and stdlib[name] and buf.vid[ct] then
+                    local l = buf.voc
+                    if not l then l = {}; buf.voc = l end
+                    l[#l + 1] = nm
+                end
                 if wread and iswrite then -- (bare ordinals, as buf.mem: the flag byte has no bit left)
                     local l = buf.rdw
                     if not l then l = {}; buf.rdw = l end
@@ -7928,6 +7945,11 @@ local function reduce_mentions(file, buf, L)
         fldmap = {}
         for i = 1, #buf.fld, 2 do fldmap[buf.fld[i]] = buf.fld[i + 1] end
     end
+    local vocset -- the vocabulary-word VALUE mentions (by ordinal): eligible for a SAME-FILE function only (CART-2135)
+    if buf.voc then
+        vocset = {}
+        for _, v in ipairs(buf.voc) do vocset[v] = true end
+    end
     local inbset -- the occurrences bound by an INNER scope's local (CART-1010)
     if buf.inb then
         inbset = {}
@@ -7970,6 +7992,8 @@ local function reduce_mentions(file, buf, L)
         local bound = flags % MF_SCOPED >= MF_BOUND
         local callee = flags % MF_BOUND >= MF_CALLEE
         local eligible = flags % MF_CALLEE >= MF_ELIGIBLE
+        local sameonly = not eligible and vocset and vocset[ord] and not (memset and memset[ord]) or false
+        if sameonly then eligible = true end
         -- (a QUALIFIED member `pkg.Var` names the var of that name in the package the file imports as pkg — the import
         -- binding's directory, unique there — and nothing else: no fn-ref, no name join; a qualifier that is no import
         -- (a struct value's field) names nothing. CART-1580)
@@ -7996,6 +8020,7 @@ local function reduce_mentions(file, buf, L)
         if eligible and not callee and fnrefs and fnref_ok
             and not (write and memset and memset[ord]) then
             local u = L.fn_unique[name]
+            if u and sameonly and u.file ~= file then u = nil end -- (a vocabulary word reaches only this file's def)
             if u and L.scopes and L.scopes[u.file] ~= L.scopes[file] then
                 u = nil -- unique, but across a boundary
             end
