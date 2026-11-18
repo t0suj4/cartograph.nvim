@@ -3082,6 +3082,58 @@ test('portability: lualib_verdict decides data-stage names, and only those (CART
     local fm = vim.deepcopy(from); fm.globals.ccd.maybe_members = { create = true }
     eq('lualib-absent', (V(fm, to, 'ccd.create', { 'data.lua' }, data)),
         'an origin that only MAYBE had it proves no removal; the target\'s absence stands')
+    -- (CART-2062) A BARE name the target does not define, with no origin lualib: absent only where it is a GLOBAL read at
+    -- every call site (`free`) — else a parameter or a local could hold it, and the lualib says nothing
+    local la, lad = V(nil, to, 'oldg', { 'data.lua' }, data, nil, true)
+    eq('lualib-absent', la, 'a free bare name the closed target lacks')
+    eq(true, lad.free); ok(port.receiver_cell(lad):find('read as a global at every call site', 1, true), port.receiver_cell(lad))
+    eq(nil, (V(nil, to, 'oldg', { 'data.lua' }, data, nil, nil)), 'not free at every site: no say')
+    eq(nil, (V(nil, { version = '2.0.77', globals = {}, globals_open = 'x' }, 'oldg', { 'data.lua' }, data, nil, true)),
+        'an OPEN global set proves no absence')
+    eq(nil, (V(nil, inc, 'oldg', { 'data.lua' }, data, nil, true)), 'nor an incomplete artifact')
+    eq(nil, (V(nil, to, 'oldg', { 'control.lua' }, { ['control.lua'] = { runtime = true } }, nil, true)), 'nor a runtime file')
+    eq('lualib-removed', (V(from, to, 'oldg', { 'data.lua' }, data, nil, true)), 'with the origin it is a removal, as before')
+end)
+
+-- (CART-2062) railloader 1.1.6's `rail_pictures()` — 2.0 renamed it new_rail_pictures — stayed unclaimed-bare: a bare
+-- requirement name carried no binder. The external surface now counts each bare name's FREE sites (c.cfree: no binder at
+-- the site) and portability.requires marks a name free at every one
+test('portability: a bare data-stage global the target lualib lacks is absent where it is free at every site (CART-2062)', function ()
+    if not pcall(vim.treesitter.language.add, 'lua') then skip 'no lua parser' end
+    local pm = require 'cartograph.spec.profile'
+    if not pm.load('lua-factorio') then skip 'no lua-factorio profile' end
+    local LD = dofile(vim.fn.getcwd() .. '/tools/lualibdistill.lua')
+    local ts = require 'cartograph.providers.treesitter'
+    local store = require 'cartograph.store'
+    local saved = pm.ONDEMAND
+    local od = vim.fn.tempname(); vim.fn.mkdir(od, 'p')
+    local r20 = lualib_fixture('2.0.77', CCD20)
+    local mod = vim.fn.tempname(); vim.fn.mkdir(mod .. '/prototypes', 'p')
+    local function w(rel, t) local fd = assert(io.open(mod .. '/' .. rel, 'w')); fd:write(t); fd:close() end
+    w('info.json', '{"name":"M","version":"1.0","factorio_version":"1.1"}')
+    w('data.lua', 'require("prototypes.pictures")\n')
+    w('prototypes/pictures.lua', 'local all = rail_pictures()\nreturn all\n')
+    local function reason(name)
+        store.ingest(ts.extract(mod))
+        for _, e in ipairs(assert(port.audit(store, 'lua-factorio')).entries) do if e.name == name then return e.reason, e end end
+    end
+    pm.ONDEMAND = od
+    local ok_, err = pcall(function ()
+        eq('unclaimed-bare', (reason('rail_pictures')), 'no lualib: the old bucket')
+        local a20 = assert(LD.distill(r20))
+        local fd = assert(io.open(od .. '/' .. a20.runtime .. '.mpack', 'wb')); fd:write(vim.mpack.encode(a20)); fd:close()
+        local r, e = reason('rail_pictures')
+        eq('lualib-absent', r, 'a free global read the target does not define')
+        eq(true, e.receiver.free)
+        -- the other side: the same name ALSO called through a forward-declared local somewhere (railloader's spec file's
+        -- `local tick_handler … tick_handler = handler`): not a global read at every site, so no absence is claimed
+        w('prototypes/hook.lua', 'local rail_pictures\nlocal function set(h) rail_pictures = h end\nrail_pictures()\nreturn set\n')
+        w('data.lua', 'require("prototypes.pictures")\nrequire("prototypes.hook")\n')
+        eq('unclaimed-bare', (reason('rail_pictures')), 'one bound site: the name is not free everywhere')
+    end)
+    pm.ONDEMAND = saved
+    for _, d in ipairs({ od, r20, mod }) do vim.fn.delete(d, 'rf') end
+    if not ok_ then error(err, 0) end
 end)
 
 test('portability: a 1.1 mod\'s circuit_connector_definitions.create is REMOVED once both lualibs are distilled (CART-0651)', function ()

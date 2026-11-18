@@ -644,7 +644,7 @@ end
 function M.requires(store)
     local externals = require 'cartograph.externals'
     local s = externals.surface(store)
-    local r = { names = {}, where = {}, files = {}, langs = {}, total = 0 }
+    local r = { names = {}, where = {}, files = {}, langs = {}, total = 0, free = {} }
     local fileset = {}
     for base, e in pairs(s.bases) do
         local first
@@ -661,6 +661,9 @@ function M.requires(store)
         -- a bare call names the base itself; members name base.member. Both can
         -- occur for one base (`Foo()` and `Foo.bar()`), so neither is exclusive.
         if e.bare > 0 or next(e.members) == nil then add(base, e.bare > 0 and e.bare or e.calls) end
+        -- (a bare name FREE at every bare site — a global read wherever it is called, never a parameter or a local:
+        -- what lets an absence from the target's globals be a claim about it, CART-2062)
+        if e.bare > 0 and (e.freebare or 0) == e.bare then r.free[base] = true end
         for m, n in pairs(e.members) do add(base .. '.' .. m, n) end
     end
     for _ in pairs(r.names) do r.total = r.total + 1 end
@@ -1456,6 +1459,8 @@ end
 ---                        lualib was available to say it ever existed. Breaks in the
 ---                        target unless a dependency mod supplies it — the hedge is
 ---                        that, and only that.
+---                        Also a BARE name (`free`: no binder at any of its call sites)
+---                        that the target's CLOSED global set does not define (CART-2062).
 ---   lualib-supplied      the target's lualib defines it, or the project writes the
 ---                        key itself (a local shim, `own`). Counted, not work.
 ---   lualib-unadjudicable the root IS a target data-stage global, but its members
@@ -1471,7 +1476,7 @@ end
 ---
 --- ★ THE MEMBER SET IS A UNION of every key the data stage ever writes, so only an
 --- ABSENCE from a CLOSED global is evidence; that is the only claim built on it.
-function M.lualib_verdict(lib_from, lib_to, name, files, stage_by_file, own)
+function M.lualib_verdict(lib_from, lib_to, name, files, stage_by_file, own, free)
     if not lib_to or type(name) ~= 'string' or not stage_by_file then return nil end
     local list = type(files) == 'table' and files or { files }
     if #list == 0 then return nil end
@@ -1493,6 +1498,15 @@ function M.lualib_verdict(lib_from, lib_to, name, files, stage_by_file, own)
         if gf and not gf.maybe and not lib_to.globals_open and not lib_to.incomplete then
             d.global = true
             return 'lualib-removed', d
+        end
+        -- ★ A BARE GLOBAL THE TARGET DOES NOT DEFINE (CART-2062): railloader 1.1.6's `rail_pictures()`, which 2.0 renamed
+        -- `new_rail_pictures`. With no origin lualib nothing says it was ever there, but the target's global set is
+        -- CLOSED and the name is a global READ at every site (`free`: no binder — not a handler parameter, not a local),
+        -- so calling it in the target calls nil unless a dependency mod defines it: lualib-absent, the same hedge a
+        -- closed global's missing member gets. A name some profile claims never reaches here (unknown_reason)
+        if free and not member and not lib_to.globals_open and not lib_to.incomplete then
+            d.free = true
+            return 'lualib-absent', d
         end
         return nil
     end
@@ -1535,7 +1549,10 @@ function M.receiver_cell(d)
     if not d then return '' end
     -- a data-stage lualib verdict rests on the distilled globals, not on a receiver
     if d.lualib then
-        if d.global then
+        if d.free then
+            return ('global `%s` is not defined by lualib %s — read as a global at every call site'):format(d.base,
+                tostring(d.lualib))
+        elseif d.global then
             return ('global `%s` gone from lualib %s (was in %s)'):format(d.base,
                 tostring(d.lualib), tostring(d.origin_lualib))
         elseif d.open then
@@ -1618,7 +1635,7 @@ function M.unknown_reason(prof, name, where, rctx)
     -- that global, and its own member set is the stronger evidence.
     if rctx and rctx.lib_to then
         local lv, ld = M.lualib_verdict(rctx.lib_from, rctx.lib_to, name, files,
-            rctx.stage_by_file, rctx.own_writes and rctx.own_writes())
+            rctx.stage_by_file, rctx.own_writes and rctx.own_writes(), rctx.free and rctx.free[name])
         if lv then return lv, ld end
     end
     -- THE RECEIVER AXIS. Reached only after every question that is NOT about a
@@ -1875,7 +1892,9 @@ M.REASON_TEXT = {
         .. ' global the target\'s base game defines, and it holds no such member. No'
         .. ' lualib for the ORIGIN was available, so whether it ever existed is not'
         .. ' known; in the target the call reaches nil unless a dependency mod adds the'
-        .. ' member. Porting work unless a dependency supplies it.',
+        .. ' member. Porting work unless a dependency supplies it. Also a BARE name read as'
+        .. ' a global at every call site that the target\'s closed global set does not'
+        .. ' define at all (a renamed lualib function: rail_pictures -> new_rail_pictures).',
     ['lualib-unadjudicable'] = 'DATA-STAGE GLOBAL, MEMBER NOT DECIDABLE — the root is'
         .. ' a global the target\'s data stage defines, but either its members cannot'
         .. ' be enumerated (it escapes, or is written at computed keys), or neither'
@@ -2006,7 +2025,7 @@ function M.audit(store, runtime, opts)
     local rctx, rwhy = M.receiver_context(store, prof, from)
     res.receiver = { available = rctx ~= nil, why = rwhy,
         meta = rctx and rctx.meta or nil, tier = rctx and rctx.tier or nil }
-    if rctx then rctx.stage_by_file = sm and sm.by_file or nil end
+    if rctx then rctx.stage_by_file = sm and sm.by_file or nil; rctx.free = req.free end
     -- the keys this project writes on globals in its data-stage files — parsed ONCE,
     -- and only when a lualib verdict actually asks (CART-0651 (b))
     if rctx and rctx.lib_to and sm and (store.data or {}).root then

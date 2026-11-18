@@ -93,13 +93,18 @@ function M.surface(store)
             local base, member = M.site(c)
             local e = s.bases[base]
             if not e then
-                e = { calls = 0, members = {}, files = {}, bare = 0,
+                e = { calls = 0, members = {}, files = {}, bare = 0, freebare = 0,
                     known = KNOWN[base] or false }
                 s.bases[base] = e
             end
             e.calls = e.calls + 1
             if member then e.members[member] = (e.members[member] or 0) + 1
-            else e.bare = e.bare + 1 end
+            else
+                e.bare = e.bare + 1
+                -- (FREE: the scope model found no binder at the site — a global read, not a parameter or a local:
+                -- c.cfree, CART-2128. portability's bare-name lualib verdict needs every bare site free, CART-2062)
+                if c.cfree then e.freebare = e.freebare + 1 end
+            end
             if callrec.file(c) then e.files[callrec.file(c)] = true end
         end
     end
