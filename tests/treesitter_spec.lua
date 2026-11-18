@@ -5800,6 +5800,26 @@ test('treesitter: dedupe_reg REPORTS the file of every copy it drops — the cac
     eq(nil, touched['b.py'], 'a file with nothing dropped is not')
 end)
 
+test('treesitter: dedupe_reg decides a tie on one line by the LATER column, in either list order (CART-2147)', function ()
+    local at = function (l, c) return { start = { line = l, char = c }, ['end'] = { line = l, char = c + 1 } } end
+    for _, order in ipairs({ { 0, 52 }, { 52, 0 } }) do
+        local edges = {
+            { kind = 'reg', from = 'control.lua', to = 'control.lua::on_x@9', at = { at(1400, order[1]) } },
+            { kind = 'reg', from = 'control.lua', to = 'control.lua::on_x@9', at = { at(1400, order[2]) } },
+        }
+        eq(1, ts.dedupe_reg(edges))
+        eq(1, #edges)
+        eq(52, edges[1].at[1].start.char, 'the argument, not the call: order ' .. order[1] .. ',' .. order[2])
+    end
+    -- (the earlier LINE still wins a count tie, as before)
+    local edges = {
+        { kind = 'reg', from = 'a.py', to = 'u.py::f@5', at = { at(1259, 20) } },
+        { kind = 'reg', from = 'a.py', to = 'u.py::f@5', at = { at(1258, 4) } },
+    }
+    ts.dedupe_reg(edges)
+    eq(1258, edges[1].at[1].start.line)
+end)
+
 test('treesitter: a lua `local` module var is never the cross-file target of a free name in another file (CART-1473)', function ()
     -- m.lua's `local verified` and o.lua's GLOBAL `verified`: lua scopes a local to its chunk, so o.lua's write is not
     -- a use of m.lua's var. The unique-name fallback linked them (TSM: 1,061 -> 371 cross-file use edges; our tree

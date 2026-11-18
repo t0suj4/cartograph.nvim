@@ -9188,7 +9188,7 @@ M._drop_overrides = drop_overrides -- (relink applies it to the merged graph: vi
 --- a specification to write from.
 ---
 --- THE RULE: keep the record with the MOST occurrences, ties broken by the earliest
---- first position. The mention scan wins on membership wherever they differ — it
+--- first LINE, then by the LATER first column (CART-2147: on one line the argument lies inside its call). The mention scan wins on membership wherever they differ — it
 --- also sees the IMPORT site, which the id-pass cannot — so "most" selects it
 --- without this code needing to know which pass produced what. Deterministic, and
 --- it does not care which pass ran first, which is exactly the property the
@@ -9205,6 +9205,11 @@ end
 --- the O(diff) cache save trusts the account (refresh-parity on django-oscar: a reg edge in abstract_models.py
 --- vanished on a save of admin.py, its file never reported)
 function M.dedupe_reg(edges, touched)
+    -- (the first site's COLUMN, for a tie on its line: CART-2147 — a local here, the main chunk is at its 200-local limit)
+    local function first_col(e)
+        local a = e.at and e.at[1]
+        return (a and a.start and a.start.char) or -1
+    end
     local best, drop, dropped = {}, {}, 0
     for i, e in ipairs(edges) do
         if e.kind == 'reg' then
@@ -9215,7 +9220,12 @@ function M.dedupe_reg(edges, touched)
             else
                 local a, b = edges[cur], e
                 local na, nb = #(a.at or {}), #(b.at or {})
-                local newer = nb > na or (nb == na and first_at(b) < first_at(a))
+                -- ★ A TIE ON ONE LINE IS DECIDED BY THE COLUMN, LATER WINS (CART-2147). `first_at` compares lines, so two
+                -- copies whose first sites share a line fell to LIST ORDER — the order the passes ran in, which the
+                -- parallel path does not share. On one line the argument lies INSIDE its call, so the later column is
+                -- the mention scan's argument (`Event.addListener(defines.events.X, X)`: 1400:52, not the call's 1400:0).
+                local la, lb = first_at(a), first_at(b)
+                local newer = nb > na or (nb == na and (lb < la or (lb == la and first_col(b) > first_col(a))))
                 if newer then drop[cur] = true; best[k] = i else drop[i] = true end
                 dropped = dropped + 1
                 if touched then touched[e.from:match('^(.-)::') or e.from] = true end
