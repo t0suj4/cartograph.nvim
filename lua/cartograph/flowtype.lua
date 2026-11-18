@@ -3840,11 +3840,17 @@ local function build(store, opts)
             local function twin(rl, al)
                 if not (G7.REC and G7.W) or not f then return end
                 local fv = expr(f)
+                local a, isarg = {}, {}
+                for i, x in ipairs(al) do a[i] = x; isarg[x] = true end
+                -- (a result that IS an argument — setmetatable / rawset return their table — gets a variable of its own
+                -- holding the same values: naming the argument would be a second write of it, which Lua does not make,
+                -- and under a guard filter that argument is the filter's destination, D53 — CART-2154)
                 local r = {}
-                for i, x in ipairs(type(rl) == 'table' and rl or { rl }) do r[i] = x end
+                for i, x in ipairs(type(rl) == 'table' and rl or { rl }) do
+                    if isarg[x] then local x2 = new(); G7.mu(function () edge(x, x2) end); x = x2 end
+                    r[i] = x
+                end
                 if type(rl) == 'table' then r.rest = rl.rest end
-                local a = {}
-                for i, x in ipairs(al) do a[i] = x end
                 a.spread = al.spread
                 G7.REC.ins(G7.cur(), { 'call', r, fv, a }, 'native:twin')
             end

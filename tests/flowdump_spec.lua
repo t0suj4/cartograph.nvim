@@ -3862,3 +3862,34 @@ test('flowdump: Lua 5.2 _ENV bindings and load-with-env are marked per function;
     eq('', obs or '', '5.1: OBS = _G._ENV, nothing')
     vim.fn.delete(root, 'rf')
 end)
+
+-- (CART-2154: the identity twin of a builtin that RETURNS ITS ARGUMENT — setmetatable(t, mt), rawset(t, k, v) — named the
+-- argument as its result, `call [t] fv [t, mt]`: a second write of t that Lua does not make. Under a guard filter t is the
+-- filter's destination, and flowpath refuses a destination with another write anywhere (FLOW-0189 / D53,
+-- filter-not-fresh) — vimruntime iter.lua's sanitize. The result is now a variable of its own holding t's values)
+test('flowdump: a twin whose builtin returns its argument writes a fresh result, not the argument (CART-2154)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    for _, body in ipairs({ 'setmetatable(v, nil)', 'rawset(v, "k", 1)', 'local u = setmetatable(v, {}); Z.u = u' }) do
+        local D = dump(table.concat({
+            'local Z = {}',
+            'local function g(v) if type(v) == "table" then ' .. body .. ' end return v end',
+            'Z.r = g({})' }, '\n') .. '\n')
+        local vv, writes, filt, twin = {}, {}, nil, nil
+        for _, e in ipairs(D.solution.v) do vv[e[1]] = e[2] end
+        local function w(x) writes[x] = (writes[x] or 0) + 1 end
+        for _, Fn in ipairs(D.functions) do
+            for _, p in ipairs(Fn.params or {}) do w(p) end
+            for _, i in ipairs(Fn.body) do
+                if i[1] == 'filterType' then filt = i end
+                if i[1] == 'call' then for _, x in ipairs(i[2]) do w(x) end
+                    if filt and i[4][1] == filt[2] then twin = i end
+                elseif type(i[2]) == 'number' and i[1] ~= 'store' and i[1] ~= 'storeRaw' and i[1] ~= 'setmeta' and i[1] ~= 'ret' then w(i[2]) end
+            end
+        end
+        ok(filt and twin, body .. ': a filter and the twin on its destination: ' .. vim.inspect(D.functions))
+        eq(1, writes[filt[2]], body .. ': the filter destination has one writer')
+        ok(twin[2][1] ~= filt[2], body .. ': the twin result is not the argument')
+        eq(vv[filt[2]], vv[twin[2][1]], body .. ': and holds what the argument holds')
+        eq(0, flowcheck.check(D).failed, body .. ': closed')
+    end
+end)
