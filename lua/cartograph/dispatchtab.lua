@@ -57,16 +57,17 @@ function M.attach(data)
     if data.dispatchtab and data.edges then
         local keep = {}
         for _, e in ipairs(data.edges) do
-            if not (e.pop and e.pop.rule == 'dispatch-table') then keep[#keep + 1] = e end
+            if not ((e.pop and e.pop.rule == 'dispatch-table') or e.dkey) then keep[#keep + 1] = e end
         end
         data.edges = keep
     end
-    -- the table vars (two arms or more: one callable is a value, not a switch) and every same-file function by name
+    -- the table vars (a DYNAMIC key needs two arms or more — one callable is a value, not a switch; a LITERAL key selects
+    -- one arm, so one is enough) and every same-file function by name
     local tables, fns = {}, {}
     for _, n in ipairs(data.nodes or {}) do
         if n.kind == 'var' and type(n.data) == 'table' then
             local arms = arms_of(n)
-            if #arms >= 2 then tables[n.id] = { var = n, arms = arms } end
+            if #arms >= 1 then tables[n.id] = { var = n, arms = arms } end
         elseif (n.kind == 'function' or n.kind == 'method') and n.file and not n.torn and not n.decl then
             local f = fns[n.file] or {}
             fns[n.file] = f
@@ -105,11 +106,11 @@ function M.attach(data)
             for f, v in pairs(e.flds or {}) do
                 if f == '' or v % 4 >= 2 or v >= 4 then open[e.to] = true end
             end
-            if e.flds and e.flds['[]'] then
-                for _, at in ipairs(e.at or {}) do
-                    local k = pos_key(e.from, at)
-                    if k then reads[k] = e.to end
-                end
+            -- (every site of the var, with the fields its edge reads: `[]` for a computed key, the key itself for a literal
+            -- one — `OPS['add']` reads field `add`)
+            for _, at in ipairs(e.at or {}) do
+                local k = pos_key(e.from, at)
+                if k then reads[k] = e end
             end
         end
     end
@@ -144,12 +145,58 @@ function M.attach(data)
         return out, unnamed
     end
     local seen = {}
+    -- ★ A LITERAL KEY SELECTS ONE ARM (CART-2139). python's `OPS['add'](x)` is no dynamic call (CART-0345) and its text
+    -- names no def, so extraction stamped it external no-def — a wrong fact: the arm is this file's function. Joined the
+    -- same way (the indexed-read use edge at the call's root), the key's arm RESOLVES the call, hedged unless the table
+    -- is closed, like xlang's single handler. A key whose arm has no node, or no arm at all, is a frontier, not external.
+    -- (lua keys `t['k']` as `t.k` at extraction, d94ccb1b, so its calls never reach here.) Never over a resolution
+    -- something else made.
+    stats.keyed = 0
+    for _, c in ipairs(data.calls) do
+        local root, key = nil, nil
+        if not c.dynamic and type(c.callee) == 'string' and (c.to == nil or c.prov == 'dispatch-key') then
+            root, key = c.callee:match('^([%a_][%w_]*)%[["\']([^"\']+)["\']%]$')
+        end
+        local from = c.fn or c.file
+        local ue = root and c.at and reads[pos_key(from, c.at)]
+        local vid = ue and ue.to
+        local t = vid and tables[vid]
+        if t and t.var.name == root then
+            local tg = targets(t)
+            local closed = not open[vid]
+            local to, present = nil, false
+            for _, a in ipairs(t.arms) do if a.key == key then present = true end end
+            for _, a in ipairs(tg) do if a.key == key then to = a.to end end
+            stats.keyed = stats.keyed + 1
+            c.refused = nil
+            if to then
+                c.to, c.prov, c.ext = to, 'dispatch-key', nil
+                c.inferred = (not closed) or nil
+                local k = from .. '\31' .. to
+                if not called[k] then
+                    local e = seen['k\31' .. k]
+                    if not e then
+                        e = { from = from, to = to, kind = 'ref', at = {}, inferred = (not closed) or nil, dkey = vid }
+                        seen['k\31' .. k] = e
+                        data.edges[#data.edges + 1] = e
+                    end
+                    e.at[#e.at + 1] = c.at
+                end
+            else
+                c.to, c.prov, c.inferred = nil, nil, nil
+                c.ext = { disp = 'frontier', why = present and 'unnamed-arm' or 'no-arm' }
+            end
+            stats.rows[#stats.rows + 1] = { file = c.file, line = c.line, call = c.callee, table = vid, key = key,
+                to = to, closed = closed, missing = not present or nil }
+        end
+    end
     for _, c in ipairs(data.calls) do
         local root = c.dynamic and type(c.callee) == 'string' and c.callee:match('^([%a_][%w_]*)%[')
         local from = c.fn or c.file
-        local vid = root and c.at and reads[pos_key(from, c.at)]
+        local ue = root and c.at and reads[pos_key(from, c.at)]
+        local vid = ue and ue.flds and ue.flds['[]'] and ue.to
         local t = vid and tables[vid]
-        if t and t.var.name == root then
+        if t and t.var.name == root and #t.arms >= 2 then
             local tg, unnamed = targets(t)
             local closed = not open[vid]
             stats.sites = stats.sites + 1

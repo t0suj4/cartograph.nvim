@@ -1299,7 +1299,9 @@ such a call to the module-level table its name actually binds (a parameter or lo
 name joins nothing) and adds a hedged edge to each arm, labelled `population:dispatch-table`
 in `edges_callees`. A table is **closed** when nothing writes a field of it and its whole value
 is never passed, returned or aliased; otherwise its arms are a lower bound. An arm with no node
-(a Python `lambda`) is counted, not dropped. The call itself stays dynamic.
+(a Python `lambda`) is counted, not dropped. The call itself stays dynamic. A literal key,
+`OPS['add'](x)`, selects one arm, so the call resolves to it (hedged unless the table is closed); a
+key with no arm is reported as a frontier, not as an external call.
 
 ### The declared cloud layer (Terraform)
 

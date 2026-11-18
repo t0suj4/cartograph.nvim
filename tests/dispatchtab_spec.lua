@@ -282,3 +282,66 @@ test('lua literal key: parallel extraction names and keys it the same — the br
     ok(vim.tbl_contains(inline, 'node a.lua::M.f@1'), vim.inspect(inline))
     vim.fn.delete(root, 'rf')
 end)
+
+test('dispatchtab: a LITERAL key selects its one arm — python OPS[\'add\'](x) resolves, a lambda arm or a missing key is a frontier, not external (CART-2139)', function ()
+    if not parser_available('python') then skip 'no python parser' end
+    local data, root = tree({ ['a.py'] = table.concat({
+        'def add(x):',
+        '    return x + 1',
+        "OPS = {'add': add, 'neg': lambda x: -x}",
+        'def run(x):',
+        "    return OPS['add'](x), OPS['neg'](x), OPS['mul'](x)",
+        'def shadow(OPS, x):',
+        "    return OPS['add'](x)" }, '\n') .. '\n' })
+    local function by(d)
+        local t = {}
+        for _, c in ipairs(d.calls) do
+            t[#t + 1] = ('%d %s %s %s %s %s'):format(c.line, c.callee, tostring(c.to), tostring(c.prov), tostring(c.inferred),
+                c.ext and (c.ext.disp .. '/' .. c.ext.why) or '-')
+        end
+        table.sort(t)
+        return t
+    end
+    DT.attach(data)
+    local once = by(data)
+    eq({ "4 OPS['add'] a.py::add@0 dispatch-key nil -", "4 OPS['mul'] nil nil nil frontier/no-arm",
+        "4 OPS['neg'] nil nil nil frontier/unnamed-arm", "6 OPS['add'] nil nil nil external/no-def" }, once,
+        'closed: a confirmed resolution; the PARAMETER named OPS joins nothing and keeps what extraction said')
+    local n = #data.edges
+    DT.attach(data)
+    eq(once, by(data), 'attach twice changes nothing')
+    eq(n, #data.edges)
+    local dk = 0
+    for _, e in ipairs(data.edges) do if e.dkey then dk = dk + 1; eq('a.py::run@3', e.from); eq('a.py::add@0', e.to); eq(nil, e.inferred) end end
+    eq(1, dk)
+    vim.fn.delete(root, 'rf')
+end)
+
+test('dispatchtab: a literal key into an OPEN dict resolves hedged (CART-2139)', function ()
+    if not parser_available('python') then skip 'no python parser' end
+    local data, root = tree({ ['a.py'] = table.concat({
+        'def add(x):',
+        '    return x + 1',
+        "OPS = {'add': add}",
+        'def plug(f):',
+        "    OPS['z'] = f",
+        'def run(x):',
+        "    return OPS['add'](x)" }, '\n') .. '\n' })
+    DT.attach(data)
+    local hit
+    for _, c in ipairs(data.calls) do if c.callee == "OPS['add']" then hit = c end end
+    eq('a.py::add@0', hit.to)
+    eq(true, hit.inferred, 'the dict is written elsewhere: hedged')
+    -- the data changes under a second attach: the arm is gone, so is its edge, and the call says why
+    for _, n in ipairs(data.nodes) do if n.id == 'a.py::var:OPS@2' then n.data.add = nil; n.data.sub = { ref = 'nope' } end end
+    DT.attach(data)
+    for _, e in ipairs(data.edges) do ok(not e.dkey, 'a stale literal-key edge survived') end
+    eq(nil, hit.to)
+    eq('frontier/no-arm', hit.ext.disp .. '/' .. hit.ext.why)
+    -- a call something ELSE resolved is never taken over
+    hit.to, hit.prov, hit.ext = 'elsewhere::f@1', 'base', nil
+    DT.attach(data)
+    eq('elsewhere::f@1', hit.to)
+    eq('base', hit.prov)
+    vim.fn.delete(root, 'rf')
+end)
