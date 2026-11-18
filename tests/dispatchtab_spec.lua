@@ -1,0 +1,173 @@
+-- CART-0470: a dict of callables IS a switch. A dynamic `T[k](...)` whose T BINDS a module-level table literal of
+-- functions reaches the table's arms: hedged `ref` edges (`dyn`, `pop.rule = 'dispatch-table'`), closed when nothing
+-- else can add an arm, open (a lower bound) when the table is written or handed away. The call itself stays dynamic.
+
+local ts = require 'cartograph.providers.treesitter'
+local DT = require 'cartograph.dispatchtab'
+
+local function tree(files)
+    local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
+    for rel, text in pairs(files) do
+        local fd = assert(io.open(root .. '/' .. rel, 'w')); fd:write(text); fd:close()
+    end
+    local data = ts.extract(root); data.root = root
+    return data, root
+end
+local function edges(data)
+    local out = {}
+    for _, e in ipairs(data.edges) do
+        if e.pop and e.pop.rule == 'dispatch-table' then
+            out[#out + 1] = ('%s>%s %s %s'):format(e.from, e.to, e.pop.closed and 'closed' or 'open', table.concat(e.pop.tables, ','))
+            eq(true, e.inferred, 'hedged: a population is not a proof of which arm runs')
+            eq(true, e.dyn)
+            eq('ref', e.kind)
+        end
+    end
+    table.sort(out)
+    return out
+end
+local function rows(s)
+    local out = {}
+    for _, r in ipairs(s.rows) do
+        out[#out + 1] = ('%d %s %s named=%d unnamed=%d %s'):format(r.line, r.call, r.table, r.named, r.unnamed,
+            r.complete and 'complete' or r.closed and 'closed' or 'open')
+    end
+    table.sort(out)
+    return out
+end
+
+local LUA = table.concat({
+    'local M = {}',                                                        -- 0
+    'local Lib = {}',                                                      -- 1
+    'function Lib:Pack(x) return x end',                                   -- 2
+    'local function on_a(x) return x end',                                 -- 3
+    'local H = { a = on_a, b = Lib.Pack, c = function (x) return x end }', -- 4  three arms: a ref, a colon method, a literal
+    'local ONE = { a = on_a }',                                            -- 5  one callable: a value, not a switch
+    'function M.go(k, x) return H[k](x) end',                              -- 6
+    'function M.shadow(H, k) return H[k](1) end',                          -- 7  a PARAMETER named H: no join
+    'function M.one(k) return ONE[k](1) end',                              -- 8
+    'function M.lit(x) return H.a(x) end',                                 -- 9  a member call: resolved as before
+    'return M',
+}, '\n') .. '\n'
+
+test('dispatchtab: a T[k](...) reaches every arm of the closed table literal T binds; the call stays dynamic (CART-0470)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local data, root = tree({ ['m.lua'] = LUA })
+    local s = DT.attach(data)
+    eq({ '6 H[k] m.lua::var:H@4 named=3 unnamed=0 complete' }, rows(s), 'the shadowing parameter and the one-arm table join nothing')
+    eq({ 'm.lua::M.go@6>m.lua::Lib:Pack@2 closed m.lua::var:H@4', 'm.lua::M.go@6>m.lua::c@4 closed m.lua::var:H@4',
+        'm.lua::M.go@6>m.lua::on_a@3 closed m.lua::var:H@4' }, edges(data),
+        'a ref arm, a dotted ref to a colon-defined method, a function literal')
+    for _, c in ipairs(data.calls) do
+        if c.callee == 'H[k]' then eq(true, c.dynamic, 'still dynamic'); eq(nil, c.to) end
+    end
+    ok(DT.summary(s):find('1 closed, 0 open', 1, true), DT.summary(s))
+    vim.fn.delete(root, 'rf')
+end)
+
+test('dispatchtab: a table written after its literal, or handed away whole, is OPEN — its arms a lower bound (CART-0470)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local function one(extra)
+        local data, root = tree({ ['m.lua'] = table.concat({
+            'local M = {}',
+            'local function f(x) return x end',
+            'local function g(x) return x end',
+            'local H = { a = f, b = g }',
+            'function M.go(k, x) return H[k](x) end',
+            extra,
+            'return M' }, '\n') .. '\n' })
+        local s = DT.attach(data)
+        vim.fn.delete(root, 'rf')
+        return s.rows[1] and s.rows[1].closed, edges(data)
+    end
+    eq(true, (one('function M.read(k) return H[k] end')), 'an indexed READ leaves it closed')
+    eq(false, (one('function M.add(f) H.d = f end')), 'a field write')
+    eq(false, (one('function M.add(k, f) H[k] = f end')), 'a keyed write')
+    eq(false, (one('function M.give() return register(H) end')), 'the whole value handed away')
+    local _, e = one('function M.give() return H end')
+    eq({ 'm.lua::M.go@4>m.lua::f@1 open m.lua::var:H@3', 'm.lua::M.go@4>m.lua::g@2 open m.lua::var:H@3' }, e)
+end)
+
+test('dispatchtab: one edge per caller and arm — an arm two tables share names both, closed only if both are (CART-0470)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local data, root = tree({ ['m.lua'] = table.concat({
+        'local function f(x) return x end',
+        'local function g(x) return x end',
+        'local A = { a = f, b = g }',
+        'local B = { a = f, b = g }',
+        'function B_open(h) B.z = h end',
+        'local function go(k) return B[k](2), A[k](1) end',
+        'return go' }, '\n') .. '\n' })
+    DT.attach(data)
+    -- (the OPEN table is reached first: a closed one met second must not make the shared edge closed)
+    eq({ 'm.lua::go@5>m.lua::f@0 open m.lua::var:B@3,m.lua::var:A@2', 'm.lua::go@5>m.lua::g@1 open m.lua::var:B@3,m.lua::var:A@2' },
+        edges(data))
+    vim.fn.delete(root, 'rf')
+end)
+
+test('dispatchtab: python — a lambda arm has no node, so it is COUNTED and the set is not complete; a param named like the dict joins nothing (CART-0470)', function ()
+    if not parser_available('python') then skip 'no python parser' end
+    local data, root = tree({ ['a.py'] = table.concat({
+        'def add(x):',
+        '    return x + 1',
+        'def sub(x):',
+        '    return x - 1',
+        "OPS = {'add': add, 'sub': sub, 'neg': lambda x: -x}",
+        'def run(op, x):',
+        '    return OPS[op](x)',
+        'def shadow(OPS, op):',
+        '    return OPS[op](1)' }, '\n') .. '\n' })
+    local s = DT.attach(data)
+    eq({ '6 OPS[op] a.py::var:OPS@4 named=2 unnamed=1 closed' }, rows(s))
+    eq({ 'a.py::run@5>a.py::add@0 closed a.py::var:OPS@4', 'a.py::run@5>a.py::sub@2 closed a.py::var:OPS@4' }, edges(data))
+    eq(1, s.unnamed)
+    vim.fn.delete(root, 'rf')
+end)
+
+test('dispatchtab: the agent labels the arms population:dispatch-table, not a mention (CART-0470)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local store = require 'cartograph.store'
+    local data, root = tree({ ['m.lua'] = LUA })
+    require('cartograph.postpass').run(data, { say = function () end })
+    store.ingest(data)
+    local a = require('cartograph.agent').answer(store, 'edges_callees', { node = 'm.lua::M.go@6' })
+    local by = {}
+    for _, r in ipairs(a.result or {}) do by[r.name] = r end
+    ok(by.on_a, vim.inspect(a.result))
+    eq({ 'population:dispatch-table' }, by.on_a.prov)
+    eq({ 'population:dispatch-table' }, by.c.prov)
+    eq('inferred', by.on_a.tier, 'hedged')
+    vim.fn.delete(root, 'rf')
+end)
+
+test('dispatchtab: an arm is named only when exactly one function answers — two same-named, it is counted unnamed; the caller itself stays an arm (CART-0470)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local data, root = tree({ ['m.lua'] = table.concat({
+        'local function f(x) return x end',                                              -- 0
+        'local function outer() local function f() return 0 end return f end',           -- 1  a second f
+        'local function g(x) return x end',                                              -- 2
+        'local H = { a = f, b = g, c = function () end, sub = { c = function () end } }', -- 3  f: two; c: two literals named c
+        'local function eval(k) return H[k](k) end',                                     -- 4
+        'local E = { eval = eval, g = g }',                                              -- 5
+        'local function run(k) return E[k](k) end',                                      -- 6
+        'return outer, run' }, '\n') .. '\n' })
+    local s = DT.attach(data)
+    eq({ '4 H[k] m.lua::var:H@3 named=1 unnamed=2 closed', '6 E[k] m.lua::var:E@5 named=2 unnamed=0 complete' }, rows(s))
+    local e = edges(data)
+    ok(vim.tbl_contains(e, 'm.lua::eval@4>m.lua::g@2 closed m.lua::var:H@3'), vim.inspect(e))
+    ok(vim.tbl_contains(e, 'm.lua::run@6>m.lua::eval@4 closed m.lua::var:E@5'), vim.inspect(e))
+    vim.fn.delete(root, 'rf')
+end)
+
+test('dispatchtab: an arm that is the caller is kept — recursion through the table (CART-0470)', function ()
+    if not parser_available('python') then skip 'no python parser' end
+    local data, root = tree({ ['a.py'] = table.concat({
+        'def ev(op, x):',
+        '    return OPS[op](op, x)',
+        'def lit(op, x):',
+        '    return x',
+        "OPS = {'ev': ev, 'lit': lit}" }, '\n') .. '\n' })
+    DT.attach(data)
+    eq({ 'a.py::ev@0>a.py::ev@0 closed a.py::var:OPS@4', 'a.py::ev@0>a.py::lit@2 closed a.py::var:OPS@4' }, edges(data))
+    vim.fn.delete(root, 'rf')
+end)

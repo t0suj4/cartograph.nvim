@@ -1290,6 +1290,17 @@ no longer counts every values file as a failed manifest. On jenkins-infra's
 reader had refused all 113 documents — and, until its summary was fixed to report a
 refusal-only result, said nothing.
 
+### Dispatch tables
+
+A table of functions indexed by a runtime key is a switch: `handlers[op](x)` in Lua,
+`OPS[op](x)` over a dict in Python. The call's target is runtime state, so the graph marks it
+dynamic, but the table literal lists every candidate. The `dispatchtab` session post-pass joins
+such a call to the module-level table its name actually binds (a parameter or local of the same
+name joins nothing) and adds a hedged edge to each arm, labelled `population:dispatch-table`
+in `edges_callees`. A table is **closed** when nothing writes a field of it and its whole value
+is never passed, returned or aliased; otherwise its arms are a lower bound. An arm with no node
+(a Python `lambda`) is counted, not dropped. The call itself stays dynamic.
+
 ### The declared cloud layer (Terraform)
 
 A DNS record in Terraform rarely spells the host it declares. jenkins-infra's

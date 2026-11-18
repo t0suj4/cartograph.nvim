@@ -1401,8 +1401,8 @@ end
 --- `inferred` covered both "matched by name" and "matched by name BECAUSE THE SUPER CHAIN WAS UNAVAILABLE" — a working
 --- analyzer and a bug — and the generic-supertype defect (31% of extends, 38% of implements) was invisible in every
 --- edges_callers answer until prov=super against refused=ambiguous named it. A row's edge may merge several call
---- sites, so prov is the SORTED SET of their provenances; `not-a-call` when no call record lies behind the edge (a
---- mention). Memoized ON THE STORE OBJECT per generation and data table — never a module-level cache (CART-0823)
+--- sites, so prov is the SORTED SET of their provenances; `population:<rule>` for a post-pass's hedged edge over a
+--- dynamic call (erldispatch, dispatchtab); `not-a-call` when neither lies behind the edge (a mention). Memoized ON THE STORE OBJECT per generation and data table — never a module-level cache (CART-0823)
 local function edge_provs(store, from, to)
     local data, gen = store.data or {}, store.generation or 0
     local c = store._edge_prov
@@ -1415,6 +1415,15 @@ local function edge_provs(store, from, to)
                 local k = f .. '\31' .. t
                 local set = idx[k]; if not set then set = {}; idx[k] = set end
                 set[cv.get(i, 'prov') or 'unstamped'] = true
+            end
+        end
+        -- a POPULATION edge a post-pass minted over a dynamic call (erldispatch's behaviour implementers, dispatchtab's
+        -- table arms — CART-0470): no call record lands it, and it is not a mere mention either: `population:<rule>`
+        for _, e in ipairs(data.edges or {}) do
+            if e.kind == 'ref' and type(e.pop) == 'table' and e.pop.rule and e.from and e.to then
+                local k = e.from .. '\31' .. e.to
+                local set = idx[k]; if not set then set = {}; idx[k] = set end
+                set['population:' .. tostring(e.pop.rule)] = true
             end
         end
         c = { gen = gen, data = data, idx = idx }
@@ -5212,7 +5221,7 @@ M.VERBS = {
     edges_callers = {
         answers = 'who-uses-it',
         refuses = { 'ambiguous-file', 'no-address', 'no-subject', 'stale-ref', 'unknown-file', 'unknown-node' },
-        summary = 'who calls this — each row with its own resolution tier and `prov`, the resolvers that landed its edge (base = a name match, recv = the receiver TYPE keyed it, super, typed_receiver, … ; not-a-call for a reference)',
+        summary = 'who calls this — each row with its own resolution tier and `prov`, the resolvers that landed its edge (base = a name match, recv = the receiver TYPE keyed it, super, typed_receiver, … ; population:<rule> for a candidate of a dynamic call (an arm of a dispatch table, an implementer of a behaviour); not-a-call for a reference)',
         subject = 'node',
         tier_basis = 'resolution', tier_headline = 'floor', needs_calls = true,
         absences = { 'absent', 'refused', 'frontier' },
