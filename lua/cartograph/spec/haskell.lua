@@ -32,6 +32,44 @@ return {
         body_field = nil, -- df comes from the custom hook below
         fn_types = { ['function'] = true, bind = true },
         mention_types = { variable = true },
+        -- (a TYPE SIGNATURE's name declares the function, it references nothing: `double :: Int -> Int` had been read as a
+        -- module-level registration of double, CART-2170 — the non-read mark the mention walk honours, CART-2164 / 2144)
+        nonread_fields = { signature = 'name' },
+        -- ★ VISIBILITY IS THE MODULE HEADER'S EXPORT LIST (CART-2170). Without it every function read as file-local to the
+        -- dead-function rule, and only the signature's phantom registration (gone with CART-2170) had kept the exported
+        -- ones alive: ghc base 39 -> 55 findings, every new one an export. true = exported: no export list (`module X
+        -- where` exports everything), the module re-exported by its own name, the name listed, or a class / instance
+        -- method (reached by dispatch); a file with no header is `module Main (main) where`
+        exported_def = function (defn, src)
+            local p = defn:parent()
+            while p do
+                local t = p:type()
+                if t == 'class' or t == 'instance' or t == 'class_declarations' or t == 'instance_declarations' then return true end
+                p = p:parent()
+            end
+            local root = defn
+            while root:parent() do root = root:parent() end
+            local nm = defn:field('name')[1]
+            local name = nm and vim.treesitter.get_node_text(nm, src)
+            local header
+            for _, c in tsutil.inext, root, -1 do if c:type() == 'header' then header = c end end
+            if not header then return name == 'main' end
+            local own, exports
+            for _, c in tsutil.inext, header, -1 do
+                if c:type() == 'module' then own = vim.treesitter.get_node_text(c, src)
+                elseif c:type() == 'exports' then exports = c end
+            end
+            if not exports then return true end
+            for _, e in tsutil.inext, exports, -1 do
+                if e:type() == 'export' then
+                    local v = e:named_child(0)
+                    if v and v:type() == 'variable' and vim.treesitter.get_node_text(v, src) == name then return true end
+                elseif e:type() == 'module_export' and own and vim.treesitter.get_node_text(e, src):match('module%s+' .. vim.pesc(own) .. '$') then
+                    return true
+                end
+            end
+            return false
+        end,
         -- where-clause binds are a function's INTERIOR (df rows), not nodes:
         -- indexing `e`/`go`/`args` by name would link every pattern variable
         toplevel_only = true,

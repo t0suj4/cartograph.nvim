@@ -104,3 +104,25 @@ test('mention: a file-level local is not a same-named function declared inside a
         ['b.lua'] = 'local function tally() return 1 end\nreturn tally\n' })
     for _, x in ipairs(sites(d, 'a.lua::tally@')) do ok(not x:match('bump'), 'the table, not the block\'s function: ' .. x) end
 end)
+
+test('mention: a haskell type signature declares its function — no registration of it (CART-2170)', function ()
+    if not parser_available('haskell') then skip 'no haskell parser' end
+    local d = extract({ ['U.hs'] = 'module U where\n\ndouble :: Int -> Int\ndouble 0 = 0\ndouble x = x * 2\n'
+        .. '\nquad :: Int\n     -> Int\nquad x = double (double x)\n' })
+    eq({ 'U.hs::quad@8>U.hs::double@3@8', 'U.hs::quad@8>U.hs::double@3@8' }, sites(d, 'U.hs::double@'),
+        'quad\'s two calls only — no registration from the module at the signature')
+    eq({}, sites(d, 'U.hs::quad@'), 'nor from a signature that spans lines')
+end)
+
+test('haskell: a function\'s visibility is its module header\'s export list (CART-2170)', function ()
+    if not parser_available('haskell') then skip 'no haskell parser' end
+    local d = extract({
+        ['A.hs'] = 'module A where\n\nf :: Int -> Int\nf x = x\n',                          -- no list: everything
+        ['B.hs'] = 'module B (g) where\n\ng :: Int\ng = 1\n\nh :: Int\nh = 2\n',          -- listed / not listed
+        ['C.hs'] = 'f2 :: Int\nf2 = 3\n\nmain :: IO ()\nmain = print f2\n',              -- no header: Main (main)
+        ['D.hs'] = 'module D (K(..)) where\n\nclass K a where\n  kk :: a -> a\n  kk = id\n', -- a class method: dispatched
+        ['E.hs'] = 'module E (module E) where\n\ne :: Int\ne = 4\n' })                     -- the module itself
+    local got = {}
+    for _, n in ipairs(d.nodes) do if n.kind == 'function' then got[n.name] = n.exported end end
+    eq({ f = true, g = true, h = false, f2 = false, main = true, kk = true, e = true }, got)
+end)
