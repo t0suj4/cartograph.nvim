@@ -66,7 +66,7 @@ test('lua: a member call through a basis table filled from a module reaches that
     local d = ts.extract(root)
     local got = bys(d)
     eq(CORE, got[3] and got[3].to, vim.inspect(got))
-    eq(false, got[3].inf, 'every site binding-linked and agreeing: confirmed')
+    eq(true, got[3].inf, 'hedged: the sites the graph sees may not be all of them')
     eq('basis', got[3].prov)
     eq('alg/core.lua::M.show@2', got[4].to)
     ok(got[5] and got[5].prov ~= 'basis', 'a name outside the list is not the basis\'s (the unique name\'s guess stays)')
@@ -93,9 +93,11 @@ test('lua: a basis claim needs every call site to agree on a module, and the sha
     local U = "local A = require('alg').load()\nrequire('drv').apply_to(A)\n"
     -- the control
     local c0 = run(DRV, { ['u.lua'] = U })
-    eq(CORE, c0.to, 'control'); eq(false, c0.inf, 'control: confirmed')
+    eq(CORE, c0.to, 'control')
     -- two sites, two modules (both classified): neither
     eq('refused', run(DRV, { ['u.lua'] = U, ['v.lua'] = "local O = require('other')\nrequire('drv').apply_to(O)\n" }).prov or 'refused', 'two modules')
+    -- a parameter whose function's callers hand it two modules: neither
+    eq('refused', run(DRV, { ['u.lua'] = "local function tap(A) require('drv').apply_to(A) end\nlocal A1 = require('alg').load()\ntap(A1)\nlocal O = require('other')\ntap(O)\n" }).prov or 'refused', 'a parameter, two modules')
     -- a site whose argument is no module: no claim
     ok(run(DRV, { ['u.lua'] = U, ['v.lua'] = "local D = require('drv')\nD.apply_to({})\nlocal T = {}\nD.apply_to(T)\n" }).to ~= CORE, 'an unclassified site')
     -- no call site at all: no claim
@@ -112,12 +114,9 @@ test('lua: a basis claim needs every call site to agree on a module, and the sha
     ok(run(DRV:gsub('    B = setmetatable', "    M = require('other')\n    B = setmetatable"), { ['u.lua'] = U }).to ~= CORE, 'P rebound')
     -- read key is not the write key
     ok(run(DRV:gsub('rawset%(B, k, M%[k%]%)', 'rawset(B, k, M.eq)'), { ['u.lua'] = U }).to ~= CORE, 'another value')
-    -- the function also writes into its parameter: hedged
-    local h = run(DRV:gsub('    for _, k in ipairs', '    M.extra = nil\n    for _, k in ipairs'), { ['u.lua'] = U })
-    eq(CORE, h.to, 'a write into P keeps the link'); eq(true, h.inf, 'hedged')
-    -- a site reached by a name guess hedges the claim
-    local g = run(DRV, { ['u.lua'] = U, ['w.lua'] = "local function f(D)\n local A = require('alg').load()\n D.apply_to(A)\nend\nreturn f\n" })
-    eq(CORE, g.to); eq(true, g.inf, 'a name-guessed site: hedged')
+    -- the filler handed as a VALUE runs at a site the pass never sees: why every basis link is hedged
+    local v = run(DRV, { ['u.lua'] = U, ['x.lua'] = "local A = require('alg').load()\npcall(require('drv').apply_to, A)\n" })
+    eq(CORE, v.to); eq(true, v.inf, 'hedged')
 end)
 
 test('lua: a basis call in another function whose B is a different binder is not the basis\'s (CART-2158)', function ()
@@ -145,5 +144,24 @@ test('lua: the basis fields survive parallel extraction (CART-2158)', function (
     if got._callstore then got.calls = require('cartograph.rescols').materialize(got._callstore); got._callstore = nil end
     eq(CORE, seq[3].to)
     eq(seq, bys(got), 'parallel agrees')
+    vim.fn.delete(root, 'rf')
+end)
+
+-- (an EARLY-CUTOFF relink re-resolves only the refreshed files' calls, CART-1439: the basis reads every call site of the
+-- filler, which live in OTHER files — the pass is `whole`, so a refresh of drv.lua alone keeps B.eq's link; so is the
+-- loader, whose producing call may sit in another file)
+test('lua: a refresh of the basis file alone keeps its links (early-cutoff relink, CART-2158)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local root = tree(base(DRV, {
+        ['u1.lua'] = "local A = require('alg').load()\nrequire('drv').apply_to(A)\n",
+    }))
+    local d = ts.extract(root)
+    eq(CORE, bys(d)[3].to, 'extract')
+    d.root = root
+    for _, c in ipairs(d.calls) do
+        if c.file == 'drv.lua' then c.to, c.prov, c.refused, c.inferred, c.ext = nil, nil, nil, nil, nil end
+    end
+    ts.relink(d, { ['drv.lua'] = true }, { only = { ['drv.lua'] = true }, names = {} })
+    eq(CORE, bys(d)[3].to, 'a relink of drv.lua only')
     vim.fn.delete(root, 'rf')
 end)

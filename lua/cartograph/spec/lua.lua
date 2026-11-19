@@ -648,7 +648,7 @@ end
 -- or `B[k] = P[k]` — makes `B.x` P's x for x in L (algebra/derive.lua's apply_to). Claimed only where every other use
 -- of B is a member READ (`B.x`, `B.x(…)`, `B:x(…)`) and its declaration; L a file-level local bound once to a table of
 -- string literals, used only as `ipairs(L)`; P not rebound in the function. -> { var, node (B in the binding), param,
--- keys, pw = the function writes into P too } | nil
+-- keys } | nil
 function LV.basis(fn, src)
     if not LV.sm then return nil end
     local body = fn:field('body')[1]
@@ -754,7 +754,7 @@ function LV.basis(fn, src)
     -- (every use of B and of L through those binders: B a member read, its binding, the loop's; L only `ipairs(L)`)
     local root = fn
     while tsutil.parent(root) do root = tsutil.parent(root) end
-    local okall, pw = true, false
+    local okall = true
     local function walk(n)
         if not okall then return end
         if n:type() == 'identifier' then
@@ -782,18 +782,13 @@ function LV.basis(fn, src)
                         elseif not (inloop or isdecl) then okall = false end
                     end
                 end
-            elseif nm == loop.P and select(3, n:start()) >= fb and select(3, n:start()) < fe then
-                -- (the function writes into P beside the copy: `P[op] = D[op]` — the claim is hedged)
-                local p = tsutil.parent(n)
-                local q = p and tsutil.parent(p)
-                if p and (p:type() == 'bracket_index_expression' or p:type() == 'dot_index_expression') and q and q:type() == 'variable_list' then pw = true end
             end
         end
         for _, c in tsutil.inamed, n, -1 do walk(c) end
     end
     walk(root)
     if not okall then return nil end
-    return { var = var, node = vnode, param = pi, keys = keys, pw = pw or nil }
+    return { var = var, node = vnode, param = pi, keys = keys }
 end
 
 -- ★ BUILT-IN RECORDS (CART-1150, record types): the Lua builtins whose result is a TABLE of known shape, and the

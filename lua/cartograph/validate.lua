@@ -31,7 +31,7 @@ M.NODE_FIELDS = {
     unparsed = true, df = true, flow = true, data = true, ctype = true, ret = true,
     retclass = true, -- generic Class<T> return: arg index binding the return var
     retmod = true, retcall = true, -- what it returns where that is a module: a file, or the returning call's callee range (CART-1406)
-    basis = true, -- a BASIS table it fills from a parameter: { key, var, p, keys, pw } (CART-2158)
+    basis = true, -- a BASIS table it fills from a parameter: { key, var, p, keys } (CART-2158)
     flocal = true,   -- C/C++: file-local by linkage (static, a source-file macro), CART-1081
     vlocal = true,   -- a module VAR visible in its file only (lua `local`): never a cross-file use target, CART-1473
     clink = true,    -- C/C++: declared inside extern "C" (the C/C++ join bridge, CART-1079)
