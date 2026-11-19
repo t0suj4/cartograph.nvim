@@ -671,4 +671,28 @@ function M.cfamily_fn_locals(def, src, out)
     lambdas(body)
 end
 
+-- (a DEF HEAD, CART-2150: a scope path `C::f` that is a definition's declarator — through nested paths `a::b::f` —
+-- names the def itself; the mention walk's scope-path read exemption (CART-2145) must not link it by name.
+-- spec.scope_paths: the path node types; spec.def_heads: { root = { definition type = field }, through = { declarator
+-- wrapper type = field, or a named-child index where the grammar names no field } })
+function M.defhead(n, spec)
+    local spaths, x, p = spec.scope_paths, n, n:parent()
+    while p and spaths[p:type()] do
+        local nm = p:field('name')[1]
+        if not nm or nm:id() ~= x:id() then return false end
+        x, p = p, p:parent()
+    end
+    -- (then up through the declarator wrappers — `f(…)`, `*f`, `&f` — to a DEFINITION's declarator)
+    local dh = spec.def_heads
+    while p do
+        local t = p:type()
+        local f = dh.root[t] or dh.through[t]
+        local d = f and (type(f) == 'number' and p:named_child(f) or p:field(f)[1])
+        if not d or d:id() ~= x:id() then return false end
+        if dh.root[t] then return true end
+        x, p = p, p:parent()
+    end
+    return false
+end
+
 return M

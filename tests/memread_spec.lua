@@ -69,3 +69,40 @@ test('member read: a SCOPE PATH `N::f` still links, a field `o.f` does not (CART
     ok(not g, 'o.Rand (a receiver member) does not: ' .. vim.inspect(got))
     vim.fn.delete(root, 'rf')
 end)
+
+-- CART-2150: a scope path that is a definition's DECLARATOR — `int SeekPath::seek(…) {` — names the def being declared,
+-- not a reference. Under the scope-path exemption it had linked by bare name to another file's unique `seek` (v8: 1,679
+-- def heads, 7 of 7 sampled wrong: `Map::GetObjectCreateMap(` -> js-create-lowering.cc's free function)
+test('member read: a def head `C::f(` (or `a::b::f(`) links to no same-named def; a call `N::f()` still does (CART-2150)', function ()
+    if not parser_available('cpp') then skip 'no cpp parser' end
+    local root = tree({
+        ['util.cpp'] = 'int seek(int x) { return x; }\nint deep(int x) { return x; }\n',
+        ['path.cpp'] = table.concat({
+            'struct SeekPath { int seek(int); };',
+            'int SeekPath::seek(int x) { return x + 1; }',   -- 1: a def head
+            'namespace a { namespace b { int deep(int); } }',
+            'int a::b::deep(int x) { return x; }',           -- 3: a nested def head
+            'int call() { return ::seek(2); }',
+            'int* SeekPath2::seek(int x) { return 0; }',          -- 5: a def head under a pointer declarator
+            'V8_EXPORT_PRIVATE MachineRepresentation\nseek(const Operator* const) V8_WARN_UNUSED_RESULT;',
+            'int& SeekPath3::seek(int x) { static int y; return y; }' }, '\n') .. '\n', -- 8: under a reference declarator
+                                                                    -- 6-7: recovery reads `MachineRepresentation\nseek` as a scope
+                                                                    -- path with no `::` — a PROTOTYPE: it registers its def
+    })
+    local d = ts.extract(root)
+    local function target(name)
+        for _, n in ipairs(d.nodes) do if n.name == name and n.file == 'util.cpp' then return n.id end end
+    end
+    local s, dp = target('seek'), target('deep')
+    ok(s and dp, 'util.cpp defines seek and deep')
+    local got = links(d, s)
+    local called = false
+    for _, x in ipairs(got) do if x:find('path.cpp::call@', 1, true) then called = true end end
+    ok(called, 'the call ::seek(2) still links: ' .. vim.inspect(got))
+    ok(vim.tbl_contains(got, 'reg path.cpp @7:0'), 'the prototype still registers its def: ' .. vim.inspect(got))
+    for _, x in ipairs(links(d, s)) do ok(not x:find('@1:', 1, true), 'the def head SeekPath::seek linked: ' .. x) end
+    for _, x in ipairs(links(d, s)) do ok(not x:find('@5:', 1, true), 'the def head *SeekPath2::seek linked: ' .. x) end
+    for _, x in ipairs(links(d, s)) do ok(not x:find('@8:', 1, true), 'the def head &SeekPath3::seek linked: ' .. x) end
+    for _, x in ipairs(links(d, dp)) do ok(not x:find('@3:', 1, true), 'the def head a::b::deep linked: ' .. x) end
+    vim.fn.delete(root, 'rf')
+end)

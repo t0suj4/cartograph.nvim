@@ -8016,6 +8016,11 @@ local function collect_mentions(buf, tsroot, src, spec, dfreg, dfrec, esc)
                             local sl = buf.msp
                             if not sl then sl = {}; buf.msp = sl end
                             sl[#sl + 1] = nm
+                            if spec.def_heads and tsutil.defhead(n, spec) then -- (CART-2150: bare ordinals, as buf.nrd's)
+                                local l = buf.nrd
+                                if not l then l = {}; buf.nrd = l end
+                                l[#l + 1] = nm
+                            end
                         end
                     end
                 end

@@ -314,6 +314,15 @@ return {
     -- of those, the ones whose qualifier is a SCOPE (namespace / class), not a receiver: `Math::Rand` names that
     -- scope's def, so the mention walk's member-read veto spares it (CART-2145)
     scope_paths = { qualified_identifier = true },
+    -- a scope path that is the DECLARATOR of a DEFINITION — `int SeekPath::seek(…) {`, `T* a::b::f(…) {` — names the def
+    -- being defined, never a reference to another def of that name (v8: 1,679 def heads linked by bare name, CART-2150).
+    -- A PROTOTYPE (a declaration) is not one: it names the def it declares, as a bare `int f(int);` does — and tree-sitter's
+    -- recovery reads `EXPORT_MACRO Type\nName(…);` as a scope path `Type Name` with no `::` (v8 headers)
+    def_heads = {
+        root = { function_definition = 'declarator' },
+        -- (reference_declarator names no field: its declarator is its one named child)
+        through = { function_declarator = 'declarator', pointer_declarator = 'declarator', reference_declarator = 0 },
+    },
     -- CALL POSITIONS (CART-0499): parent node type -> which child holds the
     -- CALLEE NAME, as a field name or a named-child index. Replaces a
     -- hardcoded four-name or-chain inline in the provider that php, java,
