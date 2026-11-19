@@ -1575,6 +1575,28 @@ test('flowtype (ts): a spread reaches the source\'s members; a computed-key copy
     eq('unknown:', by['8:m'], 'a function under a computed key: no claim, never none')
     eq('exact:b.ts::q@9', by['10:q'])
 end)
+-- ★ A GETTER IS READ, NOT CALLED (CART-2168): `x.throws` with `get throws() { return … }` is the getter's return value,
+-- read with `this` an instance; as a method it had been the function object, so `x.throws.snap()` answered none
+test('flowtype (ts): a class getter\'s property read is its return value (CART-2168)', function ()
+    if not parser_available('typescript') then skip 'no typescript parser' end
+    local root = tree({ ['g.ts'] = table.concat({
+        'class Snapper { snap() { return 1 } }',
+        'class Chain {',
+        '  get throws(): Snapper { return new Snapper() }',
+        '  get self(): Chain { return this }',
+        '  plain() { return 2 }',
+        '}',
+        'const c = new Chain()',
+        'c.throws.snap()',                                         -- 7
+        'c.self.plain()',                                          -- 8: `this` inside the getter is an instance
+    }, '\n') })
+    store.ingest(ts.extract(root))
+    local by = {}
+    for _, p in ipairs(flowtype.of(store, { open = false }).probes) do by[p.line .. ':' .. p.member] = p.kind .. ':' .. table.concat(p.targets, ',') end
+    vim.fn.delete(root, 'rf')
+    eq('exact:g.ts::Snapper.snap@0', by['7:snap'])
+    eq('exact:g.ts::Chain.plain@4', by['8:plain'])
+end)
 test('flowtype (ts): namespaces, re-exports, tsconfig paths and template substitutions reach the function', function ()
     if not parser_available('typescript') then skip 'no typescript parser' end
     local root = tree({

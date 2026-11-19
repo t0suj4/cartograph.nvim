@@ -373,12 +373,18 @@ function M.walker(S, files)
                     local isstatic = false
                     for _, c in kids(m) do if not c:named() and txt(c) == 'static' then isstatic = true end end
                     local name = nm and txt(nm)
+                    -- ★ A GETTER IS READ, NOT CALLED (CART-2168): `get throws() { … }` makes `x.throws` the getter's RETURN
+                    -- value. As a method it was the function object, so `attest(x).throws.snap()` looked for snap on a
+                    -- function and answered none~ (294 sites on arktype). Its `this` is an instance, as a method's below
+                    local getter = false
+                    for _, c in kids(m) do if not c:named() and txt(c) == 'get' then getter = true end end
                     local fpv, fo = func(m, true, name == 'constructor')
+                    local fp = fnports[fo]
                     if name == 'constructor' then edge(fpv, ofp(co, '()ctor'))
+                    elseif name and getter and fp then edge(fp.ret, ofp(isstatic and co or po, name))
                     elseif name then edge(fpv, ofp(isstatic and co or po, name)) end
                     -- (THIS inside C's method: an instance of C — the checker's static view; a subclass instance that
                     -- flows in adds its overrides. A static method's `this` is the class itself)
-                    local fp = fnports[fo]
                     if fp then
                         if isstatic then addobj(fp.params[1], co) else addobj(fp.params[1], selfo) end
                     end
