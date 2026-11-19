@@ -3123,6 +3123,15 @@ end
 -- evidence. CART-0237 argued for exact; whether a binding-derived edge should outrank a
 -- name match is a real question, but it must be decided for BOTH passes at once, not
 -- introduced as a silent difference between two siblings.
+--- does module file `mod`'s OWN export name `fit` as its member `member`? (CART-1715: the file's named module table —
+--- `M.f` / `M:f` of `local M = {} … return M`; CART-2141: or the `return { member = f }` literal it ends with, whose key
+--- names the local def as exactly)
+function M._module_names(mn, fit, member)
+    local T = mn and mn.mtab
+    if T and (fit.name == T .. '.' .. member or fit.name == T .. ':' .. member) then return true end
+    local L = mn and mn.mlit
+    return L ~= nil and L[member] ~= nil and L[member] == fit.name
+end
 -- ★ AN IMPORT ALIAS BELONGS TO ITS BINDER (CART-2157 / CART-2163). The bind maps are file -> alias -> module, built
 -- from import edges' `bind`; where an edge also names the BINDER of that name (`bk`, the scope model's key — lua), the
 -- keyed half answers instead: a lookup with a key (a call's receiver root `crk`, a def's `drk`, a field alias's `rk`)
@@ -3383,7 +3392,7 @@ local function resolve_module_alias(cv, edges, exact, tail, addref, node_index, 
                     if msp and msp.module_table then
                         local mn = node_index and node_index[mod]
                         local T = mn and mn.mtab
-                        if not (T and (fit.name == T .. '.' .. member or fit.name == T .. ':' .. member)) then guess = true end
+                        if not M._module_names(mn, fit, member) then guess = true end
                     end
                     if not guess then
                         cset(i, 'inferred', nil)
@@ -3429,7 +3438,7 @@ local function resolve_module_alias(cv, edges, exact, tail, addref, node_index, 
                         if msp and msp.module_table then
                             local mn = node_index and node_index[mod]
                             local T = mn and mn.mtab
-                            if not (T and (fit.name == T .. '.' .. member or fit.name == T .. ':' .. member)) then guess = true end
+                            if not M._module_names(mn, fit, member) then guess = true end
                         end
                         cset(i, 'inferred', guess)
                         cset(i, 'refused', nil)
@@ -3524,7 +3533,7 @@ function M._resolve_loader(cv, node_index, exact, tail, addref)
                     local _, msp = elang_for(mod)
                     local mn = node_index[mod]
                     local T = msp and msp.module_table and mn and mn.mtab
-                    if not (msp and msp.module_table) or (T and (fit.name == T .. '.' .. member or fit.name == T .. ':' .. member)) then
+                    if not (msp and msp.module_table) or M._module_names(mn, fit, member) then
                         cset(i, 'inferred', nil)
                         local cfn = cget(i, 'fn')
                         if cfn and cget(i, 'at') then addref(cfn, fit.id, cget(i, 'at'), nil) end
@@ -3538,7 +3547,7 @@ function M._resolve_loader(cv, node_index, exact, tail, addref)
                     if msp and msp.module_table then
                         local mn = node_index[mod]
                         local T = mn and mn.mtab
-                        if not (T and (fit.name == T .. '.' .. member or fit.name == T .. ':' .. member)) then guess = true end
+                        if not M._module_names(mn, fit, member) then guess = true end
                     end
                     cset(i, 'to', fit.id)
                     cset(i, 'inferred', guess)
@@ -11810,7 +11819,9 @@ local MATCH_OPTS = { match_limit = 65536 }
                     and spec.module_effects(tsroot, src) or nil,
                 -- (the file-local name it exports as its MODULE TABLE, where the language names one: what an
                 -- import's `m.f` binds to, CART-1715)
-                mtab = spec.module_table and spec.module_table(vim.split(src, '\n', { plain = true })) or nil }
+                mtab = spec.module_table and spec.module_table(vim.split(src, '\n', { plain = true })) or nil,
+                -- (or the `return { k = f }` literal it ends with: export key -> the local def it names, CART-2141)
+                mlit = spec.module_literal and spec.module_literal(tsroot, src) or nil }
             if spec.aperture_query then
                 local aq = parse_query(lang, spec.aperture_query)
                 if aq then
@@ -12889,7 +12900,7 @@ local function build_symtab(nodes)
                 dfdef = dfdef or {}; dfdef[d] = true
             end
         end
-        local stub = { id = n.id, kind = n.kind, file = n.file, name = n.name, order = n.order or (n.range and n.range.start and n.range.start.line), mtab = n.mtab, drk = n.drk,
+        local stub = { id = n.id, kind = n.kind, file = n.file, name = n.name, order = n.order or (n.range and n.range.start and n.range.start.line), mtab = n.mtab, mlit = n.mlit, drk = n.drk,
             ret = n.ret, retclass = n.retclass, retflow = n.retflow, cpath = n.cpath, nsp = n.nsp, retmod = n.retmod, retcall = n.retcall, basis = n.basis, abody = n.abody, incl = n.incl, clink = n.clink, flocal = n.flocal, arrow = n.arrow,
             vfn = n.vfn, -- (the callback upgrade's target test in a language without bare method values, CART-1969)
             exported = n.exported, escapes = n.escapes, cbarg = n.cbarg,

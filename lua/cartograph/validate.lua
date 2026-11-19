@@ -40,7 +40,7 @@ M.NODE_FIELDS = {
     cpath = true,    -- the dotted NESTED-CLASS path of a java method's class (spec.def_path, CART-1077)
     abody = true,    -- the innermost anonymous / enum-constant class body around a def: { sl, sc, el, ec } (CART-2124)
     incl = true,     -- an INCLUDER by its body (php): { i = parameter, pre | ptail } (spec.def_includes, CART-2126)
-    entry = true, exported = true, effects = true, apertures = true, mtab = true, drk = true, -- (mtab: a module node's exported table; drk: a dotted def's root binder, CART-1715)
+    entry = true, exported = true, effects = true, apertures = true, mtab = true, mlit = true, drk = true, -- (mtab: a module node's exported table; mlit: its `return { k = f }` export map, CART-2141; drk: a dotted def's root binder, CART-1715)
     annos = true,   -- (CART-0722) registration-CANDIDATE marks: annotation names
                     -- on this def that no supplied list claims. Carried, not
                     -- decided — the reader that would speak for them is in

@@ -211,6 +211,8 @@ M.SLOTS = {
     -- language with no epilogue to write (python, rust) has nothing to fill
     -- module_scaffold with. Absence means NOT DECLARED, never "no idiom".
     module_table = 'IMPORTS', module_scaffold = 'IMPORTS',
+    -- module_literal(tsroot, src) -> { export key = local def name } of a file ending in `return { k = f, … }` (CART-2141)
+    module_literal = 'IMPORTS',
     -- THE EXTRACT-HELPER SPELLING (CART-2096): how a selection extracted into a helper is WRITTEN in this language —
     -- `fn(base, name, params, body_lines, returns)` the helper's lines, `call(indent, name, params, returns,
     -- reassigned)` the line replacing the selection. extract.plan synthesized LUA for every language, so the clones

@@ -2282,6 +2282,29 @@ return {
     -- not write" -- so the strictness fails toward disclosure, never toward a
     -- guessed prologue.
     module_table = function (lines) return module_table_name(lines) end,
+    -- (CART-2141) a file ending in `return { k = f, … }` names each export as exactly as `M.k`: key -> the local def it
+    -- names — an identifier value names that local, a function literal the field def minted under the key. Any other
+    -- field (a computed key, a call, a nested table) is left out; a chunk ending otherwise answers nil
+    module_literal = function (tsroot, src)
+        local last
+        for _, c in tsutil.inamed, tsroot, -1 do if c:type() ~= 'comment' then last = c end end
+        if not (last and last:type() == 'return_statement') then return nil end
+        local el = last:named_child(0)
+        local e = el and (el:type() == 'expression_list' and el:named_child_count() == 1 and el:named_child(0) or el)
+        if not (e and e:type() == 'table_constructor') then return nil end
+        local out, any = {}, false
+        for _, f in tsutil.inamed, e, -1 do
+            if f:type() == 'field' then
+                local k, v = f:field('name')[1], f:field('value')[1]
+                if k and v and k:type() == 'identifier' then
+                    local key = node_text(k, src)
+                    if v:type() == 'identifier' then out[key] = node_text(v, src); any = true
+                    elseif v:type() == 'function_definition' then out[key] = key; any = true end
+                end
+            end
+        end
+        return any and out or nil
+    end,
     -- RE-EXPORT ALT KEYS (CART-0612). `M.dir = dir_of` is an EXPORT written as an
     -- assignment of an existing local, and the `functions` query cannot see it: its
     -- assignment pattern requires `value: (function_definition)`, and a bare

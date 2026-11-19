@@ -395,3 +395,22 @@ test('module-alias: field_alias, the bound-receiver gate and override detection 
     table.sort(ov, function (x, y) return tostring(x) < tostring(y) end)
     eq({ false, true }, ov, 'only the file\'s mod.f is an override of a.f')
 end)
+
+-- ── A RETURNED LITERAL NAMES ITS EXPORTS (CART-2141) ────────────────────────
+-- CART-1715 confirms a module_alias fit only when the def is a member of the file's NAMED module table (`local M = {}`
+-- … `return M`). A file ending in `return { fa2 = fa2, lit = function () … end }` names each export as exactly: the key
+-- is the member, the value the local def (an identifier) or the field def minted under the key (a function literal).
+test('module-alias: a member of a file\'s returned table literal is confirmed; a local it does not export by that key stays ~ (CART-2141)', function ()
+    if not ready() then return skip 'no lua parser' end
+    local data = extract_dir {
+        ['a.lua'] = 'local function fa2() return 1 end\nlocal function helper() return 2 end\nreturn { fa2 = fa2, go = helper, lit = function () return 3 end }\n',
+        ['b.lua'] = 'local M = {}\nfunction M.fa2() return 9 end\nfunction M.helper() return 8 end\nreturn M\n',
+        ['u.lua'] = "local A = require('a')\nlocal function u() return A.fa2(), A.lit(), A.helper() end\nreturn u\n",
+    }
+    local by = {}
+    for _, c in ipairs(data.calls) do if c.file == 'u.lua' and c.full then by[c.full] = c end end
+    eq('a.lua::fa2@0', by['A.fa2'].to); eq(nil, by['A.fa2'].inferred, 'an identifier the literal names under its key: confirmed')
+    eq('a.lua::lit@2', by['A.lit'].to); eq(nil, by['A.lit'].inferred, 'a function literal under its key: confirmed')
+    eq('a.lua::helper@1', by['A.helper'].to)
+    eq(true, by['A.helper'].inferred, 'helper is exported only as `go`: A.helper stays the name\'s guess')
+end)
