@@ -7828,7 +7828,10 @@ local function collect_mentions(buf, tsroot, src, spec, dfreg, dfrec, esc)
                     if op and op:type() == qm.operand_type then qop = node_text(op, src) end -- (a bare name: the spec's)
                 end
             end
-            if (idt[ct] or qop) and (cnamed or cnamed == nil and c:named()) then
+            -- (a DECLARATION WITHOUT A VALUE binds the name and reads nothing: lua's `local K` before a later `K = { … }` had
+            -- been a whole-value READ of the var on the use axis, so every forward-declared table read as passed around whole
+            -- — open to dispatchtab, escaped to effects — CART-2136)
+            if (idt[ct] or qop) and (cnamed or cnamed == nil and c:named()) and not (spec.decl_binder and spec.decl_binder(c, n)) then
                 if name == nil then name = node_text(c, src) end
                 local sr, sc, er, ec = c:range()
                 -- THE CALLEE TEST, from the declaration. `callk` is a FIELD NAME

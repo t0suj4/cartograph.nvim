@@ -327,6 +327,8 @@ M.SLOTS = {
     -- would say '' (a rebind) or the method's name —; READS says the one occurrence also reads (the memo call tests
     -- its key and returns the slot: rw 3, never dead state) (CART-1585)
     is_write = 'ANALYSIS', write_gate = 'ANALYSIS', guards = 'ANALYSIS',
+    -- decl_binder(c, n) -> a name a declaration WITHOUT A VALUE binds (lua `local K`): no mention, no read (CART-2136)
+    decl_binder = 'ANALYSIS',
     module_effects = 'ANALYSIS', dataflow = 'ANALYSIS', regime = 'ANALYSIS',
     -- EXTRA CONTROL NODES, per language (CART-0363). flow's CTRL/PRELOOP are one
     -- language's SPELLING; a control node absent from them is emitted as a plain row and

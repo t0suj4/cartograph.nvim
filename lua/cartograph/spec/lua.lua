@@ -1712,6 +1712,12 @@ return {
     write_gate = { variable_list = true, dot_index_expression = true,
         bracket_index_expression = true },
     is_write = lua_is_write,
+    -- (a name in a `local a, b` declaration WITHOUT a value: a binder, no mention — CART-2136)
+    decl_binder = function (c, n)
+        if n:type() ~= 'variable_list' or c:type() ~= 'identifier' then return false end
+        local p = tsutil.parent(n)
+        return p ~= nil and p:type() == 'variable_declaration'
+    end,
     -- ── DYNAMIC DISPATCH: THE MEMBER IS RUNTIME STATE (CART-0345) ────────────
     -- `fsm[event]()` selects its callee at run time, so no static answer exists.
     -- That is the `dynamic` rung — "a call the graph KNOWS IT CANNOT SEE" — and it

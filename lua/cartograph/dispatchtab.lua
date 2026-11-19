@@ -15,8 +15,8 @@
 -- CLOSED OR OPEN — the set is complete only when nothing else can put an arm in. The var's use edges, every file:
 --   any field WRITE (`H.x = f`, `H[k] = f`: flds % 4 >= 2, or a global write) -> open
 --   the whole value used (`register(H)`, `return H`, `local h = H`: flds[''] or an edge without flds) -> open
---   (⚠ so is a FORWARD-DECLARED table, `local h; … h = { … }`: the bare declaration is recorded as a whole-value read —
---   a use-axis wart filed on its own; until it is fixed such a table reads open, which errs toward the lower bound)
+--   (a FORWARD-DECLARED table, `local h; … h = { … }`, is no exception: the bare declaration binds and reads nothing,
+--   CART-2136 — it had been recorded as a whole-value read, so every such table read open)
 -- An open table's arms are a LOWER BOUND; the edges say so (`pop.closed = false`).
 --
 -- THE ARMS. A key's value `{ ref = name }` is the unique same-file function of that name; a function literal is the

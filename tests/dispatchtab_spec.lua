@@ -345,3 +345,33 @@ test('dispatchtab: a literal key into an OPEN dict resolves hedged (CART-2139)',
     eq('base', hit.prov)
     vim.fn.delete(root, 'rf')
 end)
+
+-- (a FORWARD-DECLARED table, `local H` … `H = { … }`: the bare declaration binds the name and reads nothing — it had been
+-- recorded as a whole-value READ on the use axis, so such a table read open, CART-2136)
+test('dispatchtab: a forward-declared table literal is closed; the bare declaration is no read of it (CART-2136)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local data, root = tree({ ['m.lua'] = table.concat({
+        'local M = {}',
+        'local function f(x) return x end',
+        'local function g(x) return x end',
+        'local H',
+        'H = { a = f, b = g }',
+        'function M.go(k, x) return H[k](x) end',
+        'local p, q',
+        'p = 1',
+        'function M.pq() return p, q end',
+        'return M' }, '\n') .. '\n' })
+    local s = DT.attach(data)
+    eq(true, s.rows[1] and s.rows[1].closed, 'closed')
+    for _, e in ipairs(data.edges) do
+        if e.kind == 'use' and e.to:match('var:H') then
+            eq('m.lua::M.go@5', e.from, 'the one use of H is the indexed read in go')
+            eq(nil, e.flds and e.flds[''], 'no whole-value read')
+        end
+    end
+    -- (a multi-name declaration likewise; the later reads still are reads)
+    local reads = {}
+    for _, e in ipairs(data.edges) do if e.kind == 'use' and e.to:match('var:p@') then reads[#reads + 1] = e.from end end
+    eq({ 'm.lua::M.pq@8' }, reads, 'only M.pq reads p')
+    vim.fn.delete(root, 'rf')
+end)
