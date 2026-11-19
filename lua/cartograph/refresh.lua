@@ -467,6 +467,10 @@ function M.splice(data, rels, deleted, opts)
         -- world's `use` edges were derived from the OLD text against the NEW nodes (B.f moved to line 5, its use edge
         -- matched nothing) — and an archive-backed graph would read a path that is not on disk at all
         ts.merge_idpass(data, ts.id_pass(data.root, idfiles, L, data.abs, require('cartograph.source').transport(data)), dirty)
+        -- ★ ONE REGISTRATION, ONE RECORD, HERE TOO (CART-2133): the id pass mints its `reg` copy (anchored at the CALL)
+        -- AFTER relink's dedupe ran, beside the mention scan's (anchored at the ARGUMENT) that the re-extracted file
+        -- carries — a refreshed `d.loose.map(chRow)` held both, where a cold extract keeps one (dedupe_reg's rule)
+        ts.dedupe_reg(data.edges, dirty)
     end
     stats.reconciled = vim.tbl_count(candidates)
     stats.dirty = {}
