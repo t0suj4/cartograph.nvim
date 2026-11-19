@@ -439,7 +439,7 @@ function M.walker(S, files)
                         hostcalls[#hostcalls + 1] = { callee, fa, res, m, as }
                         -- (the call is still a probe: `Object.assign` is a member call on a host value)
                         local l0, c0 = obj:start()
-                        S.probes[#S.probes + 1] = { file = file, line = l0, col = c0, member = m, recv = recv }
+                        S.probes[#S.probes + 1] = { file = file, line = l0, col = c0, member = m, recv = recv, dynkeys = true }
                         return res
                     end
                 end
@@ -454,7 +454,7 @@ function M.walker(S, files)
                     local nm = txt(obj)
                     for gi = #guards, 1, -1 do if guards[gi][1] == nm then guard = guards[gi][2]; break end end
                 end
-                S.probes[#S.probes + 1] = { file = file, line = l, col = c, member = m, recv = recv, guard = guard }
+                S.probes[#S.probes + 1] = { file = file, line = l, col = c, member = m, recv = recv, guard = guard, dynkeys = true }
                 aps = args_of(n)
                 if isbind then
                     edge(recv, res)
@@ -531,6 +531,7 @@ function M.walker(S, files)
                 local p = new()
                 local o = newobj('obj:' .. file .. ':' .. (n:start()))
                 addobj(p, o)
+                local own = {} -- (the named keys written so far: a later spread overrides them, CART-2167)
                 for _, c in kids(n) do
                     local ct = c:type()
                     if ct == 'pair' then
@@ -539,11 +540,24 @@ function M.walker(S, files)
                         if k and (k:type() == 'property_identifier' or k:type() == 'number') then key = txt(k)
                         elseif k and k:type() == 'string' then local fr = k:named_child(0); key = fr and txt(fr) or '' end
                         if v then edge(expr(v), ofp(o, key)) end
+                        if key ~= '[]' then own[#own + 1] = key end
                     elseif ct == 'method_definition' then
                         local nm = c:field('name')[1]
-                        if nm then edge((func(c, true)), ofp(o, txt(nm))) end
-                    elseif ct == 'shorthand_property_identifier' then edge(lookup(txt(c)), ofp(o, txt(c)))
-                    elseif ct == 'spread_element' then edge(field(expr(c:named_child(0)), '[]'), ofp(o, '[]')) end
+                        if nm then edge((func(c, true)), ofp(o, txt(nm))); own[#own + 1] = txt(nm) end
+                    elseif ct == 'shorthand_property_identifier' then edge(lookup(txt(c)), ofp(o, txt(c))); own[#own + 1] = txt(c)
+                    elseif ct == 'spread_element' then
+                        -- ★ A SPREAD COPIES THE SOURCE'S OWN FIELDS (CART-2167). Through the dynamic key alone it carried no
+                        -- NAMED field: `const o = { ...src }; o.m()` answered a confident none where src has m. The source is a
+                        -- PROTOTYPE of the literal now, so a named load finds its fields through the chain (an over-
+                        -- approximation: a later write to src is seen too, and its prototype's fields); a key the literal
+                        -- wrote BEFORE the spread is overridden by it, so that own field also takes src's; a key written
+                        -- after shadows src's, as in JS. No copy through the dynamic key: the chain reaches src's own
+                        -- computed-key fields too, and a `[]` load of src pulls every NAMED field, which made each spread
+                        -- literal hold "functions under an unnamed key" — every member call on it unknown
+                        local sp = expr(c:named_child(0))
+                        S.proto(p, sp)
+                        for _, k in ipairs(own) do edge(field(sp, k), ofp(o, k)) end
+                    end
                 end
                 return p
             end

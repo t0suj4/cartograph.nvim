@@ -1547,6 +1547,34 @@ test('flowtype (ts): Object.assign / Object.setPrototypeOf / bind are modelled, 
     local own = run('var Object: any = { assign: function () { return {} }, setPrototypeOf: function (o: any) { return o } }')
     ok(own['10:m'] ~= 'exact:a.ts::m@10', 'the tree\'s own Object.assign is not the host\'s: ' .. tostring(own['10:m']))
 end)
+-- ★ A SPREAD AND A COMPUTED-KEY COPY ARE NO CONFIDENT ABSENCE (CART-2167). `{ ...src }` copied only src's DYNAMIC key, so
+-- `o.m()` answered none where src has m; and a walker probe read named fields only, so `t[k] = src[k]; t.m()` answered
+-- none too. The spread links src as a prototype of the literal (a key written before the spread takes src's as well);
+-- a JS probe asks, as Lua's do, whether a function sits under a key the walk could not name — then no claim.
+test('flowtype (ts): a spread reaches the source\'s members; a computed-key copy answers unknown, never none (CART-2167)', function ()
+    if not parser_available('typescript') then skip 'no typescript parser' end
+    local root = tree({ ['b.ts'] = table.concat({
+        'const src = { m() { return 1 }, n() { return 2 } }',
+        'const o2 = { ...src }',
+        'o2.m()',                                                     -- 2
+        'const o3 = { n() { return 3 }, ...src }',
+        'o3.n()',                                                     -- 4: the spread overrides the earlier n
+        'const kk = "m"',
+        'const t: any = {}',
+        't[kk] = src.m',
+        't.m()',                                                      -- 8
+        'const u = { q() { return 9 } }',
+        'u.q()',                                                      -- 10: nothing computed: still exact
+    }, '\n') })
+    store.ingest(ts.extract(root))
+    local by = {}
+    for _, p in ipairs(flowtype.of(store, { open = false }).probes) do by[p.line .. ':' .. p.member] = p.kind .. ':' .. table.concat(p.targets, ',') end
+    vim.fn.delete(root, 'rf')
+    eq('exact:b.ts::m@0', by['2:m'], 'a spread copies src.m')
+    ok(by['4:n'] and by['4:n']:find('b.ts::n@0', 1, true), 'an own key before the spread includes src\'s: ' .. tostring(by['4:n']))
+    eq('unknown:', by['8:m'], 'a function under a computed key: no claim, never none')
+    eq('exact:b.ts::q@9', by['10:q'])
+end)
 test('flowtype (ts): namespaces, re-exports, tsconfig paths and template substitutions reach the function', function ()
     if not parser_available('typescript') then skip 'no typescript parser' end
     local root = tree({

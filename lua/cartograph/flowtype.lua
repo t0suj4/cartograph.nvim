@@ -7315,13 +7315,15 @@ local function build(store, opts)
     end
     -- (does o — or its prototype chain — hold functions under a key the walk could not name, `t[k] = f`? A computed-key
     -- port the solve lost values of may hold one too: the answer is partial)
-    local function dynfn(o, seen)
+    -- (notaint: the presence half only — a walker probe asks whether a function IS there, CART-2167; whether a tainted
+    -- computed-key port may hide one is a decision for JS's escape reading, CART-2169)
+    local function dynfn(o, seen, notaint)
         if seen[o] then return false end
         seen[o] = true
         local p = ofield[o] and ofield[o]['[]']
-        if p and tainted[p] then partial_hit = partial_hit or p end
+        if p and tainted[p] and not notaint then partial_hit = partial_hit or p end
         if p then for x in each(p) do if fnports[x] or x == EXT or G7.XC[x] then G7.LKD = G7.LKD or p; return true end end end
-        for c in pairs(protos[o] or NOTHING) do if dynfn(c, seen) then return true end end
+        for c in pairs(protos[o] or NOTHING) do if dynfn(c, seen, notaint) then return true end end
         return false
     end
     -- (the string library's members the TREE stored, every environment's — what a string receiver's method may be,
@@ -7488,7 +7490,15 @@ local function build(store, opts)
                 for o in each(pr.recv) do if chain(o, {}) then keep[o] = true end end
             end
             for o in each(pr.recv) do
-                if not keep or keep[o] then if targets(o, pr.member, out, {}) then unknown = true end end
+                if not keep or keep[o] then
+                    if targets(o, pr.member, out, {}) then unknown = true end
+                    -- (a function stored under a key the walk could not name — `t[k] = src[k]`, a spread's dynamic copy —
+                    -- may be the member: no claim, as the Lua probes decide it. A walker probe had read only named fields
+                    -- and answered a confident none, CART-2167)
+                    -- (only where a member CAN come from a computed key — the JS walker says so per probe; a Go method
+                    -- never is a map element)
+                    if pr.dynkeys and dynfn(o, {}, true) then unknown = true end
+                end
             end
             for x in pairs(out) do
                 if x == EXT then unknown = true
