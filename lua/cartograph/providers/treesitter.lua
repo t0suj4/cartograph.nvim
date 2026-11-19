@@ -7886,7 +7886,17 @@ local function collect_mentions(buf, tsroot, src, spec, dfreg, dfrec, esc)
                 if a then
                     for j = #a, 1, -1 do
                         local r = a[j]
-                        if r == false or r <= sr then bound = true break end
+                        if r == false or r <= sr then
+                            bound = true
+                            -- (the FILE-LEVEL binder that names it here, by its row: a same-file function reaches this
+                            -- mention only where that binder is its own declaration, CART-2144. Bare ordinals, as buf.inb)
+                            if type(r) == 'number' and akind[name] and akind[name][j] == 'module' then
+                                local l = buf.bdr
+                                if not l then l = {}; buf.bdr = l end
+                                l[#l + 1] = nm + 1; l[#l + 1] = r
+                            end
+                            break
+                        end
                     end
                     -- ★ A LOCAL THAT SHADOWS A MODULE BINDING (CART-1010): the innermost binding VISIBLE here — a
                     -- declaration's own value is not yet in its scope (`local level = level` reads the OUTER level; the
@@ -8334,6 +8344,11 @@ local function reduce_mentions(file, buf, L)
         nrdset = {}
         for _, o in ipairs(buf.nrd) do nrdset[o] = true end
     end
+    local bdrset -- ordinal -> the row of the file-level binder naming the occurrence (CART-2144)
+    if buf.bdr then
+        bdrset = {}
+        for i = 1, #buf.bdr, 2 do bdrset[buf.bdr[i]] = buf.bdr[i + 1] end
+    end
     local rdwset -- the occurrences that write AND read (a memo call, CART-1585)
     if buf.rdw then
         rdwset = {}
@@ -8407,6 +8422,31 @@ local function reduce_mentions(file, buf, L)
         if eligible and not callee and fnrefs and fnref_ok
             and not (mk and (write or mk ~= 'path')) then
             local u = L.fn_unique[name]
+            -- ★ A NAME SEVERAL FILES DEFINE IS THIS FILE'S OWN, WHERE IT DEFINES ONE (CART-2144). Only a corpus-unique name
+            -- had been looked up, so 7kaa's OGAMEMP.cpp, passing its `static void disp_virtual_button` as a callback 99
+            -- times, reached nothing (one of three same-named statics; before CART-2142, the wrong file's). The guards
+            -- below still hold: visible at the site (not nested in another function), not a binding the function makes
+            -- (a PLAIN def only — one that binds its name where it is written: a table field's `text = function …` is no
+            -- bare name, and `text:gsub(…)` on a local of that spelling had reached it)
+            -- and not a SCOPE PATH (`StrUtils::ToString` names the namespace's, not this file's ToString), and never where an
+            -- INNER scope's local or parameter binds the name at the site (inbset, CART-1010): `local paths = {}` inside an
+            -- anonymous callback is that local — binds_name knows only named functions' binders
+            if not u and L.fn_infile and not mk and not (inbset and inbset[ord]) then
+                local fi = L.fn_infile[file]; u = fi and fi[name] or nil
+                if u and not u.rebinds then u = nil end
+                -- (where the language has a scope model and the def is a LEXICAL binder in it, the mention must be BOUND: a
+                -- free name is a global, and lua's model keeps one binder per name per scope, so `local tally = {}` before
+                -- `local function tally` leaves the earlier mention unbound — the table, not the function below it. A C /
+                -- C++ static (flocal, file-local by linkage) is no scope binder: its mentions are unbound by design)
+                if u and scoped and not bound and not u.flocal then u = nil end
+                -- (and where a FILE-LEVEL binder names it at the site, that binder must be the function's own declaration:
+                -- `local tally = {}` at file level is not a `local function tally` declared inside a block further down)
+                local br = bdrset and bdrset[ord]
+                if u and br and br ~= u.line then u = nil end
+            end
+            -- (a mention in a NON-READ position — lua's table-constructor key, CART-2164's mark — names no function either:
+            -- `{ value = v }` had linked the key to a function called value)
+            if u and nrdset and nrdset[ord] then u = nil end
             -- ★ ANOTHER FILE'S CONFINED LOCAL IS NO TARGET BY NAME (CART-2142) — the call resolver's rule (CART-0230 /
             -- CART-1081, `confined`), which this walk never asked: nvim-nio's `tasks.wrap(...)` sites, and its own
             -- `function nio.tasks.wrap`, linked (hedged) to scripts/gendocs.lua's never-escaping `local function wrap`
@@ -8430,6 +8470,12 @@ local function reduce_mentions(file, buf, L)
             -- The lexical guard above fences only CROSS-file and only where a spec declares scopes; this needs neither,
             -- because the binder lists ride the ranges (fnRanges[].b). Absence beats a fabricated target.
             if u and binds_name(name, sr, sc, u) then u = nil end
+            if u and not (u.file == file and sr == u.line) then
+                local from = fn_at(sr, sc)
+                -- (a mention of a function AT COLUMN 0 INSIDE ITSELF is a further clause's head — haskell's
+                -- `double 0 = 0` / `double x = x * 2` — no reference, CART-2144)
+                if from == u.id and sc == 0 then u = nil end
+            end
             if u and not (u.file == file and sr == u.line) then
                 local from = fn_at(sr, sc)
                 local at = { start = { line = sr, char = sc },
@@ -8772,7 +8818,7 @@ function M.lookups(nodes, root, narrow, edges)
             end
         end
     end
-    local fn_unique, var_named = {}, {}
+    local fn_unique, var_named, fn_infile = {}, {}, {}
     for _, n in ipairs(nodes) do
         if n.torn then -- beyond a parse error: never name-matched
         elseif (n.kind == 'function' or n.kind == 'method') and not n.decl then
@@ -8781,6 +8827,12 @@ function M.lookups(nodes, root, narrow, edges)
                     fn_unique[k] = { id = n.id, file = n.file,
                         line = atr.sl(n.range), rebinds = (n.kind == 'function' and not n.cbarg) or nil, -- (CART-0629)
                         exported = n.exported, escapes = n.escapes, flocal = n.flocal } -- (confined(), CART-2142)
+                elseif (not want or want[k]) and count[k] > 1 and n.file then
+                    -- (a name several files define: the mentioning file's own one, CART-2144)
+                    local fi = fn_infile[n.file]; if not fi then fi = {}; fn_infile[n.file] = fi end
+                    fi[k] = fi[k] == nil and { id = n.id, file = n.file, line = atr.sl(n.range),
+                        rebinds = (n.kind == 'function' and not n.cbarg) or nil,
+                        exported = n.exported, escapes = n.escapes, flocal = n.flocal } or false
                 end
             end
         elseif want and not want[n.name] then -- outside the narrowed name set
@@ -8818,7 +8870,9 @@ function M.lookups(nodes, root, narrow, edges)
             end
         end
     end
-    return { fn_unique = fn_unique, var_named = var_named,
+    -- (confined rides here too: refresh builds its id pass's L from this table, and without it a refreshed file's
+    -- mentions reached another file's confined local, which extract and the parallel workers refuse — CART-2142's rule)
+    return { fn_unique = fn_unique, fn_infile = fn_infile, var_named = var_named, confined = confined,
         scopes = any and scopes or nil, bind_of = edges and (M._binding_index(edges)) or nil }
 end
 
@@ -8907,6 +8961,7 @@ local function idpass_sink(lookups)
     local refEdge = {}
     local L = {
         fn_unique = lookups.fn_unique,
+        fn_infile = lookups.fn_infile, -- (CART-2144)
         confined = confined, -- (CART-2142)
         var_named = lookups.var_named,
         fn_ranges = lookups.fn_ranges,
@@ -12697,8 +12752,19 @@ local MATCH_OPTS = { match_limit = 65536 }
     -- extraction can run it in workers against PARENT-built global
     -- lookups; slice-local uniqueness is not global uniqueness)
     if not (opts and (opts.skip_idpass or opts.defs_only or opts.dataflow_only)) then
-        local fn_unique = {}
+        local fn_unique, fn_infile = {}, {}
         for name, fns in pairs(exact) do
+            if #fns > 1 then
+                -- (a name several files define: each file's own one, unique in it — CART-2144)
+                for _, f1 in ipairs(fns) do
+                    if f1.file then
+                        local fi = fn_infile[f1.file]; if not fi then fi = {}; fn_infile[f1.file] = fi end
+                        fi[name] = fi[name] == nil and { id = f1.id, file = f1.file, line = atr.sl(f1.range), node = f1,
+                            exported = f1.exported, escapes = f1.escapes, flocal = f1.flocal,
+                            rebinds = (f1.kind == 'function' and not f1.cbarg) or nil } or false
+                    end
+                end
+            end
             if #fns == 1 then
                 fn_unique[name] = { id = fns[1].id, file = fns[1].file,
                     line = atr.sl(fns[1].range), node = fns[1],
@@ -12727,6 +12793,7 @@ local MATCH_OPTS = { match_limit = 65536 }
         end
         local L = {
             fn_unique = fn_unique,
+            fn_infile = fn_infile, -- (CART-2144)
             confined = confined, -- (CART-2142)
             var_named = var_named,
             fn_ranges = fnRanges,
