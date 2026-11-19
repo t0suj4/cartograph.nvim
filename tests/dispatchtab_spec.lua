@@ -275,8 +275,10 @@ test('lua literal key: parallel extraction names and keys it the same — the br
     end
     local inline = sig(ts.extract(root))
     local done
-    require('cartograph.parallel').extract(root, { workers = 2, on_done = function (d) done = d end })
+    require('cartograph.parallel').extract(root, { workers = 2, batch = 1, on_done = function (d) done = d end })
     vim.wait(120000, function () return done ~= nil end, 50)
+
+    ok(done and done._ipc_bytes ~= nil, 'parallel ran WORKERS, not the inline fallback (CART-2175)')
     ok(done, 'parallel finished')
     eq(inline, sig(done))
     ok(vim.tbl_contains(inline, 'node a.lua::M.f@1'), vim.inspect(inline))
@@ -386,7 +388,8 @@ test('use axis: a table literal\'s key is no read of a same-named local, sequent
         'local function f(x) return x end',
         'local H = { a = f, b = f }',
         'function M.ab() return a end',
-        'return M' }, '\n') .. '\n' }
+        'return M' }, '\n') .. '\n',
+        ['z.lua'] = 'return {}\n' } -- (a second file: one file is one worker, and one worker extracts inline, CART-2175)
     local function uses(data)
         local out = {}
         for _, e in ipairs(data.edges) do
@@ -400,8 +403,10 @@ test('use axis: a table literal\'s key is no read of a same-named local, sequent
     local data, root = tree(files)
     eq({ 'm.lua::M.ab@4@4' }, uses(data), 'only M.ab reads a')
     local got
-    require('cartograph.parallel').extract(root, { workers = 2, on_done = function (d) got = d end })
+    require('cartograph.parallel').extract(root, { workers = 2, batch = 1, on_done = function (d) got = d end })
     vim.wait(120000, function () return got ~= nil end, 50)
+
+    ok(got and got._ipc_bytes ~= nil, 'parallel ran WORKERS, not the inline fallback (CART-2175)')
     eq(uses(data), uses(got), 'parallel agrees')
     vim.fn.delete(root, 'rf')
 end)

@@ -474,7 +474,7 @@ function M.demand(file)
     return true
 end
 
---- Parallel extract. o = { workers?, on_chunk(done, total, acc)?,
+--- Parallel extract. o = { workers?, batch?, on_chunk(done, total, acc)?,
 --- on_note(msg)?, on_done(data) }. Asynchronous: returns immediately,
 --- on_done fires on the main loop with the finished graph.
 function M.extract(root, o)
@@ -539,8 +539,10 @@ function M.extract(root, o)
         if not B.trivial then o.profiles = Bd.to_data(B) end
     end
 
+    -- (o.batch: files per worker for this count — a TEST passes 1 so a few-file tree really spawns workers; below one
+    -- batch of files the tree is extracted INLINE, and a parity spec compared inline with inline, CART-2175)
     local nw = math.min(o.workers or M.default_workers(),
-        math.max(1, math.ceil(#files / M.BATCH)))
+        math.max(1, math.ceil(#files / (o.batch or M.BATCH))))
     if nw < 2 then
         o.on_done(ts.extract(root, { files = files, abs = abs, packs = o.packs,
             profile = o.profile, profiles = o.profiles, h_lang = o.h_lang, lua_dialect = o.lua_dialect, transport = tstack }))

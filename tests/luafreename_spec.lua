@@ -31,6 +31,8 @@ local SRC = table.concat({
 local function tree()
     local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
     local fd = assert(io.open(root .. '/m.lua', 'w')); fd:write(SRC); fd:close()
+    -- (a second file: one file is one worker, and one worker extracts inline — the parallel test compared nothing, CART-2175)
+    fd = assert(io.open(root .. '/z.lua', 'w')); fd:write('return {}\n'); fd:close()
     return root
 end
 local function by_line(data)
@@ -71,8 +73,10 @@ test('lua free name: parallel extraction agrees (CART-2128)', function ()
     if not parser_available('lua') then skip 'no lua parser' end
     local root = tree()
     local done
-    require('cartograph.parallel').extract(root, { workers = 2, on_done = function (d) done = d end })
+    require('cartograph.parallel').extract(root, { workers = 2, batch = 1, on_done = function (d) done = d end })
     vim.wait(120000, function () return done ~= nil end, 50)
+
+    ok(done and done._ipc_bytes ~= nil, 'parallel ran WORKERS, not the inline fallback (CART-2175)')
     ok(done, 'parallel finished')
     check(done, 'parallel')
     vim.fn.delete(root, 'rf')

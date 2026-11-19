@@ -486,11 +486,12 @@ test('transport: a MULTI-ROOT parallel extract resolves labels in workers',
     local done, got = false, nil
     par.extract('self://loaded', {
         roots = { plugA = A, plugB = B },
-        files = files,
+        files = files, workers = 2, -- (pinned: default_workers() is the machine's, and one worker extracts inline)
         on_done = function (d) got = d; done = true end,
     })
     vim.wait(240000, function () return done end, 50)
     ok(got ~= nil, 'the parallel extract completed')
+    ok(got and got._ipc_bytes ~= nil, 'parallel ran WORKERS, not the inline fallback (CART-2175)')
     -- every file was READ through a label-resolved key: 60 defs means the workers
     -- resolved `plugA/m2.lua` to a real directory in their own processes
     local defs = 0

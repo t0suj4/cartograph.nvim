@@ -141,8 +141,10 @@ test('import trust: the body derivation is the same through parallel extraction 
     local root = tree(WRAP)
     local inline = ts.extract(root)
     local done
-    require('cartograph.parallel').extract(root, { workers = 2, on_done = function (d) done = d end })
+    require('cartograph.parallel').extract(root, { workers = 2, batch = 1, on_done = function (d) done = d end })
     vim.wait(120000, function () return done ~= nil end, 50)
+
+    ok(done and done._ipc_bytes ~= nil, 'parallel ran WORKERS, not the inline fallback (CART-2175)')
     local function sig(d)
         local t = {}
         for _, e in ipairs(d.edges) do if e.kind == 'import' then t[#t + 1] = e.from .. '>' .. e.to .. ':' .. tostring(e.via) end end

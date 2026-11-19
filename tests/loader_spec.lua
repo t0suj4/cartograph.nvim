@@ -168,8 +168,10 @@ test('lua: the loader fields survive parallel extraction (CART-1406)', function 
         'return { f = f, g = g }' }, '\n') .. '\n' }))
     local seq = eqs(ts.extract(root))
     local got, notes = nil, {}
-    par.extract(root, { workers = 2, on_note = function (m) notes[#notes + 1] = m end, on_done = function (d) got = d end })
+    par.extract(root, { workers = 2, batch = 1, on_note = function (m) notes[#notes + 1] = m end, on_done = function (d) got = d end })
     vim.wait(120000, function () return got ~= nil end, 50)
+
+    ok(got and got._ipc_bytes ~= nil, 'parallel ran WORKERS, not the inline fallback (CART-2175)')
     ok(got, 'parallel finished (' .. table.concat(notes, '; ') .. ')')
     if got._callstore then got.calls = require('cartograph.rescols').materialize(got._callstore); got._callstore = nil end
     eq(CORE, seq[0]); eq(CORE, seq[2])

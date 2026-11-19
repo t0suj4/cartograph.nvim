@@ -99,8 +99,10 @@ test('mention walk: another file\'s confined local is no target by name; an esca
     for _, x in ipairs(inline) do ok(not x:find('use.lua.*docs.lua::wrap'), 'a confined local reached by name: ' .. x) end
     ok(vim.tbl_contains(inline, 'ref docs.lua::keep@1 > docs.lua::wrap@0'), 'the same file still reaches it: ' .. vim.inspect(inline))
     local done
-    require('cartograph.parallel').extract(root, { workers = 2, on_done = function (d) done = d end })
+    require('cartograph.parallel').extract(root, { workers = 2, batch = 1, on_done = function (d) done = d end })
     vim.wait(120000, function () return done ~= nil end, 50)
+
+    ok(done and done._ipc_bytes ~= nil, 'parallel ran WORKERS, not the inline fallback (CART-2175)')
     ok(done, 'parallel finished')
     eq(inline, refs(done), 'inline and parallel agree')
     vim.fn.delete(root, 'rf')

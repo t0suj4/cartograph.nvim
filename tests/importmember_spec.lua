@@ -51,8 +51,10 @@ test('import member: parallel extraction agrees (CART-0419)', function ()
     if not parser_available('javascript') then skip 'no javascript parser' end
     local root = tree()
     local done
-    require('cartograph.parallel').extract(root, { workers = 2, on_done = function (d) done = d end })
+    require('cartograph.parallel').extract(root, { workers = 2, batch = 1, on_done = function (d) done = d end })
     vim.wait(120000, function () return done ~= nil end, 50)
+
+    ok(done and done._ipc_bytes ~= nil, 'parallel ran WORKERS, not the inline fallback (CART-2175)')
     ok(done, 'parallel finished')
     check(done, 'parallel')
     vim.fn.delete(root, 'rf')

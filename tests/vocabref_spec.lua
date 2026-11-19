@@ -43,8 +43,10 @@ test('vocabulary name: parallel extraction agrees (CART-2135)', function ()
     local root = tree(FILES)
     local inline = regs(ts.extract(root))
     local done
-    require('cartograph.parallel').extract(root, { workers = 2, on_done = function (x) done = x end })
+    require('cartograph.parallel').extract(root, { workers = 2, batch = 1, on_done = function (x) done = x end })
     vim.wait(120000, function () return done ~= nil end, 50)
+
+    ok(done and done._ipc_bytes ~= nil, 'parallel ran WORKERS, not the inline fallback (CART-2175)')
     ok(done, 'parallel finished')
     eq(inline, regs(done))
     vim.fn.delete(root, 'rf')
