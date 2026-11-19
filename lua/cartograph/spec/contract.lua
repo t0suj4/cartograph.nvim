@@ -120,6 +120,10 @@ M.SLOTS = {
     scope_paths = 'SCOPE&KEY',     -- { member_positions parent type = true } whose qualifier is a SCOPE — a namespace or
                                    -- class (`N::f`), not a receiver value: a READ there may still name the scope's
                                    -- unique def by name, a receiver member may not (CART-2145)
+    ns_aliases = 'SCOPE&KEY',      -- (root, src) -> { alias = target path }: the namespace aliases a file declares, on its
+                                   -- module node (nsal) — a scope path's qualifier expands through them (CART-2174)
+    template_params = 'SCOPE&KEY', -- { decl, field, kinds }: an enclosing template's type parameters — a scope path
+                                   -- they qualify names an instantiation's class, no scope of the tree's (CART-2174)
     def_heads = 'SCOPE&KEY',       -- { root = { definition type = field }, through = { declarator wrapper = field } }: a
                                    -- scope_paths node that is a definition's declarator (through nested scope paths and
                                    -- wrappers) is the NAME OF THE DEF being defined, no read (CART-2150)

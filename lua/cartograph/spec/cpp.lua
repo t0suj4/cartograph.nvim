@@ -318,6 +318,11 @@ return {
     -- being defined, never a reference to another def of that name (v8: 1,679 def heads linked by bare name, CART-2150).
     -- A PROTOTYPE (a declaration) is not one: it names the def it declares, as a bare `int f(int);` does — and tree-sitter's
     -- recovery reads `EXPORT_MACRO Type\nName(…);` as a scope path `Type Name` with no `::` (v8 headers)
+    -- an enclosing template's TYPE PARAMETERS: a scope path qualified by one (`Base::New`) names the class an
+    -- instantiation supplies, never a free function of the tree's (CART-2174)
+    template_params = { decl = 'template_declaration', field = 'parameters',
+        kinds = { type_parameter_declaration = true, variadic_type_parameter_declaration = true,
+            optional_type_parameter_declaration = true, template_template_parameter_declaration = true } },
     def_heads = {
         root = { function_definition = 'declarator' },
         -- (reference_declarator names no field: its declarator is its one named child)
@@ -584,6 +589,29 @@ return {
                 p = p:parent()
             end
             return table.concat(parts, '::')
+        end,
+        -- the NAMESPACE ALIASES a file declares (`namespace i = v8::internal;`), at file scope, in namespace bodies and
+        -- conditional blocks: alias -> its target path. Rides on the module node (nsal) — v8 declares `i` once, in
+        -- common/globals.h, and every file that includes it qualifies by it (CART-2174)
+        ns_aliases = function (root, src)
+            local out
+            local function scan(n, depth)
+                for _, c in tsutil.inamed, n, -1 do
+                    local t = c:type()
+                    if t == 'namespace_alias_definition' then
+                        local nm, v = c:field('name')[1], c:named_child(1)
+                        if nm and v then
+                            out = out or {}
+                            out[node_text(nm, src)] = (node_text(v, src):gsub('%s', ''))
+                        end
+                    elseif depth < 16 and (t == 'namespace_definition' or t == 'declaration_list'
+                        or t:match('^preproc_')) then
+                        scan(t == 'namespace_definition' and (c:field('body')[1] or c) or c, depth + 1)
+                    end
+                end
+            end
+            scan(root, 0)
+            return out
         end,
         -- Engine::go, inline class methods, destructors: all dispatch-ish
         is_method = function (name, def)

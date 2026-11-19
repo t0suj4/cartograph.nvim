@@ -172,3 +172,57 @@ test('member read: the scope-path check agrees under parallel extraction (CART-2
     end
     vim.fn.delete(root, 'rf')
 end)
+
+-- CART-2174: a qualifier that is an enclosing template's TYPE PARAMETER (`Base::New` in v8's reducer templates) names
+-- the class an instantiation supplies — it had linked by bare name to intl-objects.cc's free New
+test('member read: a template parameter qualifier `Base::New` links to no free function (CART-2174)', function ()
+    if not parser_available('cpp') then skip 'no cpp parser' end
+    local root = tree({
+        ['n.cpp'] = 'namespace v8 { int New(int x) { return x; } }\n',
+        ['r.cpp'] = table.concat({
+            'namespace v8 {',
+            'template <typename Base, template <typename> class TT> class R : public Base {',
+            '  int f() { return Base::New(1); }',                   -- 2: a type parameter
+            '  int g() { return TT::New(2); }',                     -- 3: a template-template parameter
+            '};',
+            'int h() { return v8::New(3); }',                       -- 5: the namespace: links
+            '}' }, '\n') .. '\n',
+    })
+    local d = ts.extract(root)
+    local to
+    for _, n in ipairs(d.nodes) do if n.name == 'New' and n.file == 'n.cpp' then to = n.id end end
+    local got = links(d, to)
+    local at = {}
+    for _, x in ipairs(got) do local r = x:match(' @(%d+):') if r then at[tonumber(r)] = true end end
+    ok(not at[2] and not at[3], 'a template parameter qualifier linked: ' .. vim.inspect(got))
+    ok(at[5], 'v8::New still links: ' .. vim.inspect(got))
+    vim.fn.delete(root, 'rf')
+end)
+
+-- CART-2174: a namespace ALIAS the tree declares (v8's `namespace i = v8::internal;`, once, in common/globals.h) expands
+-- before the scope check — `i::IsNull` had linked to turboshaft's IsNull through the bare name. Two files that alias one
+-- name differently decide nothing
+test('member read: a scope path expands a namespace alias the tree declares (CART-2174)', function ()
+    if not parser_available('cpp') then skip 'no cpp parser' end
+    local root = tree({
+        ['globals.h'] = 'namespace v8 { namespace internal { class Isolate; } }\nnamespace i = v8::internal;\n',
+        ['a.cpp'] = 'namespace v8 { namespace internal { namespace maglev { bool IsSupported(int f) { return f; } } } }\n',
+        ['u.cpp'] = table.concat({
+            '#include "globals.h"',
+            'bool g1() { return i::IsSupported(1); }',             -- 1: v8::internal's, not maglev's
+            'bool g2() { return i::maglev::IsSupported(2); }',     -- 2: expands to the namespace it lives in
+            'bool g3() { return k::IsSupported(3); }' }, '\n') .. '\n', -- 3: k aliased two ways: no claim
+        ['k1.cpp'] = 'namespace k = v8::internal;\n',
+        ['k2.cpp'] = 'namespace k = v8::internal::maglev;\n',
+    })
+    local d = ts.extract(root)
+    local to
+    for _, n in ipairs(d.nodes) do if n.name == 'IsSupported' and n.file == 'a.cpp' then to = n.id end end
+    local got = links(d, to)
+    local at = {}
+    for _, x in ipairs(got) do local r = x:match('u%.cpp::g(%d)@') if r then at[tonumber(r)] = true end end
+    ok(not at[1], 'i::IsSupported reached maglev\'s: ' .. vim.inspect(got))
+    ok(at[2], 'i::maglev::IsSupported links: ' .. vim.inspect(got))
+    ok(at[3], 'an alias two files disagree on decides nothing: ' .. vim.inspect(got))
+    vim.fn.delete(root, 'rf')
+end)

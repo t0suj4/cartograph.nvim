@@ -8025,7 +8025,7 @@ local function collect_mentions(buf, tsroot, src, spec, dfreg, dfrec, esc)
                                 local l = buf.msq
                                 if not l then l = {}; buf.msq = l end
                                 l[#l + 1] = nm
-                                l[#l + 1] = tsutil.scopequal(n, spec.scope_paths, src, node_text)
+                                l[#l + 1] = tsutil.scopequal(n, spec.scope_paths, src, node_text, spec.template_params)
                             end
                         end
                     end
@@ -11901,7 +11901,9 @@ local MATCH_OPTS = { match_limit = 65536 }
                 -- import's `m.f` binds to, CART-1715)
                 mtab = spec.module_table and spec.module_table(vim.split(src, '\n', { plain = true })) or nil,
                 -- (or the `return { k = f }` literal it ends with: export key -> the local def it names, CART-2141)
-                mlit = spec.module_literal and spec.module_literal(tsroot, src) or nil }
+                mlit = spec.module_literal and spec.module_literal(tsroot, src) or nil,
+                -- (the namespace aliases it declares, `namespace i = v8::internal;` -> { i = 'v8::internal' }, CART-2174)
+                nsal = spec.ns_aliases and spec.ns_aliases(tsroot, src) or nil }
             if spec.aperture_query then
                 local aq = parse_query(lang, spec.aperture_query)
                 if aq then

@@ -697,7 +697,32 @@ end
 
 -- (the QUALIFIER of a scope-path name, CART-2150: `a::b::f` -> 'a::b', `::f` -> '' (global), template arguments dropped —
 -- `Arr<T>::f` -> 'Arr'. n: the scope-path node whose name is the mention; text(node, src) reads a node's text)
-function M.scopequal(n, spaths, src, text)
+-- (is `name` a TYPE PARAMETER of a template enclosing n? spec.template_params = { decl = node type, field = its
+-- parameter list, kinds = { parameter node type = true } } — a template-template parameter names itself in its own
+-- type-parameter child. CART-2174)
+function M.is_tparam(n, name, tp, src, text)
+    local function pname(p)
+        for _, c in M.inamed, p, -1 do
+            local t = c:type()
+            if t == 'type_identifier' then return text(c, src) end
+            if tp.kinds[t] then local r = pname(c); if r then return r end end
+        end
+    end
+    local a = n:parent()
+    while a do
+        if a:type() == tp.decl then
+            local l = a:field(tp.field)[1]
+            if l then
+                for _, p in M.inamed, l, -1 do
+                    if tp.kinds[p:type()] and pname(p) == name then return true end
+                end
+            end
+        end
+        a = a:parent()
+    end
+    return false
+end
+function M.scopequal(n, spaths, src, text, tp)
     local segs, x = {}, n
     while true do
         local sc = x:field('scope')[1]
@@ -710,6 +735,9 @@ function M.scopequal(n, spaths, src, text)
         if not (nm and nm:id() == x:id()) then break end
         x = p
     end
+    -- (a qualifier that is an enclosing template's TYPE PARAMETER — `Base::New` in a reducer template — names a class
+    -- the instantiation supplies, no scope of the tree's: marked '?', which no def fits, CART-2174)
+    if tp and segs[1] and segs[1] ~= '' and M.is_tparam(n, segs[1], tp, src, text) then return '?' .. table.concat(segs, '::') end
     return table.concat(segs, '::')
 end
 -- (a def's SCOPE PATH: its namespace path (n.nsp) and its class prefix (`Arr<T>::SizeFor` -> Arr), nil where the def
@@ -732,6 +760,13 @@ function M.scopenames(nodes)
             for seg in p:gmatch('[^:]+') do set[seg] = true end
         elseif n.kind == 'var' and type(n.id) == 'string' and n.id:find('::type:', 1, true) then
             set[(n.name:gsub('%b<>', ''))] = true
+        elseif n.kind == 'module' and n.nsal then
+            -- (namespace ALIASES, under the key '=' — no identifier: alias -> target, false where two files disagree)
+            local al = set['=']
+            if not al then al = {}; set['='] = al end
+            for a, t in pairs(n.nsal) do
+                if al[a] == nil then al[a] = t elseif al[a] ~= t then al[a] = false end
+            end
         end
     end
     return any and set or nil
@@ -741,9 +776,17 @@ end
 -- the parse named BARE (v8 isolate.h's `Current`, whose class dissolved; opcodes.h's IrOpcode statics, past the class
 -- the parse closed early) loses `Isolate::Current()` — right only by its bare name's uniqueness, CART-2150)
 function M.scopefits(q, u, names)
+    if q:byte(1) == 63 then return false end -- ('?': a template parameter's scope, CART-2174)
     local sp = u.sp
     if sp == nil then return true end
     if q == '' then return sp == '' end
+    -- (an ALIAS the tree declares once expands: `i::IsNull` is v8::internal::IsNull, CART-2174)
+    local al = names['=']
+    if al then
+        local a, rest = q:match('^([^:]+)(.*)$')
+        local t = a and al[a]
+        if t then q = t .. rest end
+    end
     for seg in q:gmatch('[^:]+') do if not names[seg] then return true end end
     return sp == q or (#sp > #q + 2 and sp:sub(-(#q + 2)) == '::' .. q)
 end
