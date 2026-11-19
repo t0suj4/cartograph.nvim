@@ -100,3 +100,46 @@ test('lua: a block-local callable is refused fn-value; a FILE-LEVEL alias (`loca
     eq('not refused', got.setmetatable)
     vim.fn.delete(root, 'rf')
 end)
+
+-- (a use INSIDE its binder's own declaration reads the NEXT binder out, not none: go's `index, err := prep(index)`
+-- inside `for _, index := range xs` reads the range variable — `M._bound_value` had answered "unbound", so the callback
+-- upgrade joined the argument to the file's `func index` by name, CART-2152; hugo funcs.go:217 is the field case)
+test('go: an argument inside its own := declaration reads the outer binding, never a same-named function (CART-2152)', function ()
+    if not parser_available('go') then skip 'no go parser' end
+    local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
+    local fd = assert(io.open(root .. '/a.go', 'w'))
+    fd:write(table.concat({
+        'package a',
+        '',
+        'func prep(x int) (int, error) { return x, nil }',
+        '',
+        'func index(xs []int) int {',
+        '\tfor _, index := range xs {',
+        '\t\tif true {',
+        '\t\t\tindex, err := prep(index)',   -- 7: the range variable, not func index
+        '\t\t\t_ = err',
+        '\t\t\treturn index',
+        '\t\t}',
+        '\t}',
+        '\treturn 0',
+        '}',
+        '',
+        'func use(f func([]int) int) int { return f(nil) }',
+        '',
+        'func call() int {',
+        '\tg, err := prep(1)',
+        '\t_ = err',
+        '\treturn use(index) + g',           -- 20: the function itself, by its module binding
+        '}' }, '\n') .. '\n')
+    fd:close()
+    local d = ts.extract(root)
+    vim.fn.delete(root, 'rf')
+    local lines = {}
+    for _, e in ipairs(d.edges) do
+        if e.kind == 'ref' and e.to == 'a.go::index@4' then
+            for _, at in ipairs(e.at) do lines[#lines + 1] = (at.start and at.start.line) or require('cartograph.at').sl(at) end
+        end
+    end
+    table.sort(lines)
+    eq({ 20 }, lines, 'only the real reference to func index links')
+end)

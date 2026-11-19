@@ -1265,14 +1265,19 @@ function M._bound_value(an, a)
     if not jvt_sm then return nil end
     local chain, k = jvt_sm.resolve(an, a)
     if k == 0 then return nil end
-    local b = chain[1]
-    if b.byname then return nil, nil, b.alias end -- (no value of its own: the name decides, CART-1651; a same-name FIELD alias says so — the third value, CART-1715)
     -- (a use INSIDE its binder's own declaration — `x := x()`, `let p = wrap(p)`, lua's `local x = x or {}` —
-    -- reads the OUTER binding: the new one's scope starts after it, CART-1602)
-    if b.ab and b.abe then -- (BYTES, not rows: `x := mk(); x()` on one line is a use AFTER the declaration)
-        local ub = select(3, a:start())
-        if ub >= b.ab and ub < b.abe then return nil end
+    -- reads the OUTER binding: the new one's scope starts after it, CART-1602. The next binder out answers, not "none":
+    -- go's `index, err := prep(index)` inside `for _, index := range xs` reads the range variable, and nil had let the
+    -- callback upgrade join the argument to the file's `func index` by name, CART-2152)
+    local ub = select(3, a:start())
+    local b
+    for i = 1, k do
+        local x = chain[i]
+        -- (BYTES, not rows: `x := mk(); x()` on one line is a use AFTER the declaration)
+        if not (x.ab and x.abe and ub >= x.ab and ub < x.abe) then b = x; break end
     end
+    if not b then return nil end
+    if b.byname then return nil, nil, b.alias end -- (no value of its own: the name decides, CART-1651; a same-name FIELD alias says so — the third value, CART-1715)
     return b.at or b.row or -1, b.ate -- (the declaration's first and last row: a def starting in it is the binder's)
 end
 --- the BINDER an argument name has at its own site, as one number (argv's `bd`, CART-1715 — so a consumer decides by
