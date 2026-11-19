@@ -375,3 +375,33 @@ test('dispatchtab: a forward-declared table literal is closed; the bare declarat
     eq({ 'm.lua::M.pq@8' }, reads, 'only M.pq reads p')
     vim.fn.delete(root, 'rf')
 end)
+
+-- (a table constructor's KEY is a string, no read of a local of that spelling: `{ a = f }` had joined `local a` as a
+-- whole-value read — lua's nonread_fields kept it out of df, the mention walk did not, CART-2164)
+test('use axis: a table literal\'s key is no read of a same-named local, sequential and parallel (CART-2164)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local files = { ['m.lua'] = table.concat({
+        'local M = {}',
+        'local a = 1',
+        'local function f(x) return x end',
+        'local H = { a = f, b = f }',
+        'function M.ab() return a end',
+        'return M' }, '\n') .. '\n' }
+    local function uses(data)
+        local out = {}
+        for _, e in ipairs(data.edges) do
+            if e.kind == 'use' and e.to:match('var:a@') then
+                for _, at in ipairs(e.at) do out[#out + 1] = e.from .. '@' .. (at.start and at.start.line or require('cartograph.at').sl(at)) end
+            end
+        end
+        table.sort(out)
+        return out
+    end
+    local data, root = tree(files)
+    eq({ 'm.lua::M.ab@4@4' }, uses(data), 'only M.ab reads a')
+    local got
+    require('cartograph.parallel').extract(root, { workers = 2, on_done = function (d) got = d end })
+    vim.wait(120000, function () return got ~= nil end, 50)
+    eq(uses(data), uses(got), 'parallel agrees')
+    vim.fn.delete(root, 'rf')
+end)

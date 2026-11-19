@@ -7733,6 +7733,10 @@ local function collect_mentions(buf, tsroot, src, spec, dfreg, dfrec, esc)
         end
         local nrc = nctx > 0 and dfon and nread and nread[nt] and nonread_child(n, nread[nt]) -- (CART-0403)
         nrc = nrc and nrc:id() or nil
+        -- (the same position for the MENTION: a literal key `{ a = f }` / an annotation's name is no read of a variable
+        -- of that spelling — its mention stays, its var link does not, CART-2164)
+        local nrk = nread and nread[nt] and nonread_child(n, nread[nt])
+        nrk = nrk and nrk:id() or nil
         local i, c = 0, n:named_child(0) -- (named children only: every per-child action below needs a named one — a mention, a statement, a df use — and the 40% that are tokens were 7.9 M node handles per corpus run, CART-1664)
         while c do
             local ct = c:type()
@@ -7939,6 +7943,11 @@ local function collect_mentions(buf, tsroot, src, spec, dfreg, dfrec, esc)
                 if not callee and #name >= 3 and stdlib[name] and buf.vid[ct] then
                     local l = buf.voc
                     if not l then l = {}; buf.voc = l end
+                    l[#l + 1] = nm
+                end
+                if nrk and c:id() == nrk then -- (CART-2164: bare ordinals, as buf.rdw)
+                    local l = buf.nrd
+                    if not l then l = {}; buf.nrd = l end
                     l[#l + 1] = nm
                 end
                 if wread and iswrite then -- (bare ordinals, as buf.mem: the flag byte has no bit left)
@@ -8306,6 +8315,11 @@ local function reduce_mentions(file, buf, L)
         inbset = {}
         for _, o in ipairs(buf.inb) do inbset[o] = true end
     end
+    local nrdset -- the occurrences in a NON-READ position (a literal key, an annotation's name): no var link (CART-2164)
+    if buf.nrd then
+        nrdset = {}
+        for _, o in ipairs(buf.nrd) do nrdset[o] = true end
+    end
     local rdwset -- the occurrences that write AND read (a memo call, CART-1585)
     if buf.rdw then
         rdwset = {}
@@ -8444,6 +8458,7 @@ local function reduce_mentions(file, buf, L)
         end
         local cands
         if qualord then cands = qvar and { qvar } or nil else cands = L.var_named[name] end
+        if nrdset and nrdset[ord] then cands = nil end
         if cands then
             -- THE NEAREST SAME-FILE DECLARATION, not the first one in the list
             -- (CART-0505). One file can hold several vars of one name — java
