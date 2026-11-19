@@ -106,3 +106,69 @@ test('member read: a def head `C::f(` (or `a::b::f(`) links to no same-named def
     for _, x in ipairs(links(d, dp)) do ok(not x:find('@3:', 1, true), 'the def head a::b::deep linked: ' .. x) end
     vim.fn.delete(root, 'rf')
 end)
+
+-- CART-2150 part 2: a scope path names ITS scope's def. `CpuFeatures::IsSupported(AVX)` had linked to maglev's free
+-- IsSupported, the corpus's one function of that bare name. Where every qualifier segment is a namespace / class the
+-- tree knows, the def's path (namespace path + class) must end with the qualifier; an alias the tree cannot check
+-- (v8's `i::` = v8::internal) decides nothing
+test('member read: a scope path links only to a def of the scope it names; an unknown alias decides nothing (CART-2150)', function ()
+    if not parser_available('cpp') then skip 'no cpp parser' end
+    local root = tree({
+        ['a.cpp'] = table.concat({
+            'namespace v8 { namespace internal {',
+            'class CpuFeatures { public: static bool IsSupported(int f); };',
+            'namespace maglev { bool IsSupported(int f) { return f; } }',
+            '} }' }, '\n') .. '\n',
+        ['u.cpp'] = table.concat({
+            'namespace v8 { namespace internal {',
+            'bool g1() { return CpuFeatures::IsSupported(1); }',      -- 1: CpuFeatures's, not maglev's
+            'bool g2() { return maglev::IsSupported(2); }',           -- 2: the namespace it names
+            'bool g3() { return internal::maglev::IsSupported(3); }', -- 3: a longer suffix
+            'bool g4() { return i::IsSupported(4); }',                -- 4: an alias: no claim
+            '} }' }, '\n') .. '\n',
+    })
+    local d = ts.extract(root)
+    local to
+    for _, n in ipairs(d.nodes) do if n.name == 'IsSupported' and n.file == 'a.cpp' then to = n.id end end
+    ok(to, 'maglev::IsSupported is a node')
+    local got = links(d, to)
+    local at = {}
+    for _, x in ipairs(got) do local r = x:match('u%.cpp::g(%d)@') if r then at[tonumber(r)] = true end end
+    ok(not at[1], 'CpuFeatures::IsSupported linked to maglev\'s: ' .. vim.inspect(got))
+    ok(at[2] and at[3], 'maglev:: and internal::maglev:: link: ' .. vim.inspect(got))
+    ok(at[4], 'an unchecked alias i:: keeps its link: ' .. vim.inspect(got))
+    vim.fn.delete(root, 'rf')
+end)
+
+-- (the parallel workers build their lookups in the parent — M.lookups: the scope path and the scope names ride there too)
+test('member read: the scope-path check agrees under parallel extraction (CART-2150)', function ()
+    if not parser_available('cpp') then skip 'no cpp parser' end
+    local par = require 'cartograph.parallel'
+    local root = tree({
+        ['a.cpp'] = 'namespace v8 { namespace internal {\nclass CpuFeatures { public: static bool IsSupported(int f); };\n'
+            .. 'namespace maglev { bool IsSupported(int f) { return f; } }\n} }\n',
+        ['u.cpp'] = 'namespace v8 { namespace internal {\nbool g1() { return CpuFeatures::IsSupported(1); }\n'
+            .. 'bool g2() { return maglev::IsSupported(2); }\nbool g4() { return i::IsSupported(4); }\n} }\n',
+    })
+    local function refs(d)
+        local out = {}
+        for _, e in ipairs(d.edges) do
+            if (e.kind == 'ref' or e.kind == 'reg') and e.to:find('IsSupported', 1, true) then out[#out + 1] = e.kind .. ' ' .. e.from .. ' > ' .. e.to end
+        end
+        table.sort(out)
+        return out
+    end
+    local seq = refs(ts.extract(root))
+    local got, notes = nil, {}
+    local batch = par.BATCH
+    par.BATCH = 1 -- (two files, two workers: below a batch's worth of files it extracts inline)
+    par.extract(root, { workers = 2, on_note = function (m) notes[#notes + 1] = m end, on_done = function (d) got = d end })
+    vim.wait(120000, function () return got ~= nil end, 50)
+    par.BATCH = batch
+    ok(got, 'parallel finished (' .. table.concat(notes, '; ') .. ')')
+    eq(seq, refs(got), 'parallel agrees')
+    for _, x in ipairs(seq) do
+        ok(not x:find('g1@', 1, true), 'a wrong link: ' .. x)
+    end
+    vim.fn.delete(root, 'rf')
+end)

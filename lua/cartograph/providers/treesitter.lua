@@ -8021,6 +8021,12 @@ local function collect_mentions(buf, tsroot, src, spec, dfreg, dfrec, esc)
                                 if not l then l = {}; buf.nrd = l end
                                 l[#l + 1] = nm
                             end
+                            if spec.def_namespace then -- (its qualifier, for the reduce's path check: ordinal, text — CART-2150)
+                                local l = buf.msq
+                                if not l then l = {}; buf.msq = l end
+                                l[#l + 1] = nm
+                                l[#l + 1] = tsutil.scopequal(n, spec.scope_paths, src, node_text)
+                            end
                         end
                     end
                 end
@@ -8349,6 +8355,11 @@ local function reduce_mentions(file, buf, L)
         nrdset = {}
         for _, o in ipairs(buf.nrd) do nrdset[o] = true end
     end
+    local msqmap -- ordinal -> a scope path's qualifier text (`a::b` of `a::b::f`), CART-2150
+    if buf.msq then
+        msqmap = {}
+        for i = 1, #buf.msq, 2 do msqmap[buf.msq[i]] = buf.msq[i + 1] end
+    end
     local bdrset -- ordinal -> the row of the file-level binder naming the occurrence (CART-2144)
     if buf.bdr then
         bdrset = {}
@@ -8427,6 +8438,13 @@ local function reduce_mentions(file, buf, L)
         if eligible and not callee and fnrefs and fnref_ok
             and not (mk and (write or mk ~= 'path')) then
             local u = L.fn_unique[name]
+            -- ★ A SCOPE PATH NAMES ITS SCOPE'S DEF (CART-2150): `CpuFeatures::IsSupported(AVX)` is no reference to maglev's
+            -- free IsSupported. Where every segment of the qualifier is a namespace / class the tree knows, the unique
+            -- def must live in it (its path ends with the qualifier); an alias (`i::`) or an outside namespace decides nothing
+            if u and mk == 'path' and msqmap and L.scope_names then
+                local q = msqmap[ord]
+                if q and not tsutil.scopefits(q, u, L.scope_names) then u = nil end
+            end
             -- ★ A NAME SEVERAL FILES DEFINE IS THIS FILE'S OWN, WHERE IT DEFINES ONE (CART-2144). Only a corpus-unique name
             -- had been looked up, so 7kaa's OGAMEMP.cpp, passing its `static void disp_virtual_button` as a callback 99
             -- times, reached nothing (one of three same-named statics; before CART-2142, the wrong file's). The guards
@@ -8829,7 +8847,7 @@ function M.lookups(nodes, root, narrow, edges)
         elseif (n.kind == 'function' or n.kind == 'method') and not n.decl then
             for _, k in ipairs(keys_of(n)) do
                 if (not want or want[k]) and count[k] == 1 then
-                    fn_unique[k] = { id = n.id, file = n.file,
+                    fn_unique[k] = { id = n.id, file = n.file, sp = tsutil.defpath(n), -- (its scope path, CART-2150)
                         line = atr.sl(n.range), rebinds = (n.kind == 'function' and not n.cbarg) or nil, -- (CART-0629)
                         exported = n.exported, escapes = n.escapes, flocal = n.flocal } -- (confined(), CART-2142)
                 elseif (not want or want[k]) and count[k] > 1 and n.file then
@@ -8878,6 +8896,7 @@ function M.lookups(nodes, root, narrow, edges)
     -- (confined rides here too: refresh builds its id pass's L from this table, and without it a refreshed file's
     -- mentions reached another file's confined local, which extract and the parallel workers refuse — CART-2142's rule)
     return { fn_unique = fn_unique, fn_infile = fn_infile, var_named = var_named, confined = confined,
+        scope_names = tsutil.scopenames(nodes), -- (CART-2150)
         scopes = any and scopes or nil, bind_of = edges and (M._binding_index(edges)) or nil }
 end
 
@@ -8971,6 +8990,7 @@ local function idpass_sink(lookups)
         var_named = lookups.var_named,
         fn_ranges = lookups.fn_ranges,
         scopes = lookups.scopes,
+        scope_names = lookups.scope_names, -- (CART-2150: a hand-kept copy — dropped here, parallel linked what inline refused)
         add_names = function (f, s) out.names[f] = s end,
         addref = function (from, to, at, inferred, tinf)
             local k = from .. '\31' .. to
@@ -12772,7 +12792,7 @@ local MATCH_OPTS = { match_limit = 65536 }
             end
             if #fns == 1 then
                 fn_unique[name] = { id = fns[1].id, file = fns[1].file,
-                    line = atr.sl(fns[1].range), node = fns[1],
+                    line = atr.sl(fns[1].range), node = fns[1], sp = tsutil.defpath(fns[1]), -- (its scope path, CART-2150)
                     exported = fns[1].exported, escapes = fns[1].escapes, flocal = fns[1].flocal, -- (confined(), CART-2142)
                     -- (a plain function def — not a field / method value — BINDS its name where it is written, CART-0629)
                     rebinds = (fns[1].kind == 'function' and not fns[1].cbarg) or nil }
@@ -12800,6 +12820,7 @@ local MATCH_OPTS = { match_limit = 65536 }
             fn_unique = fn_unique,
             fn_infile = fn_infile, -- (CART-2144)
             confined = confined, -- (CART-2142)
+            scope_names = tsutil.scopenames(data.nodes), -- (what a scope path's qualifier can be checked against, CART-2150)
             var_named = var_named,
             fn_ranges = fnRanges,
             scopes = seq_any and seq_scopes or nil,

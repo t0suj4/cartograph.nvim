@@ -695,4 +695,57 @@ function M.defhead(n, spec)
     return false
 end
 
+-- (the QUALIFIER of a scope-path name, CART-2150: `a::b::f` -> 'a::b', `::f` -> '' (global), template arguments dropped —
+-- `Arr<T>::f` -> 'Arr'. n: the scope-path node whose name is the mention; text(node, src) reads a node's text)
+function M.scopequal(n, spaths, src, text)
+    local segs, x = {}, n
+    while true do
+        local sc = x:field('scope')[1]
+        if sc then
+            local t = text(sc, src):gsub('%b<>', ''):gsub('%s', '')
+            table.insert(segs, 1, t)
+        end
+        local p = x:parent()
+        local nm = p and spaths[p:type()] and p:field('name')[1]
+        if not (nm and nm:id() == x:id()) then break end
+        x = p
+    end
+    return table.concat(segs, '::')
+end
+-- (a def's SCOPE PATH: its namespace path (n.nsp) and its class prefix (`Arr<T>::SizeFor` -> Arr), nil where the def
+-- records no namespace path — CART-2150)
+function M.defpath(n)
+    if n.nsp == nil then return nil end
+    local cls = type(n.name) == 'string' and n.name:match('^(.*)::[^:]+$')
+    cls = cls and cls:gsub('%b<>', '') or nil
+    if cls and cls ~= '' then return n.nsp ~= '' and (n.nsp .. '::' .. cls) or cls end
+    return n.nsp
+end
+-- (every name a scope path can check: the namespaces and classes defs live in, and the tree's type names — CART-2150.
+-- nil where no def records a namespace path)
+function M.scopenames(nodes)
+    local set, any = {}, false
+    for _, n in ipairs(nodes) do
+        local p = (n.kind == 'function' or n.kind == 'method') and M.defpath(n)
+        if p then
+            any = true
+            for seg in p:gmatch('[^:]+') do set[seg] = true end
+        elseif n.kind == 'var' and type(n.id) == 'string' and n.id:find('::type:', 1, true) then
+            set[(n.name:gsub('%b<>', ''))] = true
+        end
+    end
+    return any and set or nil
+end
+-- (does a scope path's qualifier q fit the def u (its path u.sp)? A qualifier with a segment the tree cannot check — an
+-- alias `i::` — or a def with no recorded path decides nothing: true. '' names global scope. NOT rescued: a class member
+-- the parse named BARE (v8 isolate.h's `Current`, whose class dissolved; opcodes.h's IrOpcode statics, past the class
+-- the parse closed early) loses `Isolate::Current()` — right only by its bare name's uniqueness, CART-2150)
+function M.scopefits(q, u, names)
+    local sp = u.sp
+    if sp == nil then return true end
+    if q == '' then return sp == '' end
+    for seg in q:gmatch('[^:]+') do if not names[seg] then return true end end
+    return sp == q or (#sp > #q + 2 and sp:sub(-(#q + 2)) == '::' .. q)
+end
+
 return M
