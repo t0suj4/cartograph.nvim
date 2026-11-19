@@ -23,6 +23,9 @@ function M.walker(S, files)
     -- (CART-2155: the GLOBALS the tree reads, writes and declares at a file's top level — a global it only READS is the
     -- host's or unknown code's: `window`, `globalThis`, `JSON`, CommonJS `require` — seeded EXT once every file is walked)
     local gread, gwrite, gdecl, dynimport = {}, {}, {}, false
+    -- (CART-2159: host calls modelled in place of the unknown-code call — { callee, args, res }, made for real at finish
+    -- when the tree turns out to bind the global itself)
+    local hostcalls = {}
     for _, f in ipairs(files) do inset[f] = true end
     local function norm(p)
         local out = {}
@@ -419,6 +422,31 @@ function M.walker(S, files)
                 local recv = expr(obj)
                 local m = prop and txt(prop) or '[]'
                 local callee = field(recv, m)
+                -- ★ THE HOST'S OBJECT BUILDERS (CART-2159). `Object.assign(t, …s)` returns t with every s's fields copied in;
+                -- `Object.setPrototypeOf(o, p)` returns o, its prototype p. As calls of unknown code they returned EXT, so
+                -- a class whose constructor returns one — arktype's Callable: `return Object.assign(Object.setPrototypeOf(
+                -- fn.bind(…), this.constructor.prototype), attach)` — made every subclass instance unknown. Modelled where
+                -- `Object` is the host's: no scope binds it here, and (decided at finish) the tree neither writes nor
+                -- declares it anywhere; else the real call is made instead
+                if obj:type() == 'identifier' and txt(obj) == 'Object' and (m == 'assign' or m == 'setPrototypeOf') then
+                    local bound = false
+                    for i = #scopes, 1, -1 do if scopes[i].Object then bound = true; break end end
+                    if not bound then
+                        local as = args_of(n)
+                        local fa = { recv }
+                        for _, x in ipairs(as) do fa[#fa + 1] = x end
+                        -- (decided at finish, when the walk knows whether the tree writes or declares `Object` anywhere)
+                        hostcalls[#hostcalls + 1] = { callee, fa, res, m, as }
+                        -- (the call is still a probe: `Object.assign` is a member call on a host value)
+                        local l0, c0 = obj:start()
+                        S.probes[#S.probes + 1] = { file = file, line = l0, col = c0, member = m, recv = recv }
+                        return res
+                    end
+                end
+                -- (`f.bind(t, …)` — Function.prototype.bind: the result is f itself, called with `this` = t and the bound
+                -- arguments first. Beside the call: a tree's own `bind` method (`$(el).bind('click', h)`) is called as
+                -- before. f is CALLED here with t, so t reaches f's `this` — what the bound call does when it runs)
+                local isbind = m == 'bind'
                 local l, c = obj:start()
                 -- (inside `if (x instanceof C)` the receiver x is a C: the guard filters the verdict)
                 local guard
@@ -428,6 +456,13 @@ function M.walker(S, files)
                 end
                 S.probes[#S.probes + 1] = { file = file, line = l, col = c, member = m, recv = recv, guard = guard }
                 aps = args_of(n)
+                if isbind then
+                    edge(recv, res)
+                    local ba = {}
+                    for i = 1, #aps do ba[i] = aps[i] end
+                    if #ba == 0 then ba[1] = new() end
+                    callc(recv, ba, new())
+                end
                 table.insert(aps, 1, recv)
                 callc(callee, aps, res)
                 return res
@@ -762,6 +797,24 @@ function M.walker(S, files)
         -- (CART-2155: a global the tree only reads holds unknown code's value — it was an EMPTY port, so `JSON.parse(s).m()`
         -- or `window.foo.m()` answered none, and an instanceof guard over it narrowed. One the tree writes or declares at
         -- a top level is the tree's own; a dynamic import() of anything, unknown code's too)
+        -- (the host Object calls modelled in callv: where the tree itself writes or declares `Object`, its own runs too)
+        local ownobject = gwrite.Object or gdecl.Object
+        for _, h in ipairs(hostcalls) do
+            if ownobject then callc(h[1], h[2], h[3])
+            else
+                local m, as, res = h[4], h[5], h[3]
+                local t = as[1] or new()
+                edge(t, res)
+                if m == 'assign' then
+                    -- (each source as a PROTOTYPE of the target: a named load on t finds s's fields through the chain — the
+                    -- copy through the dynamic key, as spread does it, carries no named field and answered a confident
+                    -- none; an over-approximation: a later write to s is seen too)
+                    for i = 2, #as do S.proto(t, as[i]) end
+                elseif as[2] then
+                    S.proto(t, as[2])
+                end
+            end
+        end
         if S.EXT then
             for nm in require('cartograph.flowtype').sorted(gread) do
                 if not gwrite[nm] and not gdecl[nm] then addobj(port('gjs:' .. nm), S.EXT) end

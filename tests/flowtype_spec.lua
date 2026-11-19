@@ -1507,6 +1507,43 @@ test('flowtype (ts): a bare import of a workspace package the tree holds reaches
         'none:', 'none:', 'none:', -- a subpath `exports` does not map, two held condition targets, a name two packages claim
     }, by)
 end)
+-- ★ THE HOST'S OBJECT BUILDERS (CART-2159): `Object.assign(t, …s)` is t with s's fields, `Object.setPrototypeOf(o, p)` is o
+-- with prototype p, `f.bind(t)` is f run with `this` = t. As calls of unknown code they returned EXT, and arktype's
+-- Callable (`return Object.assign(Object.setPrototypeOf(fn.bind(…), this.constructor.prototype), attach)`) made every
+-- subclass instance unknown. Modelled where Object is the host's; a tree that defines its own Object keeps the call.
+test('flowtype (ts): Object.assign / Object.setPrototypeOf / bind are modelled, unless the tree defines Object (CART-2159)', function ()
+    if not parser_available('typescript') then skip 'no typescript parser' end
+    local function run(extra)
+        local root = tree({ ['a.ts'] = table.concat({
+            'class Callable {',
+            '  constructor(fn: any, opts?: any) {',
+            '    return Object.assign(Object.setPrototypeOf(fn.bind(opts?.bind ?? this), this.constructor.prototype), opts?.attach)',
+            '  }',
+            '}',
+            'class Node2 extends Callable {',
+            '  constructor() { super((x: any) => x) }',
+            '  describe() { return 1 }',
+            '}',
+            'new Node2().describe()',                               -- 9
+            'Object.assign({}, { m() { return 1 } }).m()',           -- 10
+            'function g(this: any) { return this.k() }',            -- 11
+            'const h = { k() { return 2 } }',
+            'g.bind(h)()',
+            extra or '' }, '\n') })
+        store.ingest(ts.extract(root))
+        local by = {}
+        for _, p in ipairs(flowtype.of(store, { open = false }).probes) do by[p.line .. ':' .. p.member] = p.kind .. ':' .. table.concat(p.targets, ',') end
+        vim.fn.delete(root, 'rf')
+        return by
+    end
+    local by = run()
+    eq('exact:a.ts::Node2.describe@7', by['9:describe'], 'a Callable subclass instance reaches its own method')
+    eq('exact:a.ts::m@10', by['10:m'], 'a field Object.assign copied in')
+    eq('exact:a.ts::k@12', by['11:k'], 'bind passes its `this` to the function')
+    -- (the tree's OWN Object: its assign is a real call — of a function returning a fresh literal here)
+    local own = run('var Object: any = { assign: function () { return {} }, setPrototypeOf: function (o: any) { return o } }')
+    ok(own['10:m'] ~= 'exact:a.ts::m@10', 'the tree\'s own Object.assign is not the host\'s: ' .. tostring(own['10:m']))
+end)
 test('flowtype (ts): namespaces, re-exports, tsconfig paths and template substitutions reach the function', function ()
     if not parser_available('typescript') then skip 'no typescript parser' end
     local root = tree({
