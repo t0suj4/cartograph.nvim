@@ -3118,6 +3118,31 @@ end
 -- evidence. CART-0237 argued for exact; whether a binding-derived edge should outrank a
 -- name match is a real question, but it must be decided for BOTH passes at once, not
 -- introduced as a silent difference between two siblings.
+-- ★ AN IMPORT ALIAS BELONGS TO ITS BINDER (CART-2157 / CART-2163). The bind maps are file -> alias -> module, built
+-- from import edges' `bind`; where an edge also names the BINDER of that name (`bk`, the scope model's key — lua), the
+-- keyed half answers instead: a lookup with a key (a call's receiver root `crk`, a def's `drk`, a field alias's `rk`)
+-- reaches only the import that bound THAT binder, and one binder two imports fill is no alias. A name no keyed import
+-- binds, or a lookup without a key (a language with no scope model), reads the flat map as before
+M._KEYED = setmetatable({}, { __mode = 'k' })
+function M._keyed_binds(flat, edges)
+    local km = {}
+    for _, e in ipairs(edges or {}) do
+        if e.kind == 'import' and e.bind and e.bk and e.from and e.to then
+            local f = km[e.from]; if not f then f = {}; km[e.from] = f end
+            local kb = f[e.bind]; if not kb then kb = {}; f[e.bind] = kb end
+            if kb[e.bk] == nil then kb[e.bk] = e.to elseif kb[e.bk] ~= e.to then kb[e.bk] = false end
+        end
+    end
+    M._KEYED[flat] = km
+    return flat
+end
+function M._bound_at(flat, file, name, key)
+    if not (flat and file and name) then return nil end
+    local km = M._KEYED[flat]
+    local kb = key and km and km[file] and km[file][name]
+    if kb then return kb[key] or nil end
+    return flat[file] and flat[file][name]
+end
 local function resolve_field_alias(cv, edges, exact, tail, addref, node_index, faliases)
     if not (faliases and next(faliases)) then return 0 end
     local amap = {} -- file -> { require-alias -> module file }
@@ -3128,19 +3153,21 @@ local function resolve_field_alias(cv, edges, exact, tail, addref, node_index, f
         end
     end
     if not next(amap) then return 0 end
+    M._keyed_binds(amap, edges)
     local cget, cset = cv.get, cv.set
     local n = 0
     for i = 1, cv.n do
         do
             local cfile = cget(i, 'file')
-            local fa = cfile and faliases[cfile]
+            -- (the alias is a FILE-LEVEL local: a bare call through a binder of an inner scope is not it, CART-2163)
+            local fa = cfile and not cget(i, 'cin') and faliases[cfile]
             local callee = fa and tostring(cget(i, 'callee') or '')
             local b = callee and fa[callee]
             -- BARE call only: a dotted/method form is resolve_module_alias's job, and a
             -- `full` carrying a receiver means this local was not the callee.
             local cfull = b and cget(i, 'full')
             if b and b.n == 1 and not (cfull and tostring(cfull):find('[%.:]')) then
-                local mod = amap[cfile] and amap[cfile][b.recv]
+                local mod = M._bound_at(amap, cfile, b.recv, b.rk)
                 local fit, dup = nil, false
                 if mod then fit, dup = fit_in_file(tail, exact, b.member, mod) end
                 -- FILL an unresolved call, OR CORRECT one that landed OUTSIDE the bound
@@ -3236,24 +3263,15 @@ local function resolve_module_alias(cv, edges, exact, tail, addref, node_index, 
         if n.unparsed and n.file then unread[n.file] = true end
     end
     local amap = {} -- file -> { alias -> module-file }, from require binds
-    -- (file -> alias -> binder key -> module-file | false: where the language has a scope model the alias belongs to the
-    -- BINDER its import bound (edge.bk), and a call reaches it only through that binder (its receiver root's crk) — a
-    -- function-local `A` or a parameter `A` is not the file's `local A = require('x')`; two imports into one binder that
-    -- disagree are no alias, CART-2157)
-    local kmap = {}
     -- (INLINE requires, CART-1113: `require('m').f(…)` names its module at the call site — require_index)
     local inl = require_index(edges)
     for _, e in ipairs(edges or {}) do
         if e.kind == 'import' and e.bind and e.from and e.to then
             local m = amap[e.from]; if not m then m = {}; amap[e.from] = m end
             m[e.bind] = e.to
-            if e.bk then
-                local km = kmap[e.from]; if not km then km = {}; kmap[e.from] = km end
-                local kb = km[e.bind]; if not kb then kb = {}; km[e.bind] = kb end
-                if kb[e.bk] == nil then kb[e.bk] = e.to elseif kb[e.bk] ~= e.to then kb[e.bk] = false end
-            end
         end
     end
+    M._keyed_binds(amap, edges) -- (a call reaches an alias only through the binder its import bound, CART-2157)
     if not next(amap) and not next(inl) then return 0 end
     local cget, cset = cv.get, cv.set
     local n = 0
@@ -3291,9 +3309,7 @@ local function resolve_module_alias(cv, edges, exact, tail, addref, node_index, 
             if not recv and crecv and ccallee then
                 recv, member = crecv, ccallee
             end
-            local mod = recv and amap[cfile] and amap[cfile][recv]
-            local crk = recv and cget(i, 'crk')
-            if crk and kmap[cfile] and kmap[cfile][recv] then mod = kmap[cfile][recv][crk] or nil end
+            local mod = recv and M._bound_at(amap, cfile, recv, cget(i, 'crk'))
             if not recv and cfull and inl[cfile] then
                 local m2 = cfull:match('^require%s*%(?%s*[\'"][^\'"]+[\'"]%s*%)?%.([%w_]+)$')
                 if m2 then member, mod = m2, required_module(inl, cfile, cfull, cget(i, 'at')) end
@@ -3497,6 +3513,18 @@ function M._resolve_loader(cv, node_index, exact, tail, addref)
                 local mod = rmod or modof_call(cfile, rcall, 0, {})
                 local fit, dup
                 if mod and member then fit, dup = fit_in_file(tail, exact, member, mod) end
+                -- (a name-join guess that already landed on the module's own def is CONFIRMED by the proof, call and edge
+                -- site — as module_alias does, CART-2160 / CART-2163)
+                if fit and not dup and fit.id == cto then
+                    local _, msp = elang_for(mod)
+                    local mn = node_index[mod]
+                    local T = msp and msp.module_table and mn and mn.mtab
+                    if not (msp and msp.module_table) or (T and (fit.name == T .. '.' .. member or fit.name == T .. ':' .. member)) then
+                        cset(i, 'inferred', nil)
+                        local cfn = cget(i, 'fn')
+                        if cfn and cget(i, 'at') then addref(cfn, fit.id, cget(i, 'at'), nil) end
+                    end
+                end
                 if fit and not dup and fit.id ~= cto then
                     -- (a member the module's own table names is the module's; any other fit is the name's guess — as
                     -- module_alias decides it, CART-1715)
@@ -9288,6 +9316,7 @@ local function binding_index(edges, hier)
             im[e.to] = true
         end
     end
+    M._keyed_binds(bind_of, edges) -- (CART-2163: M._bound_at with the call's crk)
     --- ⚠ `dir_unit` IS DECLARED, NOT ASSUMED. An import names a FILE in lua and
     --- javascript and a DIRECTORY in go, where `import "x/y"` names a package and
     --- resolve_import picks one representative file — so a definition in a sibling
@@ -9405,6 +9434,7 @@ local function drop_overrides(nodes, edges, exact, tail)
             b[e.bind] = e.to
         end
     end
+    M._keyed_binds(bound, edges) -- (a def `alias.m` through ANOTHER binder of the name is no override, CART-2163)
     local declares = {}                 -- file -> member name -> true
     for _, nd in ipairs(nodes or {}) do
         if nd.file and nd.name and (nd.kind == 'function' or nd.kind == 'method') then
@@ -9420,7 +9450,7 @@ local function drop_overrides(nodes, edges, exact, tail)
     for _, nd in ipairs(nodes or {}) do
         if nd.file and nd.name and (nd.kind == 'function' or nd.kind == 'method') then
             local recv, mem = nd.name:match('^([%w_]+)[%.:]([%w_]+)$')
-            local target = recv and bound[nd.file] and bound[nd.file][recv]
+            local target = recv and M._bound_at(bound, nd.file, recv, nd.drk)
             if target and target ~= nd.file and declares[target]
                 and declares[target][mem] then
                 nd.override = true      -- kept on the node: a finding, not a secret
@@ -10330,7 +10360,7 @@ local MATCH_OPTS = { match_limit = 65536 }
                             local fa = data.fieldalias[file]
                             if not fa then fa = {}; data.fieldalias[file] = fa end
                             local b = fa[name]
-                            if not b then fa[name] = { recv = arecv, member = amember, n = 1 }
+                            if not b then fa[name] = { recv = arecv, member = amember, n = 1, rk = M._root_key(valn) }
                             else b.n = b.n + 1 end
                         end
                     end
@@ -12154,7 +12184,7 @@ local MATCH_OPTS = { match_limit = 65536 }
                 -- is the honest end of CART-0628.
                 if fits and dotted then
                     local recv = name:match('^([%w_]+)[%.:]')
-                    local tgt = recv and bind_of[file] and bind_of[file][recv]
+                    local tgt = recv and M._bound_at(bind_of, file, recv, M._RCRK)
                     if tgt then
                         -- THE DIRECT CASE IS THE ALIAS PASS'S, NOT THIS ONE'S.
                         -- Admitting it here resolves the right target and stamps it
@@ -12487,7 +12517,9 @@ local MATCH_OPTS = { match_limit = 65536 }
             -- (and a TYPE-VARIABLE head with a return flow, rt.tv, the same way)
             local fdef = p.call.rt and (p.call.rt.fld or p.call.rt.tv or p.call.rt.flow) -- (a receiver flow: CART-2122)
             if not shadowed and not fdef then
+                M._RCRK = p.call.crk -- (the receiver root's binder: the bound-receiver gate reads the alias it binds, CART-2163)
                 target, inferred, refused, ext = resolve(p.full or p.call.callee, p.file)
+                M._RCRK = nil
                 if refused and refused.rule == 'samefile' then
                     local pick = M._lexical_pick(M._samefile_all(refused), p.file, from and node_index[from], p.at, parent_fn, node_index) -- (via M: this function is at the 60-upvalue limit)
                         or M._path_pick(M._samefile_all(refused), p.call.cpath, p.file, node_index) -- (the nested-class path, CART-1077)
@@ -13252,7 +13284,7 @@ function M._relink(data, touched, opts)
                 -- is the honest end of CART-0628.
                 if fits and dotted then
                     local recv = name:match('^([%w_]+)[%.:]')
-                    local tgt = recv and bind_of[file] and bind_of[file][recv]
+                    local tgt = recv and M._bound_at(bind_of, file, recv, M._RCRK)
                     if tgt then
                         -- THE DIRECT CASE IS THE ALIAS PASS'S, NOT THIS ONE'S.
                         -- Admitting it here resolves the right target and stamps it
@@ -13405,7 +13437,9 @@ function M._relink(data, touched, opts)
                 -- resolve_local_callable (refuse fn-value) below
             elseif not (cget(i, 'rt') and (cget(i, 'rt').fld or cget(i, 'rt').tv or cget(i, 'rt').flow)) then -- a field, type-variable or receiver-flow
                 -- deferral waits for the rounds (see extract)
+                M._RCRK = cget(i, 'crk') -- (as extract's: CART-2163)
                 target, inferred, refused, ext = resolve(cfull or ccallee, cfile)
+                M._RCRK = nil
                 if refused and refused.rule == 'samefile' and not cfull then
                     local pick = M._lexical_pick(M._samefile_all(refused), cfile, cfn and node_index[cfn], cget(i, 'at'), parent_fn, node_index) -- (via M: this function is at the 60-upvalue limit)
                     if pick then target, inferred, refused = pick, false, nil end

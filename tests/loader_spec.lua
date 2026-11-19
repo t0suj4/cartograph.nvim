@@ -149,7 +149,11 @@ test('lua: a member the loader\'s module does not define, and a sibling binding 
     eq('refused:ambiguous', got[1], 'the parameter of the same name is not the loader\'s')
     for _, c in ipairs(d.calls) do
         if c.file == 'u.lua' and c.callee == 'missing' then eq(nil, c.to, 'no member, no link') end
-        if c.file == 'u.lua' and c.callee == 'only_core' then eq('alg/core.lua::M.only_core@2', c.to) end
+        if c.file == 'u.lua' and c.callee == 'only_core' then
+            eq('alg/core.lua::M.only_core@2', c.to)
+            -- (the name join guessed it first; the loader's proof confirms it, CART-2163)
+            eq(nil, c.inferred, 'a unique name the loader proves is confirmed')
+        end
     end
     vim.fn.delete(root, 'rf')
 end)

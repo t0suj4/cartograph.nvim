@@ -347,3 +347,51 @@ test('module-alias: a name-join guess that lands on the bound module\'s own def 
     check(data, 'relink')
     vim.fn.delete(root, 'rf')
 end)
+
+-- ── EVERY BIND MAP BELONGS TO ITS BINDER (CART-2163) ────────────────────────
+-- module_alias was keyed by CART-2157; field_alias, the base resolver's bound-receiver gate and drop_overrides read the
+-- same file-flat map (last write wins): a function-local `local mod = require('b')` re-pointed the file's `mod`, a
+-- parameter named like an alias was refused as if bound, an inner table named like it was taken for a monkey-patch.
+test('module-alias: field_alias, the bound-receiver gate and override detection read the alias of THEIR binder (CART-2163)', function ()
+    if not ready() then return skip 'no lua parser' end
+    local files = {
+        ['a.lua'] = 'local M = {}\nfunction M.go() return 1 end\nfunction M.f() return 1 end\nreturn M\n',
+        ['b.lua'] = 'local M = {}\nfunction M.go() return 2 end\nreturn M\n',
+        ['z.lua'] = 'local M = {}\nfunction M.zz() return 3 end\nreturn M\n',
+        ['u.lua'] = table.concat({
+            "local mod = require('a')",
+            'local go = mod.go',                                         -- 1: a field alias of the FILE's mod
+            'local function h() return go() end',                        -- 2: a.go
+            "local function g() local mod = require('b'); return mod end", -- 3: a function-local mod, required LAST
+            'local function k(go) return go() end',                      -- 4: a parameter go: not the alias
+            'local function p(mod) return mod.zz() end',                 -- 5: a parameter mod: not bound to a
+            'local function q() return mod.zz() end',                    -- 6: the file's mod: a lacks zz
+            'local function r() local mod = {}; function mod.f() end; return mod end', -- 7: an inner table mod
+            'function mod.f() end',                                      -- 8: the file's mod: an override of a.f
+            'return { h, g, k, p, q, r }' }, '\n') .. '\n',
+    }
+    local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
+    for name, src in pairs(files) do local fd = assert(io.open(root .. '/' .. name, 'w')); fd:write(src); fd:close() end
+    local data = ts.extract(root)
+    local function calls(tag)
+        local by = {}
+        for _, c in ipairs(data.calls) do if c.file == 'u.lua' then by[c.line .. ':' .. c.callee] = c end end
+        eq('a.lua::M.go@1', by['2:go'].to, tag .. ': the field alias reads the file\'s mod')
+        ok(by['4:go'].to ~= 'a.lua::M.go@1', tag .. ': a parameter go is not the alias: ' .. tostring(by['4:go'].to))
+        eq('z.lua::M.zz@1', by['5:zz'].to, tag .. ': a parameter mod is no binding: the name join answers')
+        ok(by['6:zz'].to == nil, tag .. ': the file\'s mod is bound to a, which lacks zz: refused')
+    end
+    calls('extract')
+    data.root = root
+    for _, c in ipairs(data.calls) do c.to, c.prov, c.refused, c.inferred, c.ext = nil, nil, nil, nil, nil end
+    local keep = {}
+    for _, e in ipairs(data.edges) do if e.kind ~= 'ref' then keep[#keep + 1] = e end end
+    data.edges = keep
+    ts.relink(data)
+    calls('relink')
+    vim.fn.delete(root, 'rf')
+    local ov = {}
+    for _, n in ipairs(data.nodes) do if n.file == 'u.lua' and n.name == 'mod.f' then ov[#ov + 1] = n.override or false end end
+    table.sort(ov, function (x, y) return tostring(x) < tostring(y) end)
+    eq({ false, true }, ov, 'only the file\'s mod.f is an override of a.f')
+end)
