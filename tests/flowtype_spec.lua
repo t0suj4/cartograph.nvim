@@ -1620,6 +1620,39 @@ test('flowtype (ts): a member of a host constructor\'s instance is unknown, neve
     eq('exact:h.ts::K.m@0', by['6:m'])
     eq('none:', by['7:zz'])
 end)
+-- ★ THE VALUE OF `new C(…)` IS WHAT C RETURNS TOO (CART-2172): an object a constructor returns replaces the instance —
+-- a class's constructor, a plain function's. Read from the tree function's own returns, never the call's result, and
+-- not for a global the tree only reads: `new Proxy(…)`'s value stays the instance alone (routing an unknown
+-- constructor's result had saturated arktype's value ports and tainted 2,053 exact answers)
+test('flowtype (ts): `new C()` is the instance and what C returns; a host constructor adds nothing (CART-2172)', function ()
+    if not parser_available('typescript') then skip 'no typescript parser' end
+    local root = tree({ ['c.ts'] = table.concat({
+        'class K { m() { return 1 } }',
+        'class R { constructor() { return new K() } }',
+        'new R().m()',                                             -- 2: R's constructor returns a K
+        'function Maker() { return { go() { return 1 } } }',
+        'new Maker().go()',                                        -- 4: a plain function's returned object
+        'new Proxy({}, {}).zz()',                                  -- 5: a host constructor: the instance alone
+    }, '\n') })
+    store.ingest(ts.extract(root))
+    local by = {}
+    for _, p in ipairs(flowtype.of(store, { open = false }).probes) do by[p.line .. ':' .. p.member] = p end
+    vim.fn.delete(root, 'rf')
+    eq('exact:c.ts::K.m@0', by['2:m'].kind .. ':' .. table.concat(by['2:m'].targets, ','))
+    eq('exact:c.ts::go@3', by['4:go'].kind .. ':' .. table.concat(by['4:go'].targets, ','))
+    eq('unknown', by['5:zz'].kind)
+    eq(1, by['5:zz'].nobj, 'new Proxy(…) holds its instance only — no read of the unknown constructor')
+end)
+-- (a GLOBAL the tree writes is the tree's constructor: its returns are routed at the walk's finish, CART-2172)
+test('flowtype (js): `new G()` of a global the tree assigns is what G returns (CART-2172)', function ()
+    if not parser_available('javascript') then skip 'no javascript parser' end
+    local root = tree({ ['w.js'] = 'Maker3 = function () { return { go3() { return 3 } } }\nnew Maker3().go3()\n' })
+    store.ingest(ts.extract(root))
+    local by = {}
+    for _, p in ipairs(flowtype.of(store, { open = false }).probes) do by[p.line .. ':' .. p.member] = p end
+    vim.fn.delete(root, 'rf')
+    eq('exact:w.js::go3@0', by['1:go3'].kind .. ':' .. table.concat(by['1:go3'].targets, ','))
+end)
 test('flowtype (ts): namespaces, re-exports, tsconfig paths and template substitutions reach the function', function ()
     if not parser_available('typescript') then skip 'no typescript parser' end
     local root = tree({

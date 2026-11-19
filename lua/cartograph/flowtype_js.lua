@@ -26,6 +26,7 @@ function M.walker(S, files)
     -- (CART-2159: host calls modelled in place of the unknown-code call — { callee, args, res }, made for real at finish
     -- when the tree turns out to bind the global itself)
     local hostcalls = {}
+    local gnews = {} -- (`new G(…)` of a global G: { name, constructor port, value port } — routed at finish, CART-2172)
     for _, f in ipairs(files) do inset[f] = true end
     local function norm(p)
         local out = {}
@@ -300,6 +301,9 @@ function M.walker(S, files)
             local fp = { params = {}, ret = port('r:' .. id) }
             for k = 1, 16 do fp.params[k] = port('a:' .. id .. ':' .. k) end
             fnports[o] = fp
+            -- (what `new` of it evaluates to beside the instance: its RETURNS — JS's rule, an object returned replaces the
+            -- instance. A field of the function's own object, read at the new site; an arrow is no constructor, CART-2172)
+            if own_this then edge(fp.ret, ofp(o, '()cret')) end
             scopes[#scopes + 1] = {}
             -- (THIS: parameter 1 of every function; an arrow function sees its enclosing one's)
             local this = own_this and fp.params[1] or (fnstack[#fnstack] and fnstack[#fnstack].this) or new()
@@ -380,7 +384,9 @@ function M.walker(S, files)
                     for _, c in kids(m) do if not c:named() and txt(c) == 'get' then getter = true end end
                     local fpv, fo = func(m, true, name == 'constructor')
                     local fp = fnports[fo]
-                    if name == 'constructor' then edge(fpv, ofp(co, '()ctor'))
+                    if name == 'constructor' then
+                        edge(fpv, ofp(co, '()ctor'))
+                        if fp then edge(fp.ret, ofp(co, '()cret')) end -- (a class's `new` value: its constructor's returns, CART-2172)
                     elseif name and getter and fp then edge(fp.ret, ofp(isstatic and co or po, name))
                     elseif name then edge(fpv, ofp(isstatic and co or po, name)) end
                     -- (THIS inside C's method: an instance of C — the checker's static view; a subclass instance that
@@ -510,14 +516,25 @@ function M.walker(S, files)
             if t == 'new_expression' then
                 local ctor = n:field('constructor')[1]
                 local cv = ctor and expr(ctor) or new()
-                local p = new()
+                local ip = new()
                 local o = newobj('new:' .. file .. ':' .. (n:start()))
-                addobj(p, o)
+                addobj(ip, o)
                 if S.gfany and ctor and ctor:type() == 'identifier' and txt(ctor) == 'Proxy' then S.gfany(o) end
-                S.proto(p, field(cv, 'prototype'))
+                S.proto(ip, field(cv, 'prototype'))
                 local aps = n:field('arguments')[1] and args_of(n) or {}
-                table.insert(aps, 1, p)
+                table.insert(aps, 1, ip)
                 callc(field(cv, '()ctor'), aps, new())
+                -- ★ THE VALUE OF `new C(…)` (CART-2172): the instance, and whatever C's code RETURNS (an object it returns
+                -- replaces the instance — mootools' `new Class({…})` is the class function its constructor builds). Read
+                -- from the TREE function's own `()cret` field, never the call's result: an unknown constructor's result
+                -- (`new Proxy(…)` through arktype's saturated global) had saturated the value and tainted 2,053 exact
+                -- answers. The instance keeps its own port — `this` and the prototype link. A global the tree only READS
+                -- (a host constructor) is no tree function: its read waits for finish, where gdecl / gwrite decide
+                local p = new()
+                edge(ip, p)
+                local gname = ctor and ctor:type() == 'identifier' and txt(ctor)
+                if gname then for i = #scopes, 1, -1 do if scopes[i][gname] then gname = nil; break end end end
+                if gname then gnews[#gnews + 1] = { gname, cv, p } else edge(field(cv, '()cret'), p) end
                 return p
             end
             if t == 'arrow_function' then return (func(n, false)) end
@@ -814,6 +831,7 @@ function M.walker(S, files)
         -- or `window.foo.m()` answered none, and an instanceof guard over it narrowed. One the tree writes or declares at
         -- a top level is the tree's own; a dynamic import() of anything, unknown code's too)
         -- (the host Object calls modelled in callv: where the tree itself writes or declares `Object`, its own runs too)
+        for _, g in ipairs(gnews) do if gwrite[g[1]] or gdecl[g[1]] then edge(field(g[2], '()cret'), g[3]) end end
         local ownobject = gwrite.Object or gdecl.Object
         for _, h in ipairs(hostcalls) do
             if ownobject then callc(h[1], h[2], h[3])
