@@ -584,6 +584,218 @@ function LV.returns(fn, src)
     return v ~= LV.NIL and v or nil
 end
 
+-- (the statements that bind `name` in the file — a declaration's inner assignment_statement is the same statement)
+function LV.binds(n, src, name)
+    local out = {}
+    for _, e in ipairs(LV.file(n, src).stmts[name] or {}) do
+        local st = e[1]
+        local p = st:type() == 'assignment_statement' and tsutil.parent(st)
+        if not (p and p:type() == 'variable_declaration') then out[#out + 1] = st end
+    end
+    return out
+end
+-- ★ A CALL ARGUMENT'S MODULE (CART-2158): what an identifier argument holds where that is a module — LV.value's
+-- { mod } / { call }; the file's OWN module table (`apply_to(M, …)` in core.lua: a file-level local the chunk returns
+-- and never rebinds) as { own = true }; or a PARAMETER of the call's nearest enclosing function as { param = index },
+-- for the resolver to substitute at that function's callers
+function LV.arg_module(a, src)
+    if a:type() ~= 'identifier' then return nil end
+    local name = node_text(a, src)
+    local b, top, sn = nil, nil, nil
+    if LV.sm then b, top, sn = LV.sm.binder(name, a) end
+    if not b then return nil end
+    if b.kind == 'param' then
+        -- (the function that declares it — the nearest enclosing one whose parameters name it; a closure inside reads the
+        -- same binding: substituted at THAT function's callers, where the function never rebinds it)
+        local fn = a
+        while true do
+            repeat fn = tsutil.parent(fn) until not fn or fn:type() == 'function_declaration' or fn:type() == 'function_definition'
+            if not fn then return nil end
+            local ps = fn:field('parameters')[1]
+            local i = 0
+            for _, x in tsutil.inamed, ps or fn, -1 do
+                if not ps then break end
+                i = i + 1
+                if x:type() == 'identifier' and node_text(x, src) == name then
+                    local fb, fe = select(3, fn:start()), select(3, fn:end_())
+                    for _, st in ipairs(LV.binds(fn, src, name)) do
+                        local sb = select(3, st:start())
+                        if sb >= fb and sb < fe then return nil end
+                    end
+                    local fnm = fn:field('name')[1]
+                    if fnm and fnm:type() == 'method_index_expression' then i = i + 1 end -- (after the implicit self)
+                    return { param = i, owner = (fn:start()) }
+                end
+            end
+        end
+    end
+    if top then
+        local root = a
+        while tsutil.parent(root) do root = tsutil.parent(root) end
+        local last
+        for _, c in tsutil.inamed, root, -1 do last = c end
+        local e = last and last:type() == 'return_statement' and last:named_child(0)
+        e = e and e:type() == 'expression_list' and e:named_child_count() == 1 and e:named_child(0) or e
+        if e and e:type() == 'identifier' and node_text(e, src) == name and #LV.binds(a, src, name) == 1 then
+            return { own = true }
+        end
+    end
+    local v = LV.value(a, src, 0, {})
+    return v ~= LV.NIL and v or nil
+end
+-- ★ A BASIS TABLE (CART-2158): a function that binds a FILE-LEVEL local B to a fresh table (`{}`, `setmetatable({}, mt)`)
+-- and fills it from its parameter P over a constant list of names — `for _, k in ipairs(L) do rawset(B, k, P[k]) end`
+-- or `B[k] = P[k]` — makes `B.x` P's x for x in L (algebra/derive.lua's apply_to). Claimed only where every other use
+-- of B is a member READ (`B.x`, `B.x(…)`, `B:x(…)`) and its declaration; L a file-level local bound once to a table of
+-- string literals, used only as `ipairs(L)`; P not rebound in the function. -> { var, node (B in the binding), param,
+-- keys, pw = the function writes into P too } | nil
+function LV.basis(fn, src)
+    if not LV.sm then return nil end
+    local body = fn:field('body')[1]
+    local ps = fn:field('parameters')[1]
+    local fnm = fn:field('name')[1]
+    if not (body and ps) or (fnm and fnm:type() == 'method_index_expression') then return nil end
+    local function top_local(name, at)
+        local b, top = LV.sm.binder(name, at)
+        return b and top and b.kind ~= 'param' and b or nil
+    end
+    local function call_of(n, fname)
+        if n:type() ~= 'function_call' then return nil end
+        local nm = n:field('name')[1]
+        if not (nm and nm:type() == 'identifier' and node_text(nm, src) == fname) or LV.shadowed(fname, n, src) then return nil end
+        local args = n:field('arguments')[1]
+        local out = {}
+        if args then for _, x in tsutil.inamed, args, -1 do out[#out + 1] = x end end
+        return out
+    end
+    local function empty_ctor(n) return n and n:type() == 'table_constructor' and n:named_child_count() == 0 end
+    local function idx_of(n, tname, kname) -- `tname[kname]`
+        if not (n and n:type() == 'bracket_index_expression') then return false end
+        local t, k = n:field('table')[1], n:field('field')[1]
+        return t and k and t:type() == 'identifier' and k:type() == 'identifier' and node_text(t, src) == tname and node_text(k, src) == kname
+    end
+    local var, vnode, bind
+    local loop
+    for _, st in tsutil.inamed, body, -1 do
+        local t = st:type()
+        if t == 'assignment_statement' and not var then
+            local vl, el = st:named_child(0), st:named_child(1)
+            local v = vl and vl:named_child_count() == 1 and vl:named_child(0)
+            local e = el and el:named_child_count() == 1 and el:named_child(0)
+            if v and e and v:type() == 'identifier' then
+                local sa = call_of(e, 'setmetatable')
+                if empty_ctor(e) or (sa and #sa == 2 and empty_ctor(sa[1])) then
+                    local b = top_local(node_text(v, src), v)
+                    if b then var, vnode, bind = node_text(v, src), v, b end
+                end
+            end
+        elseif t == 'for_statement' and var and not loop then
+            local cl = st:named_child(0)
+            local vl, el = cl and cl:type() == 'for_generic_clause' and cl:named_child(0), cl and cl:named_child(1)
+            local itc = el and el:named_child_count() == 1 and el:named_child(0)
+            local ia = itc and call_of(itc, 'ipairs')
+            local kv = vl and vl:named_child_count() == 2 and vl:named_child(1)
+            local blk = st:field('body')[1]
+            local one, nst = nil, 0
+            if blk then for _, x in tsutil.inamed, blk, -1 do if x:type() ~= 'comment' then nst = nst + 1; one = x end end end
+            if nst ~= 1 then one = nil end
+            if ia and #ia == 1 and ia[1]:type() == 'identifier' and kv and one then
+                local k = node_text(kv, src)
+                local P, ok
+                local ra = call_of(one, 'rawset')
+                if ra and #ra == 3 and ra[1]:type() == 'identifier' and node_text(ra[1], src) == var
+                    and ra[2]:type() == 'identifier' and node_text(ra[2], src) == k and ra[3]:type() == 'bracket_index_expression' then
+                    P = ra[3]:field('table')[1]; ok = idx_of(ra[3], P and node_text(P, src) or '', k)
+                elseif one:type() == 'assignment_statement' then
+                    local l, r = one:named_child(0), one:named_child(1)
+                    l = l and l:named_child_count() == 1 and l:named_child(0)
+                    r = r and r:named_child_count() == 1 and r:named_child(0)
+                    if idx_of(l, var, k) and r and r:type() == 'bracket_index_expression' then
+                        P = r:field('table')[1]; ok = idx_of(r, P and node_text(P, src) or '', k)
+                    end
+                end
+                if ok then loop = { L = ia[1], P = node_text(P, src), st = st } end
+            end
+        end
+    end
+    if not loop then return nil end
+    -- (P: a parameter of this function, never rebound in it)
+    local pi
+    local i = 0
+    for _, x in tsutil.inamed, ps, -1 do
+        i = i + 1
+        if x:type() == 'identifier' and node_text(x, src) == loop.P then pi = i end
+    end
+    if not pi then return nil end
+    local fb, fe = select(3, fn:start()), select(3, fn:end_())
+    for _, e in ipairs(LV.file(fn, src).stmts[loop.P] or {}) do
+        local sb = select(3, e[1]:start())
+        if sb >= fb and sb < fe then return nil end
+    end
+    -- (L: a file-level local bound once, to string literals)
+    local lname = node_text(loop.L, src)
+    local lb = top_local(lname, loop.L)
+    local lst = LV.binds(fn, src, lname)
+    if not lb or #lst ~= 1 or lst[1]:type() ~= 'variable_declaration' then return nil end
+    local la = lst[1]:named_child(0)
+    local lel = la and la:type() == 'assignment_statement' and la:named_child(1)
+    local ctor = lel and lel:named_child_count() == 1 and lel:named_child(0)
+    if not (ctor and ctor:type() == 'table_constructor') then return nil end
+    local keys, seenk = {}, {}
+    for _, f in tsutil.inamed, ctor, -1 do
+        if f:type() ~= 'comment' then
+            local v = f:type() == 'field' and f:named_child_count() == 1 and f:named_child(0)
+            local s = v and v:type() == 'string' and node_text(v, src)
+            s = s and (s:match('^"([%w_]+)"$') or s:match("^'([%w_]+)'$"))
+            if not s then return nil end
+            if not seenk[s] then seenk[s] = true; keys[#keys + 1] = s end
+        end
+    end
+    -- (every use of B and of L through those binders: B a member read, its binding, the loop's; L only `ipairs(L)`)
+    local root = fn
+    while tsutil.parent(root) do root = tsutil.parent(root) end
+    local okall, pw = true, false
+    local function walk(n)
+        if not okall then return end
+        if n:type() == 'identifier' then
+            local nm = node_text(n, src)
+            if nm == var or nm == lname then
+                local b = LV.sm.binder(nm, n, true)
+                if b == (nm == var and bind or lb) then
+                    local p = tsutil.parent(n)
+                    local pt = p and p:type()
+                    if nm == lname then
+                        local g = p and tsutil.parent(p)
+                        local isdecl = p and pt == 'variable_list' and g and g:type() == 'assignment_statement' and tsutil.parent(g) and tsutil.parent(g):type() == 'variable_declaration'
+                        if not (isdecl or (pt == 'arguments' and g and call_of(g, 'ipairs'))) then okall = false end
+                    elseif n:id() ~= vnode:id() then
+                        local nb = select(3, n:start())
+                        local inloop = nb >= select(3, loop.st:start()) and nb < select(3, loop.st:end_())
+                            and (pt == 'arguments' or pt == 'bracket_index_expression')
+                        local isdecl = pt == 'variable_list' and p and tsutil.parent(p) and tsutil.parent(p):type() == 'variable_declaration'
+                            or pt == 'variable_declaration'
+                        local read = (pt == 'dot_index_expression' or pt == 'method_index_expression') and p:field('table')[1]
+                            and p:field('table')[1]:id() == n:id()
+                        if read then -- (not a write `B.x = v`)
+                            local q = tsutil.parent(p)
+                            if q and q:type() == 'variable_list' and tsutil.parent(q) and tsutil.parent(q):type() == 'assignment_statement' then okall = false end
+                        elseif not (inloop or isdecl) then okall = false end
+                    end
+                end
+            elseif nm == loop.P and select(3, n:start()) >= fb and select(3, n:start()) < fe then
+                -- (the function writes into P beside the copy: `P[op] = D[op]` — the claim is hedged)
+                local p = tsutil.parent(n)
+                local q = p and tsutil.parent(p)
+                if p and (p:type() == 'bracket_index_expression' or p:type() == 'dot_index_expression') and q and q:type() == 'variable_list' then pw = true end
+            end
+        end
+        for _, c in tsutil.inamed, n, -1 do walk(c) end
+    end
+    walk(root)
+    if not okall then return nil end
+    return { var = var, node = vnode, param = pi, keys = keys, pw = pw or nil }
+end
+
 -- ★ BUILT-IN RECORDS (CART-1150, record types): the Lua builtins whose result is a TABLE of known shape, and the
 -- fields of it that are strings — the reference manual's own statement, declared here. `debug.getinfo(1, 'S').source`
 -- is the tools' bootstrap idiom: 179 of the remaining `:sub` receivers on this repo. A PROJECT record's fields need
@@ -1928,6 +2140,17 @@ return {
         if t ~= 'dot_index_expression' and t ~= 'method_index_expression' then return nil end
         local v = LV.value(nm:field('table')[1], src, 0, {})
         return v ~= LV.NIL and v or nil
+    end,
+    -- (CART-2158) an identifier ARGUMENT's module — LV.arg_module — and a function that fills a BASIS table from a parameter
+    arg_value = function (a, src, sm)
+        LV.sm = sm
+        return LV.arg_module(a, src)
+    end,
+    basis_of = function (defn, src, sm)
+        LV.sm = sm
+        local t = defn:type()
+        if t ~= 'function_declaration' and t ~= 'function_definition' then return nil end
+        return LV.basis(defn, src)
     end,
     fn_returns = function (defn, src, sm)
         LV.sm = sm

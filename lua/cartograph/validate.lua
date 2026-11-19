@@ -31,6 +31,7 @@ M.NODE_FIELDS = {
     unparsed = true, df = true, flow = true, data = true, ctype = true, ret = true,
     retclass = true, -- generic Class<T> return: arg index binding the return var
     retmod = true, retcall = true, -- what it returns where that is a module: a file, or the returning call's callee range (CART-1406)
+    basis = true, -- a BASIS table it fills from a parameter: { key, var, p, keys, pw } (CART-2158)
     flocal = true,   -- C/C++: file-local by linkage (static, a source-file macro), CART-1081
     vlocal = true,   -- a module VAR visible in its file only (lua `local`): never a cross-file use target, CART-1473
     clink = true,    -- C/C++: declared inside extern "C" (the C/C++ join bridge, CART-1079)
@@ -241,6 +242,7 @@ M.CALL_FIELDS = {
     cfree = true, -- a bare callee with NO binder in any enclosing scope: never a lexical local (CART-2128)
     cin = true, -- a bare callee bound in an INNER scope (block / function), not the file's outermost (CART-2146)
     rmod = true, rcall = true, -- the receiver's module: a file, or the callee range of the call producing it (CART-1406)
+    aval = true, -- argument index -> 'f:<module file>' | 'c:<callee range>' | 'p:<param index>': what it holds (CART-2158)
     crk = true, -- a dotted callee's ROOT binder key: matched against the def's drk (CART-1715)
     gp = true, -- the call runs only under a param predicate (±param index): effects discharge it per call site
                -- (CART-1567, registered by CART-0717)

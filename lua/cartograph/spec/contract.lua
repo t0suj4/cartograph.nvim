@@ -170,7 +170,7 @@ M.SLOTS = {
     import_bind_path = 'IMPORTS',
     -- (CART-1406) a member call's RECEIVER that is a module through a loader, and what a function RETURNS so: lua's
     -- `local A = require('x').load(); A.f()` — the extractor's rmod / rcall and retmod / retcall
-    receiver_value = 'IMPORTS', fn_returns = 'IMPORTS',
+    receiver_value = 'IMPORTS', fn_returns = 'IMPORTS', arg_value = 'IMPORTS', basis_of = 'IMPORTS',
     -- the IMPORTER's own facts, read once per file from its tree and passed to resolve_import as
     -- its 5th argument: java's is the file's source root (its path minus its declared package),
     -- which decides a class declared in several modules (CART-0675).

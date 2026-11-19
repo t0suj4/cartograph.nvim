@@ -3422,16 +3422,16 @@ end
 -- name-join guess (inferred) that landed elsewhere; never a binding's link. Rounds: a call this pass links may be the
 -- next chain's producing call. Members the module gains from OTHER files (the algebra's parts attach to core's M) are no
 -- fit and stay as they were.
-function M._resolve_loader(cv, node_index, exact, tail, addref)
-    local cget, cset = cv.get, cv.set
-    local byr, any = {}, false
+-- (the loader's chain readers over one call view — shared with the basis pass: the call at a callee range, the function
+-- a producing call runs, and the module a function returns)
+function M._loader_ctx(cv, node_index, exact, tail)
+    local cget = cv.get
+    local byr = {}
     for i = 1, cv.n do
         local a = cget(i, 'at')
         a = type(a) == 'table' and a[1] ~= nil and not a.start and a[1] or a
         if a then byr[cget(i, 'file') .. '\31' .. atr.sl(a) .. ':' .. atr.sc(a) .. ':' .. atr.el(a) .. ':' .. atr.ec(a)] = i end
-        if not any and (cget(i, 'rmod') or cget(i, 'rcall')) then any = true end
     end
-    if not any then return 0 end
     local modof_fn
     -- (the FUNCTION a producing call runs: through its own receiver's module where it has one — `require('x').load`'s
     -- module is x, whatever the name join said — else its link, where a binding made it; nil on a name guess)
@@ -3461,6 +3461,14 @@ function M._resolve_loader(cv, node_index, exact, tail, addref)
         if not nd then return nil end
         return nd.retmod or (nd.retcall and modof_call(nd.file, nd.retcall, depth, seen)) or nil
     end
+    return { modof_call = modof_call, modof_fn = modof_fn, fn_of = fn_of }
+end
+function M._resolve_loader(cv, node_index, exact, tail, addref)
+    local cget, cset = cv.get, cv.set
+    local any = false
+    for i = 1, cv.n do if cget(i, 'rmod') or cget(i, 'rcall') then any = true; break end end
+    if not any then return 0 end
+    local modof_call = M._loader_ctx(cv, node_index, exact, tail).modof_call
     local n = 0
     for _ = 1, 4 do
         local progress = false
@@ -3499,6 +3507,127 @@ function M._resolve_loader(cv, node_index, exact, tail, addref)
             end
         end
         if not progress then break end
+    end
+    return n
+end
+
+-- ★ A MEMBER CALL THROUGH A BASIS TABLE (CART-2158): algebra/derive.lua's `B.eq(x, y)`, B filled by
+-- `D.apply_to(M, which)` — `for _, k in ipairs(ALLOWED) do rawset(B, k, M[k]) end` — so B.eq is apply_to's argument's
+-- eq. The extractor records the basis on the function that fills it (n.basis: B's binder key, the parameter index, the
+-- names) and, per call, what each identifier argument holds where that is a module (c.aval: a module file, a producing
+-- call's callee range, or a parameter of the caller's own function). Here every call site of the filling function must
+-- agree on the module its argument holds — a parameter is substituted at its function's callers, depth-bounded — and a
+-- site that classifies to no module, or a disagreement, means no claim at all (the installer's rule: a table filled from
+-- two modules is neither's). The claim is HEDGED where any site reached the function by a name guess (inferred), a
+-- call the resolver refused names it as a candidate, or the function also writes into its parameter (`M[op] = D[op]`:
+-- a later fill may copy what an earlier one installed). Then `B.x` (its receiver root's binder is B's, x one of the
+-- names) is the module file's UNIQUE def of x: fills an unresolved call or corrects a name-join guess, never a
+-- binding's link. A member the module gains from another file (the algebra's installed parts) is no fit and stays.
+function M._resolve_basis(cv, node_index, exact, tail, addref)
+    local cget, cset = cv.get, cv.set
+    local fills = {}
+    for id, nd in pairs(node_index or {}) do if nd.basis then fills[#fills + 1] = id end end
+    if #fills == 0 then return 0 end
+    table.sort(fills)
+    local L = M._loader_ctx(cv, node_index, exact, tail)
+    local fnat = {} -- (file .. row -> the function defined there: a parameter's owner)
+    for id, nd in pairs(node_index) do
+        local row = type(id) == 'string' and id:match('@(%d+)$')
+        if nd.file and row and (nd.kind == 'function' or nd.kind == 'method') then
+            local k = nd.file .. '\31' .. row
+            fnat[k] = (fnat[k] == nil or fnat[k] == id) and id or false
+        end
+    end
+    local into, cand = {}, {} -- (function id -> the calls linked to it; the calls refused with it among their candidates)
+    for i = 1, cv.n do
+        local to = cget(i, 'to')
+        if to then local l = into[to]; if not l then l = {}; into[to] = l end; l[#l + 1] = i
+        else
+            local r = cget(i, 'refused')
+            for _, c in ipairs(type(r) == 'table' and r.cands or {}) do
+                local cid = type(c) == 'table' and c.id or c
+                if cid then cand[cid] = true end
+            end
+            -- (cands is a capped SAMPLE: a refusal over more candidates may hold the function unseen — by its name)
+            if type(r) == 'table' and r.n and r.cands and r.n > #r.cands and cget(i, 'callee') then cand['\1' .. cget(i, 'callee')] = true end
+        end
+    end
+    -- (the module call i's argument k holds: file, hedged | nil)
+    local function argmod(i, k, depth, seen)
+        local av = cget(i, 'aval')
+        local v = type(av) == 'table' and av[k]
+        if not v or depth > 4 then return nil end
+        local tag, rest = v:sub(1, 1), v:sub(3)
+        if tag == 'f' then return rest, false end
+        if tag == 'c' then
+            local m = L.modof_call(cget(i, 'file'), rest, 0, {})
+            return m, false
+        end
+        -- (a parameter of the function that declares it — the caller's own, or one around a closure it sits in — every
+        -- caller of THAT function must agree)
+        local pk, prow = rest:match('^(%d+):(%d+)$')
+        local fid = prow and fnat[cget(i, 'file') .. '\31' .. prow]
+        if not fid or seen[fid] then return nil end
+        seen[fid] = true
+        local fnd = node_index[fid]
+        local fshort = fnd and fnd.name and fnd.name:match('([%w_]+)$')
+        local mod, hedge = nil, cand[fid] or (fshort and cand['\1' .. fshort]) or false
+        local sites = into[fid] or {}
+        if #sites == 0 then return nil end
+        for _, j in ipairs(sites) do
+            local m, h = argmod(j, tonumber(pk), depth + 1, seen)
+            if not m or (mod and m ~= mod) then return nil end
+            mod = m
+            if h or cget(j, 'inferred') then hedge = true end
+        end
+        return mod, hedge
+    end
+    local n = 0
+    for _, fid in ipairs(fills) do
+        local nd = node_index[fid]
+        local b = nd.basis
+        local sites = into[fid] or {}
+        local short = nd.name and nd.name:match('([%w_]+)$')
+        local mod, hedge = nil, cand[fid] or (short and cand['\1' .. short]) or b.pw or false
+        for _, i in ipairs(sites) do
+            local m, h = argmod(i, b.p, 0, {})
+            if not m or (mod and m ~= mod) then mod = nil; break end
+            mod = m
+            if h or cget(i, 'inferred') then hedge = true end
+        end
+        if mod and #sites > 0 and b.key then
+            local names = {}
+            for _, k in ipairs(b.keys or {}) do names[k] = true end
+            local _, msp = elang_for(mod)
+            local mn = node_index[mod]
+            local T = msp and msp.module_table and mn and mn.mtab
+            for i = 1, cv.n do
+                local member = cget(i, 'callee')
+                local full = cget(i, 'full')
+                if cget(i, 'file') == nd.file and names[member] and cget(i, 'crk') == b.key
+                    and (full == b.var .. '.' .. member or full == b.var .. ':' .. member) then
+                    local cto = cget(i, 'to')
+                    if not cto or cget(i, 'inferred') then
+                        local fit, dup = fit_in_file(tail, exact, member, mod)
+                        if fit and not dup and fit.id ~= cto then
+                            local guess = hedge or (msp and msp.module_table and not (T and (fit.name == T .. '.' .. member or fit.name == T .. ':' .. member))) or nil
+                            cset(i, 'to', fit.id)
+                            cset(i, 'inferred', guess or nil)
+                            cset(i, 'refused', nil)
+                            cset(i, 'ext', nil)
+                            cset(i, 'prov', nil)
+                            local cfn = cget(i, 'fn')
+                            if cfn then
+                                local cline = cget(i, 'line')
+                                addref(cfn, fit.id, cget(i, 'at') or { start = { line = cline, char = 0 },
+                                    ['end'] = { line = cline, char = 0 } }, guess or nil)
+                            end
+                            n = n + 1
+                        end
+                    end
+                end
+            end
+        end
     end
     return n
 end
@@ -5734,6 +5863,9 @@ local RESOLVE_PASSES = {
     -- link the producing calls (module_alias: `require('x').load`; import_member / field_alias: a bound loader)
     { name = 'loader', run = function (x)
         return M._resolve_loader(x.cv, x.node_index, x.exact, x.tail, x.addref) end },
+    { name = 'basis', run = function (x)
+        return M._resolve_basis(x.cv, x.node_index, x.exact, x.tail, x.addref)
+    end },
     { name = 'chain_type', run = function (x)
         return resolve_chain_type(x.cv, x.exact, x.addref, x.node_index) end },
     { name = 'field_chain', run = function (x)
@@ -9953,6 +10085,12 @@ local MATCH_OPTS = { match_limit = 65536 }
                     local mv = M._modval(spec.fn_returns(defn, src, jvt_sm), spec, file, importable, root)
                     if mv then nodes[#nodes].retmod, nodes[#nodes].retcall = mv[1], mv[2] end
                 end
+                -- (a BASIS it fills from a parameter — `B.x` is that parameter's x, for x in a constant list: the binder key
+                -- of B, the parameter's index, the names, and whether it also writes into the parameter, CART-2158)
+                if spec.basis_of then
+                    local b = spec.basis_of(defn, src, jvt_sm)
+                    if b then nodes[#nodes].basis = { key = M._bind_key(b.var, b.node), var = b.var, p = b.param, keys = b.keys, pw = b.pw } end
+                end
                 lastFn[file] = nodes[#nodes]
                 if spec.merge_equations and fl then mergeFirst[nodes[#nodes]], mergeFlow[nodes[#nodes]] = defn, fl end
                 lastKey[file] = mkey
@@ -10922,6 +11060,7 @@ local MATCH_OPTS = { match_limit = 65536 }
                     local is_top = encl == nil
                     if spec.is_top then is_top = spec.is_top(calln, src) end
                     local args, argv = {}, {}
+                    local aval -- (CART-2158: argument index -> 'f:<module file>' | 'c:<callee range>' | 'p:<param index>')
                     if method then
                         args[1] = ''
                         argv[1] = { k = 'expr' }
@@ -11116,6 +11255,17 @@ local MATCH_OPTS = { match_limit = 65536 }
                                 -- joins it to no function by name but the def its binder declares, M._bound_value — CART-1598)
                                 local bnd, bate = M._bound_value(an, a)
                                 argv[#argv + 1] = { k = 'local', name = an, l = select(1, a:range()), bound = bnd, bate = bate, bd = M._binder(an, a) }
+                                if spec.arg_value then
+                                    local av = spec.arg_value(a, src, jvt_sm)
+                                    local s1
+                                    if av and av.own then s1 = 'f:' .. file
+                                    elseif av and av.param then s1 = 'p:' .. av.param .. ':' .. av.owner
+                                    elseif av then
+                                        local mv = M._modval(av, spec, file, importable, root)
+                                        s1 = mv and (mv[1] and ('f:' .. mv[1]) or ('c:' .. mv[2])) or nil
+                                    end
+                                    if s1 then aval = aval or {}; aval[#argv] = s1 end
+                                end
                             elseif t == 'function_definition' or t == 'lambda' then
                                 args[#args + 1] = ''
                                 local ar, ac = a:start()
@@ -11287,6 +11437,7 @@ local MATCH_OPTS = { match_limit = 65536 }
                         local mv = M._modval(spec.receiver_value(calln, src, jvt_sm), spec, file, importable, root)
                         if mv then c.rmod, c.rcall = mv[1], mv[2] end
                     end
+                    c.aval = aval
                     -- (a call that runs only under a param predicate: effects discharge it per call site, CART-1567)
                     if spec.guards and encl then c.gp = M._call_gp(calln, src, spec.guards, encl) end
                     calls[#calls + 1] = c
@@ -12666,7 +12817,7 @@ local function build_symtab(nodes)
             end
         end
         local stub = { id = n.id, kind = n.kind, file = n.file, name = n.name, order = n.order or (n.range and n.range.start and n.range.start.line), mtab = n.mtab, drk = n.drk,
-            ret = n.ret, retclass = n.retclass, retflow = n.retflow, cpath = n.cpath, nsp = n.nsp, retmod = n.retmod, retcall = n.retcall, abody = n.abody, incl = n.incl, clink = n.clink, flocal = n.flocal, arrow = n.arrow,
+            ret = n.ret, retclass = n.retclass, retflow = n.retflow, cpath = n.cpath, nsp = n.nsp, retmod = n.retmod, retcall = n.retcall, basis = n.basis, abody = n.abody, incl = n.incl, clink = n.clink, flocal = n.flocal, arrow = n.arrow,
             vfn = n.vfn, -- (the callback upgrade's target test in a language without bare method values, CART-1969)
             exported = n.exported, escapes = n.escapes, cbarg = n.cbarg,
             -- `override` rides along or the monkey-patch fence dies in the copy
