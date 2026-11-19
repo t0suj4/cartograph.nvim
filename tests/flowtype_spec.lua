@@ -1597,6 +1597,29 @@ test('flowtype (ts): a class getter\'s property read is its return value (CART-2
     eq('exact:g.ts::Snapper.snap@0', by['7:snap'])
     eq('exact:g.ts::Chain.plain@4', by['8:plain'])
 end)
+-- ★ AN INSTANCE OF A HOST CONSTRUCTOR (CART-2171): `new Proxy(…)`, `new Map()` — its prototype is unknown code's, so
+-- a member read on it makes no claim. It had answered none, as an instance of an empty class
+test('flowtype (ts): a member of a host constructor\'s instance is unknown, never none (CART-2171)', function ()
+    if not parser_available('typescript') then skip 'no typescript parser' end
+    local root = tree({ ['h.ts'] = table.concat({
+        'class K { m() { return 1 } }',
+        'const p = new Proxy(new K(), {})',
+        'p.m()',                                                   -- 2
+        'const d = new Map()',
+        'd.get(1)',                                                -- 4
+        'const k = new K()',
+        'k.m()',                                                   -- 6: a tree class's instance still answers
+        'k.zz()',                                                  -- 7: and its absent member is still none
+    }, '\n') })
+    store.ingest(ts.extract(root))
+    local by = {}
+    for _, p in ipairs(flowtype.of(store, { open = false }).probes) do by[p.line .. ':' .. p.member] = p.kind .. ':' .. table.concat(p.targets, ',') end
+    vim.fn.delete(root, 'rf')
+    eq('unknown:', by['2:m'])
+    eq('unknown:', by['4:get'])
+    eq('exact:h.ts::K.m@0', by['6:m'])
+    eq('none:', by['7:zz'])
+end)
 test('flowtype (ts): namespaces, re-exports, tsconfig paths and template substitutions reach the function', function ()
     if not parser_available('typescript') then skip 'no typescript parser' end
     local root = tree({

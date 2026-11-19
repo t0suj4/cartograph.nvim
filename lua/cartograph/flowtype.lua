@@ -7310,7 +7310,11 @@ local function build(store, opts)
         if p and top[p] then G7.LKP = G7.LKP or p; return true end -- (the field past CAP: an unknown answer's cause, CART-1877)
         if p then for x in each(p) do out[x] = out[x] or p end end -- (each target -> the field port it was read at)
         local t = false
-        for c in pairs(protos[o] or NOTHING) do t = targets(c, m, out, seen) or t end
+        for c in pairs(protos[o] or NOTHING) do
+            -- (a prototype that is UNKNOWN CODE'S value — `new Proxy(…)`, `new Map()`: an instance of a host constructor —
+            -- may hold any member: no claim, CART-2171. It had answered none, as an instance of an empty class)
+            if c == EXT then t = true else t = targets(c, m, out, seen) or t end
+        end
         return t
     end
     -- (does o — or its prototype chain — hold functions under a key the walk could not name, `t[k] = f`? A computed-key
