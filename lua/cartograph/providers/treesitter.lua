@@ -1653,14 +1653,14 @@ end
 -- ★ A CLASS-QUALIFIED CALL NAMES THAT CLASS'S METHOD (CART-2173). spec.dot_calls_are_methods admitted EVERY method
 -- of the called name for a `::` call, so `CpuFeatures::IsSupported(1)` — a class that only DECLARES it — resolved to
 -- s.cpp's SeekPath::IsSupported, the tree's one defined method of that name. Where the qualifier's last segment is a
--- class whose declaration the tree parsed (a type node), a method must be that class's or a base's (data.extends,
--- template arguments dropped). A qualifier the tree does not know as a class (a namespace, an outside or
--- template-parameter type) decides nothing.
+-- class whose declaration the tree parsed (a type node), a method must be THAT class's here; a base's is the class-chain
+-- pass's answer (resolve_super, prov `super` — through a templated base too since CART-2176). A qualifier the tree does
+-- not know as a class (a namespace, an outside or template-parameter type) decides nothing.
 M._QCLS = setmetatable({}, { __mode = 'k' }) -- (a field: the chunk is at Lua's 200 locals)
 function M._qclass_index(data)
     local nodes = data.nodes or {}
     local ix = M._QCLS[data]
-    if ix and ix.nn == #nodes and ix.ne == #(data.extends or {}) then return ix end
+    if ix and ix.nn == #nodes then return ix end
     local function last(s) return ((s:gsub('%b<>', '')):match('([^:]+)$')) end
     local classes = {}
     for _, n in ipairs(nodes) do
@@ -1672,14 +1672,7 @@ function M._qclass_index(data)
             local c = last(n.name); if c then classes[c] = true end
         end
     end
-    -- (each class's bases, template arguments dropped: `OrderedHashMap : OrderedHashTable<OrderedHashMap, 2>` — the
-    -- class-chain pass does not follow a templated base, so the inherited method is admitted here)
-    local supers, ext = {}, data.extends or {}
-    for _, e in ipairs(ext) do
-        local c, p = e.child and last(e.child), e.parent and last(e.parent)
-        if c and p then local l = supers[c]; if not l then l = {}; supers[c] = l end; l[#l + 1] = p end
-    end
-    ix = { nn = #nodes, ne = #ext, classes = classes, supers = supers }
+    ix = { nn = #nodes, classes = classes }
     M._QCLS[data] = ix
     return ix
 end
@@ -1693,16 +1686,7 @@ function M._qclass_fits(spec, name, n, ix)
     if not (Q and ix.classes[Q]) then return true end
     local cq = (n.name or ''):match('^(.*)::[^:]+$')
     local C = cq and (cq:gsub('%b<>', '')):match('([^:]+)$')
-    if not C or C == Q then return true end
-    local seen, stack = { [Q] = true }, { Q }
-    while #stack > 0 do
-        local x = table.remove(stack)
-        for _, p in ipairs(ix.supers[x] or {}) do
-            if p == C then return true end
-            if not seen[p] then seen[p] = true; stack[#stack + 1] = p end
-        end
-    end
-    return false
+    return not C or C == Q
 end
 function M._class_veto(target, qcls, file, data, spec)
     -- ★ A NESTED CLASS WRITTEN QUALIFIED (java `ImmutableOpenMap.Builder`, CART-1963): the target must live in the
@@ -2741,6 +2725,56 @@ end
 -- Upgrade still-refused `Head::method` calls in place (addref + inferred);
 -- returns how many resolved. `exact` and `addref` come from whichever pass
 -- calls this (extract or relink) so it reads the CURRENT full node set.
+-- ★ THE C++ CLASS CHAIN (CART-2176): a class-qualified call `[ns::]C[<T>]::m` whose method C does not define is looked
+-- up in C's BASES — every base, breadth first (`class Simulator : public DecoderVisitor, public SimulatorBase` is two
+-- rows, which build_super's single-parent map reads as a collision and drops), the nearest level that defines m
+-- deciding, uniquely or not at all (C++'s own rule: one found in two bases at one depth is ambiguous). The namespace
+-- and template arguments of the head are dropped (`Gfx::CEngine::GetInstancePointer`, `V<None>::Invalid`), and a
+-- templated base's methods are keyed with ITS parameters (`OrderedHashTable<D,N>::m`): looked up with every
+-- argument list dropped too (tmpl: that index). Same-named classes in different files share their parents' union.
+function M._cpp_chain(cfull, extends, exact, tmpl, clang)
+    local q, m = (cfull:gsub('%b<>', '')):match('^(.-)::([%w_~]+)$')
+    local head = q and q:match('([%w_]+)$')
+    if not head then return nil end
+    local par = M._CPPPAR and M._CPPPAR[extends]
+    if not par then
+        par = {}
+        for _, e in ipairs(extends or {}) do
+            if e.child and e.parent and e.child ~= e.parent and not e.ext then
+                local l = par[e.child]; if not l then l = {}; par[e.child] = l end
+                local dup = false
+                for _, x in ipairs(l) do if x == e.parent then dup = true; break end end
+                if not dup then l[#l + 1] = e.parent end
+            end
+        end
+        M._CPPPAR = M._CPPPAR or setmetatable({}, { __mode = 'k' })
+        M._CPPPAR[extends or {}] = par
+    end
+    if not par[head] then return nil end
+    local seen, level = { [head] = true }, { head }
+    for _ = 1, SUPER_STEP_LIMIT do
+        local nxt, fit, many = {}, nil, false
+        for _, c in ipairs(level) do
+            for _, p in ipairs(par[c] or {}) do
+                if not seen[p] then
+                    seen[p] = true
+                    nxt[#nxt + 1] = p
+                    local key = p .. '::' .. m
+                    for _, node in ipairs(exact[key] or tmpl()[key] or {}) do
+                        if elang_for(node.file) == clang then
+                            if fit and fit.id ~= node.id then many = true else fit = node end
+                        end
+                    end
+                end
+            end
+        end
+        if many then return nil end -- (defined in two bases at one depth: ambiguous, refuse)
+        if fit then return fit end
+        if #nxt == 0 then return nil end
+        level = nxt
+    end
+    return nil
+end
 local function resolve_super(cv, extends, exact, addref, node_index, edges)
     if not (extends and extends[1]) then return 0 end
     local super = build_super(extends)
@@ -2753,6 +2787,20 @@ local function resolve_super(cv, extends, exact, addref, node_index, edges)
     -- Head.java) and each hop is that declaring file's extends row. A head whose file cannot be named keeps the old
     -- simple-name answer
     local superAt, classfiles, bind_of
+    local tmplx -- (exact keyed with template argument lists dropped: `A<D,N>::m` -> `A::m`, built on first need, CART-2176)
+    local function tmplidx()
+        if not tmplx then
+            tmplx = {}
+            for k, l in pairs(exact) do
+                if k:find('<', 1, true) then
+                    local sk = k:gsub('%b<>', '')
+                    local t = tmplx[sk]; if not t then t = {}; tmplx[sk] = t end
+                    for _, nd in ipairs(l) do t[#t + 1] = nd end
+                end
+            end
+        end
+        return tmplx
+    end
     local function class_file(name, from)
         if not superAt then
             superAt, classfiles = {}, {}
@@ -2799,6 +2847,11 @@ local function resolve_super(cv, extends, exact, addref, node_index, edges)
                 head = fn and fn.name and fn.name:match('^(.+)[.:][%w_]+$') or nil
             end
             local _, cspec = elang_for(cget(i, 'file'))
+            local cxx
+            if cspec and cspec.def_namespace and cfull:find('::', 1, true) then
+                cxx = M._cpp_chain(cfull, extends, exact, tmplidx, elang_for(cget(i, 'file')))
+                head = nil -- (C++ answers through its own chain, CART-2176)
+            end
             local byfile = head and sep and cspec and cspec.class_by_package and edges
             local curfile = byfile and class_file(head, cget(i, 'file')) or nil
             -- (the file-aware path has its OWN rows — a same-named nested parent is in superAt, never in `super`)
@@ -2844,6 +2897,10 @@ local function resolve_super(cv, extends, exact, addref, node_index, edges)
                     end
                     cur, curfile = par, parfile
                 end
+                cxx = target
+            end
+            do
+                local target = cxx
                 if target then
                     cset(i, 'to', target.id)
                     cset(i, 'inferred', true)

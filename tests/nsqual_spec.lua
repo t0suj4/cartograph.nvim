@@ -159,6 +159,16 @@ test('c++: a class-qualified call admits only that class\'s or a base\'s method 
             'struct VgaBuf { void put_bitmap(int); };',
             'void VgaBuf::put_bitmap(int x) { }',
             'struct Vga { static VgaBuf* active_buf; };' }, '\n') .. '\n',
+        ['m.cpp'] = table.concat({
+            'template <class T> struct CSingleton { static T* GetInstancePointer(); };',
+            'template <class T> T* CSingleton<T>::GetInstancePointer() { return nullptr; }',
+            'namespace Gfx { struct CEngine : public CSingleton<CEngine> { }; }',
+            'struct DecoderVisitor { int Visit(); };',
+            'int DecoderVisitor::Visit() { return 0; }',
+            'struct SimulatorBase { static int redirection(); int Visit(); };',
+            'int SimulatorBase::redirection() { return 0; }',
+            'int SimulatorBase::Visit() { return 1; }',
+            'struct Simulator : public DecoderVisitor, public SimulatorBase { };' }, '\n') .. '\n',
         ['u.cpp'] = table.concat({
             'bool g1() { return CpuFeatures::IsSupported(1); }', -- 0: CpuFeatures only declares it
             'int g2() { return Derived::Make(2); }',             -- 1: Base's, through the inheritance row
@@ -167,12 +177,15 @@ test('c++: a class-qualified call admits only that class\'s or a base\'s method 
             'int g5() { return Derived::Make2(5); }',            -- 4: Derived's — no Make2 in its chain
             'int g6() { return Torn::IsSupported(6); }',          -- 5: Torn, known only by its method defs
             'int g7() { return OrderedHashMap::DeletedOffset(); }', -- 6: through a TEMPLATED base
-            'void g8() { Vga::active_buf->put_bitmap(8); }' }, '\n') .. '\n', -- 7: a member of Vga's, not Vga's method
+            'void g8() { Vga::active_buf->put_bitmap(8); }',      -- 7: a member of Vga's, not Vga's method
+            'void g9() { Gfx::CEngine::GetInstancePointer(); }',  -- 8: namespaced head, templated base
+            'int g10() { return Simulator::redirection(); }',    -- 9: the SECOND of two bases
+            'int g11() { return Simulator::Visit(); }' }, '\n') .. '\n', -- 10: in BOTH bases at one depth: ambiguous
     }
     for rel, text in pairs(files) do local fd = assert(io.open(root .. '/' .. rel, 'w')); fd:write(text); fd:close() end
     local function rows(d)
         local out = {}
-        for _, c in ipairs(d.calls) do if c.file == 'u.cpp' then out[c.line] = c.to or false end end
+        for _, c in ipairs(d.calls) do if c.file == 'u.cpp' then out[c.line] = c.to or false; out[-1 - c.line] = c.prov end end
         return out
     end
     local data = ts.extract(root); data.root = root
@@ -191,6 +204,13 @@ test('c++: a class-qualified call admits only that class\'s or a base\'s method 
         -- export-macro head did not parse, reaches its base OrderedHashTable's methods this way)
         eq('s.cpp::SeekPath::IsSupported@1', r[5], how .. ': a class known only by its method defs decides nothing')
         eq('h.cpp::OrderedHashTable<D,N>::DeletedOffset@1', r[6], how .. ': a templated base\'s method')
+        -- (both inherited answers come from the class-chain pass, a templated base included: CART-2176)
+        eq('super', r[-2], how .. ': Derived::Make is the class chain\'s')
+        eq('super', r[-7], how .. ': OrderedHashMap::DeletedOffset is the class chain\'s')
+        eq('m.cpp::CSingleton<T>::GetInstancePointer@1', r[8], how .. ': Gfx::CEngine reaches its templated base')
+        eq('super', r[-9], how .. ': through the class chain')
+        eq('m.cpp::SimulatorBase::redirection@6', r[9], how .. ': the second base of two')
+        eq(false, r[10], how .. ': a method two bases define at one depth is ambiguous')
         eq('h.cpp::VgaBuf::put_bitmap@4', r[7], how .. ': a call through Vga::active_buf is VgaBuf\'s')
     end
     vim.fn.delete(root, 'rf')
