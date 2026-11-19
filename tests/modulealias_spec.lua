@@ -406,6 +406,9 @@ test('module-alias: a member of a file\'s returned table literal is confirmed; a
         ['a.lua'] = 'local function fa2() return 1 end\nlocal function helper() return 2 end\nreturn { fa2 = fa2, go = helper, lit = function () return 3 end }\n',
         ['b.lua'] = 'local M = {}\nfunction M.fa2() return 9 end\nfunction M.helper() return 8 end\nreturn M\n',
         ['u.lua'] = "local A = require('a')\nlocal function u() return A.fa2(), A.lit(), A.helper() end\nreturn u\n",
+        -- (a key that RENAMES: `go` is a local function here, but the module exports `helper` under go)
+        ['c.lua'] = 'local function go() return 1 end\nlocal function helper() return 2 end\nreturn { go = helper, keep = go }\n',
+        ['v.lua'] = "local C = require('c')\nlocal function v() return C.go() end\nreturn v\n",
     }
     local by = {}
     for _, c in ipairs(data.calls) do if c.file == 'u.lua' and c.full then by[c.full] = c end end
@@ -413,4 +416,9 @@ test('module-alias: a member of a file\'s returned table literal is confirmed; a
     eq('a.lua::lit@2', by['A.lit'].to); eq(nil, by['A.lit'].inferred, 'a function literal under its key: confirmed')
     eq('a.lua::helper@1', by['A.helper'].to)
     eq(true, by['A.helper'].inferred, 'helper is exported only as `go`: A.helper stays the name\'s guess')
+    for _, c in ipairs(data.calls) do
+        if c.file == 'v.lua' and c.full == 'C.go' then
+            ok(c.to == nil or c.inferred, 'C.go is helper at run time: the local named go is no confirmed fit — ' .. tostring(c.to))
+        end
+    end
 end)
