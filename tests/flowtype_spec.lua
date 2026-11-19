@@ -1529,6 +1529,8 @@ test('flowtype (ts): Object.assign / Object.setPrototypeOf / bind are modelled, 
             'function g(this: any) { return this.k() }',            -- 11
             'const h = { k() { return 2 } }',
             'g.bind(h)()',
+            'class K { hi() { return 4 } }',
+            'Object.setPrototypeOf({}, K.prototype).hi()',          -- 15: only the prototype link names hi
             extra or '' }, '\n') })
         store.ingest(ts.extract(root))
         local by = {}
@@ -1540,6 +1542,7 @@ test('flowtype (ts): Object.assign / Object.setPrototypeOf / bind are modelled, 
     eq('exact:a.ts::Node2.describe@7', by['9:describe'], 'a Callable subclass instance reaches its own method')
     eq('exact:a.ts::m@10', by['10:m'], 'a field Object.assign copied in')
     eq('exact:a.ts::k@12', by['11:k'], 'bind passes its `this` to the function')
+    eq('exact:a.ts::K.hi@14', by['15:hi'], 'setPrototypeOf links the prototype')
     -- (the tree's OWN Object: its assign is a real call — of a function returning a fresh literal here)
     local own = run('var Object: any = { assign: function () { return {} }, setPrototypeOf: function (o: any) { return o } }')
     ok(own['10:m'] ~= 'exact:a.ts::m@10', 'the tree\'s own Object.assign is not the host\'s: ' .. tostring(own['10:m']))
