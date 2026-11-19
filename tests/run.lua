@@ -142,14 +142,27 @@ function _G.flake_dump(tag, state)
     return path
 end
 
--- load every spec — or only $SPEC (comma list of basenames: the
+-- load every spec — or only $SPEC (comma list of basenames WITHOUT .lua, e.g. foo_spec: the
 -- preflight's test-selection hook; the full suite still guards the push)
 local only
 do
     local sel = vim.env.SPEC
     if sel and sel ~= '' then
         only = {}
-        for n in sel:gmatch('[^,]+') do only[n] = true end
+        for n in sel:gmatch('[^,%s]+') do only[n] = true end
+    end
+end
+-- A SPEC NAME THAT MATCHES NO SPEC FILE FAILS THE RUN (CART-2210). It used to run nothing, print "0 passed, 0 failed,
+-- 0 skipped" and exit 0, which any exit-code check reads as a pass (`SPEC=zigvars` and `SPEC=x_spec.lua` both did).
+if only then
+    local have, miss = {}, {}
+    for _, f in ipairs(vim.fn.glob('tests/*_spec.lua', false, true)) do have[f:match('([^/]+)%.lua$')] = true end
+    for n in pairs(only) do if not have[n] then miss[#miss + 1] = n end end
+    if #miss > 0 then
+        table.sort(miss)
+        io.stderr:write(('SPEC names no spec file: %s (a name is the file\'s basename without .lua, e.g. foo_spec)\n')
+            :format(table.concat(miss, ', ')))
+        vim.cmd('cquit 2')
     end
 end
 -- COMMON SETUP, once for every unit this file loads (hoisted by cartograph: redundancy.lua, 247 copies removed)

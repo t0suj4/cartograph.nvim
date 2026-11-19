@@ -47,3 +47,21 @@ test('prun: a worker that prints NO summary (a load error) fails the run BY NAME
     local code2, _, err2 = prun(root2, 2)
     eq(1, code2); ok(err2:find('1 passed, 1 failed, 0 skipped', 1, true), err2)
 end)
+
+test('a SPEC name that matches no spec file FAILS the run, serial and parallel, by name (CART-2210)', function ()
+    local root = fixture { a_spec = "test('a1', function () end)\n" }
+    local function run(entry, spec, jobs)
+        local r = vim.system({ 'nvim', '--headless', '-u', 'NONE', '--noplugin', '-l', entry },
+            { cwd = root, text = true, env = { JOBS = jobs, SPEC = spec, TEST_TIMES_CACHE = root .. '/times-cache.tsv' } }):wait(120000)
+        return r.code, (r.stderr or '') .. (r.stdout or '')
+    end
+    -- serial: run.lua; the `.lua` suffix is the slip that used to read as "0 passed" and exit 0
+    local code, err = run(root .. '/tests/run.lua', 'a_spec.lua', '1')
+    eq(2, code, err); ok(err:find('SPEC names no spec file: a_spec.lua', 1, true), err)
+    -- parallel: prun.lua, one name matches and one does not
+    local code2, err2 = run(REPO .. '/tests/prun.lua', 'a_spec,nosuch_spec', '2')
+    eq(2, code2, err2); ok(err2:find('SPEC names no spec file: nosuch_spec', 1, true), err2)
+    -- the matching name alone still runs
+    local code3, err3 = run(REPO .. '/tests/prun.lua', 'a_spec', '2')
+    eq(0, code3, err3); ok(err3:find('1 passed, 0 failed, 0 skipped', 1, true), err3)
+end)

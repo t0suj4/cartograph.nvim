@@ -32,7 +32,14 @@ end
 local specs = {}
 for _, f in ipairs(vim.fn.glob('tests/*_spec.lua', false, true)) do
     local name = f:match('([^/]+)%.lua$')
-    if not only or only[name] then specs[#specs + 1] = name end
+    if not only or only[name] then specs[#specs + 1] = name; if only then only[name] = nil end end
+end
+-- a SPEC name that matched no spec file fails the run, as in run.lua (CART-2210)
+if only and next(only) then
+    local miss = vim.tbl_keys(only); table.sort(miss)
+    out(('SPEC names no spec file: %s (a name is the file\'s basename without .lua, e.g. foo_spec)\n')
+        :format(table.concat(miss, ', ')))
+    vim.cmd('cquit 2')
 end
 
 -- the measured cost per spec
