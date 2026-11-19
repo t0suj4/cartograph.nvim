@@ -130,6 +130,13 @@ test('go: an argument inside its own := declaration reads the outer binding, nev
         '\tg, err := prep(1)',
         '\t_ = err',
         '\treturn use(index) + g',           -- 20: the function itself, by its module binding
+        '}',
+        '',
+        'func wrap(f func([]int) int) func([]int) int { return f }',
+        '',
+        'func shadow() int {',
+        '\tindex := wrap(index)',             -- 26: inside its own declaration: the OUTER binding, func index
+        '\treturn index(nil)',
         '}' }, '\n') .. '\n')
     fd:close()
     local d = ts.extract(root)
@@ -141,5 +148,5 @@ test('go: an argument inside its own := declaration reads the outer binding, nev
         end
     end
     table.sort(lines)
-    eq({ 20 }, lines, 'only the real reference to func index links')
+    eq({ 20, 26 }, lines, 'only the real references to func index link — and one inside its own := declaration is the outer one')
 end)
