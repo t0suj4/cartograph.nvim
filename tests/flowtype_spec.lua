@@ -1450,6 +1450,63 @@ test('flowtype (ts): a global the tree only reads, an outside module and import(
     eq('set', by[13], 'a workspace package the tree holds is no unknown code')
     eq('set', by[14], 'nor is a relative import the tree does not hold')
 end)
+-- ★ A WORKSPACE PACKAGE RESOLVES THROUGH ITS OWN package.json (CART-2156): arktype imports its packages by bare name
+-- (`import { CastableBase } from "@ark/util"`, pnpm `workspace:*`) and the tree holds them, but resolve() read only relative
+-- specs and tsconfig `paths`, so every export reached its importers empty. Node's reading: `exports` maps a subpath (an
+-- exact key, else a one-`*` pattern) to the condition target the tree holds (`"ark-ts": "./index.ts"` beside a build
+-- output it does not); without `exports`, `main` / `module` or the package's index, and a subpath under the package
+test('flowtype (ts): a bare import of a workspace package the tree holds reaches its file', function ()
+    if not parser_available('typescript') then skip 'no typescript parser' end
+    local function pkg(dir, json, files)
+        local t = { [dir .. '/package.json'] = json }
+        for k, v in pairs(files) do t[dir .. '/' .. k] = v end
+        return t
+    end
+    local function cls(c, f) return 'class ' .. c .. ' { m() { return 1; } }\nexport function ' .. f .. '() { return new ' .. c .. '(); }\n' end
+    local files = {}
+    for _, t in ipairs({
+        pkg('pa', '{ "name": "@w/a", "main": "./out/index.js", "exports": { ".": { "ark-ts": "./index.ts", "default": "./out/index.js" }, "./internal/*.ts": { "ark-ts": "./*.ts", "default": "./out/*.js" }, "./*": "./other/*" } }',
+            { ['index.ts'] = cls('A1', 'a1'), ['deep.ts'] = cls('A2', 'a2'), ['other/internal/deep.ts'] = cls('A3', 'a2') }),
+        pkg('pb', '{ "name": "@w/b", "main": "./lib/main.ts" }', { ['lib/main.ts'] = cls('B1', 'b1'), ['index.ts'] = cls('B9', 'b1') }),
+        pkg('pc', '{ "name": "wc" }', { ['index.ts'] = cls('C1', 'c1'), ['sub.ts'] = cls('C2', 'c2') }),
+        pkg('pd', '{ "name": "@w/d", "exports": { ".": "./index.ts" } }', { ['index.ts'] = cls('D1', 'd1'), ['hidden.ts'] = cls('D2', 'd2') }),
+        pkg('pe', '{ "name": "@w/e", "exports": { "import": "./a.ts", "require": "./b.ts" } }', { ['a.ts'] = cls('E1', 'e1'), ['b.ts'] = cls('E2', 'e1') }),
+        pkg('pf', '{ "name": "@w/f", "exports": { "types": "./index.d.ts", "default": "./index.ts" } }', { ['index.ts'] = cls('F1', 'f1') }),
+        pkg('pg1', '{ "name": "@w/g" }', { ['index.ts'] = cls('G1', 'g1') }),
+        pkg('pg2', '{ "name": "@w/g" }', { ['index.ts'] = cls('G2', 'g1') }),
+        { ['app/use.ts'] = table.concat({
+            'import { a1 } from "@w/a";',
+            'import { a2 } from "@w/a/internal/deep.ts";',
+            'import { b1 } from "@w/b";',
+            'import { c1 } from "wc";',
+            'import { c2 } from "wc/sub";',
+            'import { d1 } from "@w/d";',
+            'import { d2 } from "@w/d/hidden";',
+            'import { e1 } from "@w/e";',
+            'import { f1 } from "@w/f";',
+            'import { g1 } from "@w/g";',
+            'a1().m(); a2().m(); b1().m(); c1().m(); c2().m(); d1().m(); d2().m(); e1().m(); f1().m(); g1().m();',
+        }, '\n') },
+    }) do for k, v in pairs(t) do files[k] = v end end
+    local root = tree(files)
+    store.ingest(ts.extract(root))
+    local by = {}
+    for _, p in ipairs(flowtype.of(store, { open = false }).probes) do
+        if p.member == 'm' and p.file == 'app/use.ts' then by[#by + 1] = p.kind .. ':' .. table.concat(p.targets, ',') end
+    end
+    vim.fn.delete(root, 'rf')
+    table.sort(by)
+    eq({
+        'exact:pa/deep.ts::A2.m@0', -- a subpath through a `*` pattern: the longest prefix of two that match
+        'exact:pa/index.ts::A1.m@0', -- ".": the condition target the tree holds, not the build output
+        'exact:pb/lib/main.ts::B1.m@0', -- no exports: main, before the package's index
+        'exact:pc/index.ts::C1.m@0', -- no exports, no main: the index
+        'exact:pc/sub.ts::C2.m@0', -- no exports: a subpath under the package
+        'exact:pd/index.ts::D1.m@0', -- exports as a plain string
+        'exact:pf/index.ts::F1.m@0', -- top-level conditions; the .d.ts the tree does not hold is no target
+        'none:', 'none:', 'none:', -- a subpath `exports` does not map, two held condition targets, a name two packages claim
+    }, by)
+end)
 test('flowtype (ts): namespaces, re-exports, tsconfig paths and template substitutions reach the function', function ()
     if not parser_available('typescript') then skip 'no typescript parser' end
     local root = tree({

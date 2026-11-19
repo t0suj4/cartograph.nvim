@@ -66,36 +66,13 @@ function M.walker(S, files)
         end
         return c
     end
-    local function resolve(from, spec)
-        local dir = from:match('^(.*)/[^/]+$') or ''
-        if not spec:match('^%.') then
-            local c = tsconfig_of(dir)
-            if not c then return nil end
-            for pat, outs in require('cartograph.flowtype').sorted(c.paths) do
-                local pre, post = pat:match('^(.-)%*(.*)$')
-                local star
-                if pre then
-                    if #spec >= #pre + #post and spec:sub(1, #pre) == pre and spec:sub(#spec - #post + 1) == post then
-                        star = spec:sub(#pre + 1, #spec - #post)
-                    end
-                elseif pat == spec then star = '' end
-                if star and type(outs) == 'table' then
-                    for _, o in ipairs(outs) do
-                        local hit = type(o) == 'string' and try(norm(c.base .. '/' .. o:gsub('%*', (star:gsub('%%', '%%%%')), 1)))
-                        if hit then return hit end
-                    end
-                end
-            end
-            return nil
-        end
-        return try(norm((dir ~= '' and (dir .. '/') or '') .. spec))
-    end
-    -- (the PACKAGE NAMES the tree holds — every package.json `name` in a directory above a walked file: a pnpm / yarn
-    -- workspace's `@ark/util` is the tree's own code, which `resolve` does not link yet, not unknown code — CART-2155)
-    local treepkgs
-    local function treepkg(spec)
-        if not treepkgs then
-            treepkgs = {}
+    -- (the PACKAGES the tree holds — every package.json in a directory above a walked file, by its `name`: a pnpm / yarn
+    -- workspace's `@ark/util` is the tree's own code, not unknown code (CART-2155). A name two package.json files claim
+    -- is held but resolves nowhere.)
+    local pkgs
+    local function pkgmap()
+        if not pkgs then
+            pkgs = {}
             local seen = {}
             for _, f in ipairs(files) do
                 local d = f:match('^(.*)/[^/]+$')
@@ -104,14 +81,96 @@ function M.walker(S, files)
                     local fd = type(S.root) == 'string' and io.open(S.root .. '/' .. d .. '/package.json', 'rb')
                     if fd then
                         local ok, j = pcall(vim.json.decode, fd:read('a')); fd:close()
-                        if ok and type(j) == 'table' and type(j.name) == 'string' then treepkgs[j.name] = true end
+                        if ok and type(j) == 'table' and type(j.name) == 'string' then
+                            pkgs[j.name] = pkgs[j.name] == nil and { dir = d, json = j } or false
+                        end
                     end
                     d = d:match('^(.*)/[^/]+$')
                 end
             end
         end
-        local name = spec:match('^(@[^/]+/[^/]+)') or spec:match('^([^/]+)')
-        return name and treepkgs[name] or false
+        return pkgs
+    end
+    local function pkgname(spec) return spec:match('^(@[^/]+/[^/]+)') or spec:match('^([^/]+)') end
+    local function treepkg(spec)
+        local name = pkgname(spec)
+        return name and pkgmap()[name] ~= nil or false
+    end
+    -- (a bare import of a package the tree holds, the way node resolves it from the package's own package.json
+    -- (CART-2156): with `exports`, only the subpath it maps — an exact key, else a one-`*` pattern — to the one file the
+    -- tree holds among its condition targets (`"ark-ts": "./index.ts"` beside a build output `"default": "./out/…js"`
+    -- the tree does not hold; two held files that differ answer nothing); without it, `main` / `module` or the
+    -- package's index for ".", the path under the package for a subpath)
+    local function workspace(spec)
+        local name = pkgname(spec)
+        local pk = name and pkgmap()[name]
+        if not pk then return nil end
+        local sub = '.' .. spec:sub(#name + 1)
+        local ex = pk.json.exports
+        local function held(rel) return try(norm(pk.dir .. '/' .. rel)) end
+        if ex == nil then
+            if sub == '.' then
+                for _, k in ipairs({ 'main', 'module' }) do
+                    local hit = type(pk.json[k]) == 'string' and held(pk.json[k])
+                    if hit then return hit end
+                end
+                return held('index')
+            end
+            return held(sub)
+        end
+        if type(ex) == 'string' or vim.islist(ex) then ex = { ['.'] = ex }
+        elseif type(ex) == 'table' then -- (a conditions object at the top is the "." entry: no key starts with '.')
+            local keyed = false
+            for k in pairs(ex) do if type(k) == 'string' and k:sub(1, 1) == '.' then keyed = true end end
+            if not keyed then ex = { ['.'] = ex } end
+        else return nil end
+        local val, star = ex[sub], nil
+        if val == nil then
+            for pat, v in require('cartograph.flowtype').sorted(ex) do
+                local pre, post = pat:match('^(.-)%*(.*)$')
+                if pre and #sub >= #pre + #post and sub:sub(1, #pre) == pre and sub:sub(#sub - #post + 1) == post then
+                    local s = sub:sub(#pre + 1, #sub - #post)
+                    if val == nil or #pre > #star.pre then val, star = v, { pre = pre, s = s } end
+                end
+            end
+        end
+        local hit, many = nil, false
+        local function leaf(v)
+            if type(v) == 'string' then
+                local h = held(star and v:gsub('%*', (star.s:gsub('%%', '%%%%'))) or v)
+                if h and hit and h ~= hit then many = true end
+                hit = hit or h
+            elseif type(v) == 'table' then
+                for _, x in pairs(v) do leaf(x) end
+            end
+        end
+        leaf(val)
+        return not many and hit or nil
+    end
+    local function resolve(from, spec)
+        local dir = from:match('^(.*)/[^/]+$') or ''
+        if not spec:match('^%.') then
+            local c = tsconfig_of(dir)
+            if c then
+                for pat, outs in require('cartograph.flowtype').sorted(c.paths) do
+                    local pre, post = pat:match('^(.-)%*(.*)$')
+                    local star
+                    if pre then
+                        if #spec >= #pre + #post and spec:sub(1, #pre) == pre and spec:sub(#spec - #post + 1) == post then
+                            star = spec:sub(#pre + 1, #spec - #post)
+                        end
+                    elseif pat == spec then star = '' end
+                    if star and type(outs) == 'table' then
+                        for _, o in ipairs(outs) do
+                            local hit = type(o) == 'string' and try(norm(c.base .. '/' .. o:gsub('%*', (star:gsub('%%', '%%%%')), 1)))
+                            if hit then return hit end
+                        end
+                    end
+                end
+            end
+            return workspace(spec)
+        end
+        return try(norm((dir ~= '' and (dir .. '/') or '') .. spec))
     end
     local modobj = {}
     local stars = {} -- { module object, source module object }: `export * from './x'`, linked once every file is walked
