@@ -138,3 +138,60 @@ test('ns_fits: the qualifier is the def\'s namespace or a `::`-boundary suffix o
     ok(ts._global_q('::seek') and not ts._global_q('::A::m') and not ts._global_q('A::m') and not ts._global_q('seek'),
         'only an EMPTY qualifier is global')
 end)
+
+-- ★ A CLASS-QUALIFIED CALL NAMES THAT CLASS'S METHOD (CART-2173): `CpuFeatures::IsSupported(1)`, a class that only
+-- declares it, resolved to s.cpp's SeekPath::IsSupported — every method of the name was admitted for a `::` call.
+-- A base class's method still answers through the inheritance row (`Derived::Make` -> Base::Make), and a qualifier the
+-- tree does not know as a class decides nothing. Inline and relink (the parallel parent / refresh) alike
+test('c++: a class-qualified call admits only that class\'s or a base\'s method (CART-2173)', function ()
+    if not parser_available('cpp') then skip 'no cpp parser' end
+    local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
+    local files = {
+        ['a.cpp'] = 'class CpuFeatures { public: static bool IsSupported(int f); };\n',
+        ['s.cpp'] = 'struct SeekPath { int IsSupported(int); };\nint SeekPath::IsSupported(int x) { return x; }\n',
+        ['b.cpp'] = 'struct Base { static int Make(int); };\nint Base::Make(int x) { return x; }\nstruct Derived : public Base { };\n',
+        ['o.cpp'] = 'struct Other { static int Make2(int); };\nint Other::Make2(int x) { return x; }\n',
+        ['t.cpp'] = 'int Torn::run(int x) { return x; }\n', -- (a class known only by its methods: its declaration elsewhere)
+        ['h.cpp'] = table.concat({
+            'template <class D, int N> struct OrderedHashTable { static int DeletedOffset(); };',
+            'template <class D, int N> int OrderedHashTable<D, N>::DeletedOffset() { return N; }',
+            'struct OrderedHashMap : public OrderedHashTable<OrderedHashMap, 2> { };',
+            'struct VgaBuf { void put_bitmap(int); };',
+            'void VgaBuf::put_bitmap(int x) { }',
+            'struct Vga { static VgaBuf* active_buf; };' }, '\n') .. '\n',
+        ['u.cpp'] = table.concat({
+            'bool g1() { return CpuFeatures::IsSupported(1); }', -- 0: CpuFeatures only declares it
+            'int g2() { return Derived::Make(2); }',             -- 1: Base's, through the inheritance row
+            'int g3() { return Outside::Make(3); }',             -- 2: no class the tree knows: unchanged
+            'int g4() { return SeekPath::IsSupported(4); }',     -- 3: its own class
+            'int g5() { return Derived::Make2(5); }',            -- 4: Derived's — no Make2 in its chain
+            'int g6() { return Torn::IsSupported(6); }',          -- 5: Torn, known only by its method defs
+            'int g7() { return OrderedHashMap::DeletedOffset(); }', -- 6: through a TEMPLATED base
+            'void g8() { Vga::active_buf->put_bitmap(8); }' }, '\n') .. '\n', -- 7: a member of Vga's, not Vga's method
+    }
+    for rel, text in pairs(files) do local fd = assert(io.open(root .. '/' .. rel, 'w')); fd:write(text); fd:close() end
+    local function rows(d)
+        local out = {}
+        for _, c in ipairs(d.calls) do if c.file == 'u.cpp' then out[c.line] = c.to or false end end
+        return out
+    end
+    local data = ts.extract(root); data.root = root
+    for _, how in ipairs({ 'extract', 'relink' }) do
+        if how == 'relink' then
+            for _, c in ipairs(data.calls) do c.to, c.prov, c.refused, c.inferred = nil, nil, nil, nil end
+            ts.relink(data)
+        end
+        local r = rows(data)
+        eq(false, r[0], how .. ': CpuFeatures::IsSupported reaches no other class\'s method')
+        eq('b.cpp::Base::Make@1', r[1], how .. ': Derived::Make is Base\'s')
+        eq('b.cpp::Base::Make@1', r[2], how .. ': an unknown qualifier decides nothing')
+        eq('s.cpp::SeekPath::IsSupported@1', r[3], how .. ': SeekPath::IsSupported is its own')
+        eq(false, r[4], how .. ': Derived::Make2 reaches no unrelated Other::Make2')
+        -- (Torn's declaration is not in the tree, so its bases are unknown: no claim — v8's OrderedHashMap, whose
+        -- export-macro head did not parse, reaches its base OrderedHashTable's methods this way)
+        eq('s.cpp::SeekPath::IsSupported@1', r[5], how .. ': a class known only by its method defs decides nothing')
+        eq('h.cpp::OrderedHashTable<D,N>::DeletedOffset@1', r[6], how .. ': a templated base\'s method')
+        eq('h.cpp::VgaBuf::put_bitmap@4', r[7], how .. ': a call through Vga::active_buf is VgaBuf\'s')
+    end
+    vim.fn.delete(root, 'rf')
+end)

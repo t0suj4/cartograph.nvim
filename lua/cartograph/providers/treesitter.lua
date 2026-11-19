@@ -1650,6 +1650,60 @@ function M._ns_fits(spec, name, n)
     if q == '' then return nsp == '' end
     return nsp == q or (#nsp > #q + 2 and nsp:sub(-(#q + 2)) == '::' .. q)
 end
+-- ★ A CLASS-QUALIFIED CALL NAMES THAT CLASS'S METHOD (CART-2173). spec.dot_calls_are_methods admitted EVERY method
+-- of the called name for a `::` call, so `CpuFeatures::IsSupported(1)` — a class that only DECLARES it — resolved to
+-- s.cpp's SeekPath::IsSupported, the tree's one defined method of that name. Where the qualifier's last segment is a
+-- class whose declaration the tree parsed (a type node), a method must be that class's or a base's (data.extends,
+-- template arguments dropped). A qualifier the tree does not know as a class (a namespace, an outside or
+-- template-parameter type) decides nothing.
+M._QCLS = setmetatable({}, { __mode = 'k' }) -- (a field: the chunk is at Lua's 200 locals)
+function M._qclass_index(data)
+    local nodes = data.nodes or {}
+    local ix = M._QCLS[data]
+    if ix and ix.nn == #nodes and ix.ne == #(data.extends or {}) then return ix end
+    local function last(s) return ((s:gsub('%b<>', '')):match('([^:]+)$')) end
+    local classes = {}
+    for _, n in ipairs(nodes) do
+        -- (a class whose DECLARATION parsed — a type node — has trustworthy bases: none recorded means none. One known
+        -- only by its out-of-line methods (`OrderedHashMap::Allocate` in a .cc, its export-macro head unparsed) has
+        -- bases the tree cannot see, so it decides nothing: v8's OrderedHashMap::NumberOfElementsOffset is its base
+        -- OrderedHashTable's)
+        if n.kind == 'var' and type(n.id) == 'string' and n.id:find('::type:', 1, true) and n.name then
+            local c = last(n.name); if c then classes[c] = true end
+        end
+    end
+    -- (each class's bases, template arguments dropped: `OrderedHashMap : OrderedHashTable<OrderedHashMap, 2>` — the
+    -- class-chain pass does not follow a templated base, so the inherited method is admitted here)
+    local supers, ext = {}, data.extends or {}
+    for _, e in ipairs(ext) do
+        local c, p = e.child and last(e.child), e.parent and last(e.parent)
+        if c and p then local l = supers[c]; if not l then l = {}; supers[c] = l end; l[#l + 1] = p end
+    end
+    ix = { nn = #nodes, ne = #ext, classes = classes, supers = supers }
+    M._QCLS[data] = ix
+    return ix
+end
+function M._qclass_fits(spec, name, n, ix)
+    if not (spec and spec.def_namespace and n.kind == 'method' and type(name) == 'string') then return true end
+    -- (only `Q::m` itself: `Vga::active_buf->put_bitmap()` and `NodeProperties::GetType(t).AsWasm` call through a
+    -- MEMBER of Q's — the method is the member's class's, not Q's)
+    local q, m = name:match('^(.*)::([^:]+)$')
+    if not q or q == '' or not m:match('^[%w_~]+$') then return true end
+    local Q = (q:gsub('%b<>', '')):match('([^:]+)$')
+    if not (Q and ix.classes[Q]) then return true end
+    local cq = (n.name or ''):match('^(.*)::[^:]+$')
+    local C = cq and (cq:gsub('%b<>', '')):match('([^:]+)$')
+    if not C or C == Q then return true end
+    local seen, stack = { [Q] = true }, { Q }
+    while #stack > 0 do
+        local x = table.remove(stack)
+        for _, p in ipairs(ix.supers[x] or {}) do
+            if p == C then return true end
+            if not seen[p] then seen[p] = true; stack[#stack + 1] = p end
+        end
+    end
+    return false
+end
 function M._class_veto(target, qcls, file, data, spec)
     -- ★ A NESTED CLASS WRITTEN QUALIFIED (java `ImmutableOpenMap.Builder`, CART-1963): the target must live in the
     -- outer class's file — the same-file tier had landed it on the CALLER's own nested Builder
@@ -12282,6 +12336,9 @@ local MATCH_OPTS = { match_limit = 65536 }
                 if dotted then
                     fits = not (spec and spec.dot_calls_are_methods)
                         or (n.kind == 'method' and not M._global_q(name)) or M._ns_fits(spec, name, n)
+                    -- (a class-qualified call: that class's method or a base's, CART-2173)
+                    if fits and n.kind == 'method' and spec and spec.dot_calls_are_methods
+                        and not M._qclass_fits(spec, name, n, M._qclass_index(data)) then fits = false end
                     -- WoW addons: a qualified/method name's receiver is
                     -- the addon's OWN object (its vendored Ace copy) —
                     -- qualified names stay scope-local too. Single-scope
@@ -13395,6 +13452,9 @@ function M._relink(data, touched, opts)
                 if dotted then
                     fits = not (spec and spec.dot_calls_are_methods)
                         or (n.kind == 'method' and not M._global_q(name)) or M._ns_fits(spec, name, n)
+                    -- (a class-qualified call: that class's method or a base's, CART-2173)
+                    if fits and n.kind == 'method' and spec and spec.dot_calls_are_methods
+                        and not M._qclass_fits(spec, name, n, M._qclass_index(data)) then fits = false end
                     -- WoW addons: a qualified/method name's receiver is
                     -- the addon's OWN object (its vendored Ace copy) —
                     -- qualified names stay scope-local too. Single-scope
