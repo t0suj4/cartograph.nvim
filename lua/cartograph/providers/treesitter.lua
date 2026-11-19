@@ -11620,7 +11620,7 @@ local MATCH_OPTS = { match_limit = 65536 }
         if not okp then
             no_parser[clang] = true
             nodes[#nodes + 1] = { id = file, name = file, kind = 'module',
-                file = file, unparsed = true, order = -1,
+                file = file, unparsed = true, noparser = clang, order = -1,
                 range = { start = { line = 0, char = 0 }, ['end'] = { line = 0, char = 0 } } }
             cunparsed[#cunparsed + 1] = file
             return
@@ -11768,7 +11768,17 @@ local MATCH_OPTS = { match_limit = 65536 }
                 return true
             end
             if not parse_into() then
+                -- ★ NO PARSER IS A FRONTIER, NOT AN ABSENCE (CART-2131). A host whose runtimepath lacks a grammar (an
+                -- isolated XDG_DATA_HOME / NVIM_APPNAME drops every non-bundled parser) used to skip the file here: no
+                -- module node, so the graph and every envelope read complete while whole languages were missing —
+                -- 1,590 -> 1,414 files on this repo, dead-function 153 -> 21, said nowhere. It lands as the opaque
+                -- frontier a missing container grammar already gets: visible, stamped, unparsed, naming its language
                 no_parser[lang] = true
+                stamp(file)
+                nodes[#nodes + 1] = { id = file, name = file, kind = 'module', file = file, unparsed = true,
+                    noparser = lang or '?', order = -1,
+                    range = { start = { line = 0, char = 0 }, ['end'] = { line = 0, char = 0 } } }
+                cunparsed[#cunparsed + 1] = file
                 goto next_file
             end
             -- ★★ SOURCE REPAIR, ITERATED (CART-0439). A spec may declare a shape its

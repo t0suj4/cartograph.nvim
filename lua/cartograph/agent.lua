@@ -337,15 +337,20 @@ M.POSITIONS = { line = 1, col = 1, unit = 'char' }
 local function build_graph(store)
     local d = store.data or {}
     local files, unparsed, unparsed_files = 0, 0, {}
+    local nop = {} -- (CART-2131: language -> files left unparsed because the host has no parser for it)
     for _, n in ipairs(d.nodes or {}) do
         if n.kind == 'module' then
             files = files + 1
             if n.unparsed then
                 unparsed = unparsed + 1
                 if #unparsed_files < 8 then unparsed_files[#unparsed_files + 1] = n.file end
+                if n.noparser then nop[n.noparser] = (nop[n.noparser] or 0) + 1 end
             end
         end
     end
+    local no_parser = {}
+    for l, k in pairs(nop) do no_parser[#no_parser + 1] = { lang = l, files = k } end
+    table.sort(no_parser, function (a, b) if a.files ~= b.files then return a.files > b.files end return a.lang < b.lang end)
     -- CALL OUTCOMES — the frontier, in the only terms that matter to a caller:
     -- how much of the call graph is a resolution, how much a refusal, how much
     -- left the graph. An agent reading "0 callers" needs this beside it.
@@ -393,8 +398,9 @@ local function build_graph(store)
         counts = { nodes = #(d.nodes or {}), edges = #(d.edges or {}),
             calls = #(d.calls or {}), files = files },
         -- THE FRONTIER: what was NOT looked at, stated positively
+        -- (no_parser: the languages whose files are unparsed because THIS HOST has no parser for them, CART-2131)
         frontier = { unparsed_files = unparsed, examples = unparsed_files, calls = calls,
-            unclaimed_files = ufiles, unclaimed = ulist },
+            unclaimed_files = ufiles, unclaimed = ulist, no_parser = no_parser },
     }
 end
 
@@ -950,6 +956,27 @@ local function v_graph_info(store)
                 pd.name ~= NUL and ('the profile ' .. tostring(pd.name)) or 'NO profile', #pd.below, #pd.below == 1 and 'y' or 'ies',
                 table.concat(pl, ', '), table.concat(parts, ', ')),
             evidence = { profile = pd.name, below = pd.below } }
+    end
+    -- ★ A LANGUAGE THIS HOST CANNOT PARSE (CART-2131): its files are in the graph as unparsed frontier modules, so every
+    -- count, lint and absence answer is about the REST of the tree. An isolated host (XDG_DATA_HOME / NVIM_APPNAME
+    -- redirected) loses every non-bundled parser; said here, with the files it costs
+    do
+        local by, total = {}, 0
+        for _, n in ipairs(store.data and store.data.nodes or {}) do
+            if n.kind == 'module' and n.unparsed and n.noparser then by[n.noparser] = (by[n.noparser] or 0) + 1; total = total + 1 end
+        end
+        if total > 0 then
+            local parts = {}
+            for l, k in pairs(by) do parts[#parts + 1] = { l = l, k = k } end
+            table.sort(parts, function (a, b) if a.k ~= b.k then return a.k > b.k end return a.l < b.l end)
+            local txt = {}
+            for _, x in ipairs(parts) do txt[#txt + 1] = ('%s (%d file%s)'):format(x.l, x.k, x.k == 1 and '' or 's') end
+            notes = notes or {}
+            notes[#notes + 1] = { kind = 'no-parser', premise = 'parsers',
+                why = ('no tree-sitter parser for %s on this host: %d file(s) are in the graph UNPARSED — no functions, calls or uses from them, so counts, lints and absence answers cover the rest of the tree only. Install the parser(s), or run with the runtimepath that has them'):format(
+                    table.concat(txt, ', '), total),
+                evidence = { files = total, languages = by } }
+        end
     end
     -- ★ HOW CURRENT THE GRAPH IS, PER FILE (CART-1884): `graph.revision` / `graph.drift` speak about COMMITS; an edit
     -- not committed moves no commit. Every file the graph stamped is checked against the disk NOW — graph_info only,

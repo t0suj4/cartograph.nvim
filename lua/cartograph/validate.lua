@@ -29,6 +29,7 @@ M.NODE_FIELDS = {
     params = true, locals = true, arrow = true, vfn = true, torn = true, decl = true, macro = true, cbarg = true,
     variadic = true, -- a varargs def: params are the fixed prefix (CART-0676)
     unparsed = true, df = true, flow = true, data = true, ctype = true, ret = true,
+    noparser = true, -- an unparsed module whose language has NO PARSER on the host: the language (CART-2131)
     retclass = true, -- generic Class<T> return: arg index binding the return var
     retmod = true, retcall = true, -- what it returns where that is a module: a file, or the returning call's callee range (CART-1406)
     basis = true, -- a BASIS table it fills from a parameter: { key, var, p, keys } (CART-2158)
