@@ -105,8 +105,9 @@ function M.model(src, spec)
 
     --- the NEAREST binder of `ident` at `from`, and whether its scope is the file's OUTERMOST one -> b, top | nil (no
     --- binder: a global). A use inside its binder's own declaration — lua's `local x = x or {}` — reads the outer one
-    --- (CART-1602's rule, as _bound_value applies it)
-    function sm.binder(ident, from)
+    --- (CART-1602's rule, as _bound_value applies it). own: that declaration's own binder instead — the name an import
+    --- binds, asked at its require (CART-2157)
+    function sm.binder(ident, from, own)
         local fromrow = select(1, from:range())
         local ub = select(3, from:start())
         local n = from
@@ -114,7 +115,7 @@ function M.model(src, spec)
         local r = n and scope_rec(n, spec[n:type()])
         while r do
             local b = symtab(r.node, r.entry)[ident]
-            if b and (b.row == nil or b.row <= fromrow) and not (b.ab and b.abe and ub >= b.ab and ub < b.abe) then
+            if b and (b.row == nil or b.row <= fromrow) and (own or not (b.ab and b.abe and ub >= b.ab and ub < b.abe)) then
                 return b, not r.up, r.node
             end
             r = r.up

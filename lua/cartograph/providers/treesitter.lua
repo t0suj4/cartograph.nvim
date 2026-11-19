@@ -1315,6 +1315,15 @@ function M._root_key(x)
     if not b then return 'g' end
     return ('%s@%d:%s'):format(tostring(b.kind), sn and select(1, sn:start()) or -1, tostring(b.row))
 end
+--- the binder key (M._root_key's) of the NAME a statement binds, asked at a node inside that statement — `A` in
+--- `local A = require('x')` is this declaration's own A, `A = require('x')` the A in scope there (CART-2157) | nil (no
+--- scope model)
+function M._bind_key(name, n)
+    if not jvt_sm or not n then return nil end
+    local b, _, sn = jvt_sm.binder(name, n, true)
+    if not b then return 'g' end
+    return ('%s@%d:%s'):format(tostring(b.kind), sn and select(1, sn:start()) or -1, tostring(b.row))
+end
 --- does an identifier ARGUMENT with binder `bd` (argv's, M._binder) name the function `n`? (CART-1715 / 1733: the cbarg
 --- pre-scans marked the globally-unique function of the argument's NAME — tools/erldistill.lua's own `local release`
 --- marked transport.lua's `release`, and the mark depended on which pass saw it.) No scope model / no binder (a global):
@@ -3227,12 +3236,22 @@ local function resolve_module_alias(cv, edges, exact, tail, addref, node_index, 
         if n.unparsed and n.file then unread[n.file] = true end
     end
     local amap = {} -- file -> { alias -> module-file }, from require binds
+    -- (file -> alias -> binder key -> module-file | false: where the language has a scope model the alias belongs to the
+    -- BINDER its import bound (edge.bk), and a call reaches it only through that binder (its receiver root's crk) — a
+    -- function-local `A` or a parameter `A` is not the file's `local A = require('x')`; two imports into one binder that
+    -- disagree are no alias, CART-2157)
+    local kmap = {}
     -- (INLINE requires, CART-1113: `require('m').f(…)` names its module at the call site — require_index)
     local inl = require_index(edges)
     for _, e in ipairs(edges or {}) do
         if e.kind == 'import' and e.bind and e.from and e.to then
             local m = amap[e.from]; if not m then m = {}; amap[e.from] = m end
             m[e.bind] = e.to
+            if e.bk then
+                local km = kmap[e.from]; if not km then km = {}; kmap[e.from] = km end
+                local kb = km[e.bind]; if not kb then kb = {}; km[e.bind] = kb end
+                if kb[e.bk] == nil then kb[e.bk] = e.to elseif kb[e.bk] ~= e.to then kb[e.bk] = false end
+            end
         end
     end
     if not next(amap) and not next(inl) then return 0 end
@@ -3273,6 +3292,8 @@ local function resolve_module_alias(cv, edges, exact, tail, addref, node_index, 
                 recv, member = crecv, ccallee
             end
             local mod = recv and amap[cfile] and amap[cfile][recv]
+            local crk = recv and cget(i, 'crk')
+            if crk and kmap[cfile] and kmap[cfile][recv] then mod = kmap[cfile][recv][crk] or nil end
             if not recv and cfull and inl[cfile] then
                 local m2 = cfull:match('^require%s*%(?%s*[\'"][^\'"]+[\'"]%s*%)?%.([%w_]+)$')
                 if m2 then member, mod = m2, required_module(inl, cfile, cfull, cget(i, 'at')) end
@@ -11171,12 +11192,14 @@ local MATCH_OPTS = { match_limit = 65536 }
                         local target = p1
                             and spec.resolve_import(p1, importable, file, root)
                         if target and target ~= file then
+                            local ibind = spec.import_bind and spec.import_bind(calln, src) or nil
                             local pt = calln:parent()
                             local ptt = pt and pt:type() or ''
                             edges[#edges + 1] = { from = file, to = target, kind = 'import',
                                 at = { pos_of(arg1n or calln) }, -- the path argument (CART-1122)
-                                bind = spec.import_bind
-                                    and spec.import_bind(calln, src) or nil,
+                                bind = ibind,
+                                -- (the binder the bound name has there: an alias reaches only calls through THAT binder, CART-2157)
+                                bk = ibind and M._bind_key(ibind, calln) or nil,
                                 sideeffect = (ptt == 'chunk' or ptt == 'block'
                                     or ptt:find('expression_statement')) and true or nil }
                         end

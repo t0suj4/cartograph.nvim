@@ -123,13 +123,13 @@ test('lua: a loader claim needs every binding and every return to agree, an unsh
     for k in pairs(cases) do
         eq(k == 'control' and CORE or 'refused:ambiguous', got[k], k .. ': ' .. vim.inspect(got))
     end
-    -- (a link a BINDING made is never overridden: module_alias's file-level `A = require('other')` wins over the
-    -- function-local loader binding of the same name — its map is file-flat, CART-1406's note)
+    -- (a function-local loader binding is its own: the file-level `A = require('other')` alias belongs to the file's A
+    -- binder — module_alias's map was file-flat and linked this call to other.lua until CART-2157)
     local root2 = tree(with({ ['c_flat.lua'] = "local A = require('other')\n"
         .. "local function f(x) local A = require('alg').load(); return A.eq(x, x) end\nreturn { A, f }\n" }))
     local seen
     for _, c in ipairs(ts.extract(root2).calls) do
-        if c.file == 'c_flat.lua' and c.callee == 'eq' then seen = true; eq('other.lua::M.eq@1', c.to, 'the binding\'s link stays'); eq('module_alias', c.prov) end
+        if c.file == 'c_flat.lua' and c.callee == 'eq' then seen = true; eq(CORE, c.to, 'f\'s own A'); eq('loader', c.prov) end
     end
     ok(seen, 'the call is in the graph')
     vim.fn.delete(root2, 'rf')

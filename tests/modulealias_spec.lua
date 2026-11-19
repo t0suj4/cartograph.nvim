@@ -261,3 +261,45 @@ test('binding: a BARREL re-export still resolves through the binding', function 
     ok(c, 'the call was recorded')
     eq(real, c.to)   -- through the barrel, not refused
 end)
+
+-- ── THE ALIAS BELONGS TO ITS BINDER (CART-2157) ─────────────────────────────
+-- The alias map was FILE-FLAT: `local A = require('a')` at file level made every `A.go()` in the file a's, a parameter `A`
+-- and a function-local `local A = require('b')` included (CART-1406's c_flat pin: linked to the wrong module, unhedged),
+-- and a binder two requires fill took the last one's. An import edge now records the binder of the name it binds (bk),
+-- and a call reaches the alias only through that binder (its receiver root's crk).
+test('module-alias: a call reaches an import alias only through the binder the import bound', function ()
+    if not ready() then return skip 'no lua parser' end
+    local data = extract_dir {
+        ['a.lua'] = 'local M = {}\nfunction M.go() return 1 end\nreturn M\n',
+        ['b.lua'] = 'local M = {}\nfunction M.go() return 2 end\nreturn M\n',
+        ['u.lua'] = table.concat({
+            "local A = require('a')",
+            'local function f1() return A.go() end',                           -- 1: the file's A
+            'local function f2(A) return A.go() end',                          -- 2: a parameter A
+            "local function f3() local A = require('b'); return A.go() end",   -- 3: its own A
+            'local function f4() local A = {}; return A.go() end',             -- 4: a local A no import bound
+            'local B',
+            "local function init() B = require('b') end",
+            'local function f7() return B.go() end',                           -- 7: an assignment into the file's B
+            "local C = require('a')",
+            "C = require('b')",
+            'local function f10() return C.go() end',                          -- 10: one binder, two modules
+            'return { f1, f2, f3, f4, init, f7, f10 }' }, '\n') .. '\n',
+        ['g.lua'] = "G = require('a')\nlocal function h() return G.go() end\nlocal function h2(G) return G.go() end\nreturn { h, h2 }\n", -- 1: a global, 2: a parameter
+    }
+    local ga, gb = node_in(data, 'a.lua', 'go$'), node_in(data, 'b.lua', 'go$')
+    ok(ga and gb and ga ~= gb, 'two modules define go')
+    local by = {}
+    for _, c in ipairs(data.calls) do
+        if c.callee == 'go' then by[c.file .. ':' .. c.line] = { to = c.to, prov = c.prov } end
+    end
+    eq(ga, by['u.lua:1'].to, 'the binder the import bound')
+    eq('module_alias', by['u.lua:1'].prov)
+    ok(by['u.lua:2'].to == nil, 'a parameter of the same name is not the alias: ' .. tostring(by['u.lua:2'].to))
+    eq(gb, by['u.lua:3'].to, 'a function-local import is its own alias')
+    ok(by['u.lua:4'].to == nil, 'a local no import bound is not the alias: ' .. tostring(by['u.lua:4'].to))
+    eq(gb, by['u.lua:7'].to, 'a require assigned into a declared binder is that binder\'s alias')
+    ok(by['u.lua:10'].to == nil, 'one binder two modules fill is no alias: ' .. tostring(by['u.lua:10'].to))
+    eq(ga, by['g.lua:1'].to, 'a global binds too')
+    ok(by['g.lua:2'].to == nil, 'and a parameter of its name is not it: ' .. tostring(by['g.lua:2'].to))
+end)

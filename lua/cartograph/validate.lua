@@ -170,6 +170,7 @@ M.EDGE_FIELDS = {
                  -- absent from the 17-corpus inventory until SE exercised it
     members = true, -- import edges: { local = member } a named / destructuring import binds (CART-0419)
     sideeffect = true, -- import edges: required for effect, no binding
+    bk = true, -- import edges: the binder key (M._root_key's) of the name it binds — module_alias matches a call's crk (CART-2157)
     -- import edges, from spec.import_kinds (CART-0510). TRI-STATE, and the
     -- absence is load-bearing: nil = this language's syntax does not
     -- discriminate, NOT "once". `once=false` is a positive fact (the verb
