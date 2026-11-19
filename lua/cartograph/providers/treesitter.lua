@@ -3353,6 +3353,23 @@ local function resolve_module_alias(cv, edges, exact, tail, addref, node_index, 
                 if not fit and not cto and unread[mod] then
                     cset(i, 'ext', EXT.unread)
                 end
+                -- ★ A GUESS THE BINDING CONFIRMS (CART-2160): the base resolver's name join (inferred: a unique name, a tail
+                -- fit) already landed on the bound module's unique def — the require binding proves it as surely as a link
+                -- this pass makes, so it is confirmed under the same module-table rule (CART-1715), and its edge site too
+                if fit and not dup and fit.id == cto and cget(i, 'inferred') then
+                    local _, msp = elang_for(mod)
+                    local guess = nil
+                    if msp and msp.module_table then
+                        local mn = node_index and node_index[mod]
+                        local T = mn and mn.mtab
+                        if not (T and (fit.name == T .. '.' .. member or fit.name == T .. ':' .. member)) then guess = true end
+                    end
+                    if not guess then
+                        cset(i, 'inferred', nil)
+                        local cfn = cget(i, 'fn')
+                        if cfn and cget(i, 'at') then addref(cfn, fit.id, cget(i, 'at'), nil) end
+                    end
+                end
                 if fit and not dup and fit.id ~= cto then
                     -- fill an UNRESOLVED call (refused-with-candidates, or a
                     -- clean exact-only refusal that leaves no refusal record —
@@ -9153,6 +9170,15 @@ local function ref_adder(refEdge, edges)
         end
         if not inferred then e.inferred = nil end
         if tinf then e.tinf = true end -- type-inferred tier (upgrade-only)
+        -- (a site the edge already holds is not added twice: a pass that CONFIRMS a guess another pass linked re-adds
+        -- its site to clear the flag, CART-2160 — relink's adder decides the same way)
+        if at ~= nil then
+            for j = #e.at, 1, -1 do
+                local x = e.at[j]
+                if rawequal(x, at) or (type(x) == type(at) and atr.sl(x) == atr.sl(at) and atr.sc(x) == atr.sc(at)
+                    and atr.el(x) == atr.el(at) and atr.ec(x) == atr.ec(at)) then return end
+            end
+        end
         e.at[#e.at + 1] = at
     end
 end

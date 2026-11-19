@@ -303,3 +303,47 @@ test('module-alias: a call reaches an import alias only through the binder the i
     eq(ga, by['g.lua:1'].to, 'a global binds too')
     ok(by['g.lua:2'].to == nil, 'and a parameter of its name is not it: ' .. tostring(by['g.lua:2'].to))
 end)
+
+-- ── A GUESS THE BINDING CONFIRMS (CART-2160) ────────────────────────────────
+-- `local D = require('drv'); D.apply_to(x)` where drv.lua's own table is also D: the base resolver's name join links it
+-- first (a qualified-name match across files: inferred), and module_alias fired only to CHANGE a target — a guess that
+-- already landed on the bound module's def stayed ~ though the binding proves it. It is confirmed now, call and edge,
+-- without a second occurrence on the edge; a member the module's own table does not name stays a guess.
+test('module-alias: a name-join guess that lands on the bound module\'s own def is confirmed (CART-2160)', function ()
+    if not ready() then return skip 'no lua parser' end
+    local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
+    local files = {
+        ['drv.lua'] = 'local D = {}\nfunction D.apply_to(x) return x end\nlocal function helper() end\nD.h = helper\nreturn D\n',
+        ['u.lua'] = "local D = require('drv')\nlocal function f(x) return D.apply_to(x) end\nlocal function g(x) D.apply_to(x); return D.apply_to(x) end\n"
+            .. 'local function k() return D.h() end\nreturn { f, g, k }\n',
+    }
+    for name, src in pairs(files) do local fd = assert(io.open(root .. '/' .. name, 'w')); fd:write(src); fd:close() end
+    local function check(data, tag)
+        local n = 0
+        for _, c in ipairs(data.calls) do
+            if c.file == 'u.lua' and c.callee == 'apply_to' then
+                n = n + 1
+                eq('drv.lua::D.apply_to@1', c.to, tag); eq(nil, c.inferred, tag .. ': confirmed')
+            end
+        end
+        eq(3, n, tag)
+        for _, c in ipairs(data.calls) do
+            if c.file == 'u.lua' and c.callee == 'h' then eq(true, c.inferred, tag .. ': D.h is a local helper, not D\'s own def') end
+        end
+        local sites = {}
+        for _, e in ipairs(data.edges) do
+            if e.kind == 'ref' and e.to == 'drv.lua::D.apply_to@1' then sites[e.from] = #e.at; eq(nil, e.inferred, tag .. ': edge confirmed') end
+        end
+        eq({ ['u.lua::f@1'] = 1, ['u.lua::g@2'] = 2 }, sites, tag .. ': one occurrence per call')
+    end
+    local data = ts.extract(root)
+    check(data, 'extract')
+    data.root = root
+    for _, c in ipairs(data.calls) do c.to, c.prov, c.refused, c.inferred, c.ext = nil, nil, nil, nil, nil end
+    local keep = {}
+    for _, e in ipairs(data.edges) do if e.kind ~= 'ref' then keep[#keep + 1] = e end end
+    data.edges = keep
+    ts.relink(data)
+    check(data, 'relink')
+    vim.fn.delete(root, 'rf')
+end)
