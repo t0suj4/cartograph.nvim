@@ -633,3 +633,20 @@ test('toolbelt.at_path: a relative @path is tried at the working directory AND t
     vim.fn.delete(root, 'rf'); vim.fn.delete(other, 'rf')
     ok(okp, tostring(err))
 end)
+
+test('contrast-families hole rows: a closed hole lists its values; an alt with a NON-closed alternative lists none rather than a partial set (CART-2212)', function ()
+    if not ready() then skip 'no lua parser or algebra' end
+    local a = require('cartograph.algebra').load()
+    local E = require 'cartograph.tactics.contrast-families'
+    local body = a.node('obj', a.node('pair', a.lit('base'), { k = 'hole', h = 'h1' }), a.node('pair', a.lit('lvl'), { k = 'hole', h = 'h2' }))
+    local f = { template = { body = body, holes = {
+        h2 = { domain = { kind = 'alt', alts = { { kind = 'closed', value = a.lit('top') }, { kind = 'kinds', set = { lit = true } } } } },
+        h1 = { domain = { kind = 'alt', alts = { { kind = 'closed', value = a.lit('meta') }, { kind = 'closed', value = a.lit('plain') } } } },
+    } } }
+    local rows = E.hole_rows(a, f)
+    eq({ 'h1', 'h2' }, { rows[1].hole, rows[2].hole }, 'ordered by hole')
+    eq('base', rows[1].feature)
+    eq({ '"meta"', '"plain"' }, rows[1].values)
+    eq(nil, rows[2].values, 'a partly open domain lists no values')
+    ok(rows[2].domain:find('{lit}', 1, true), rows[2].domain)
+end)

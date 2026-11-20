@@ -71,6 +71,34 @@ local function hole_features(body)
     return out
 end
 
+-- ★ EACH HOLE WITH ITS DOMAIN (CART-2212): a template prints a hole as ?hN, so a CLOSED hole (closed=1: the summary
+-- policy 'enumerate') looked exactly like an open one — the loop research read the value sets back from the records by
+-- hand, and could not see that closed=1 did anything. Per family: { hole, feature (the kv path it stands for), domain
+-- (the algebra's show_domain: `{lit}` open, `(="a" | ="b")` closed), values (the closed set, listed) }, ordered by hole.
+local function hole_rows(a, f)
+    local feats, rows = hole_features(f.template.body), {}
+    local ids = {}
+    for h in pairs(f.template.holes or {}) do ids[#ids + 1] = h end
+    table.sort(ids, function (x, y)
+        local nx, ny = tonumber(tostring(x):match('%d+$')), tonumber(tostring(y):match('%d+$'))
+        if nx and ny and nx ~= ny then return nx < ny end
+        return tostring(x) < tostring(y)
+    end)
+    for _, h in ipairs(ids) do
+        local D = f.template.holes[h].domain
+        local values
+        if D and D.kind == 'alt' then
+            values = {}
+            for _, alt in ipairs(D.alts) do
+                if alt.kind ~= 'closed' then values = nil; break end
+                values[#values + 1] = a.show(alt.value)
+            end
+        end
+        rows[#rows + 1] = { hole = h, feature = feats[h] or h, domain = D and a.show_domain(D) or '?', values = values }
+    end
+    return rows
+end
+
 -- ★ WHEN THE RESULT IS NOT WHAT THE AUTHOR MEANT (USER 2026-10-18: "Can it explain if the result is not what author
 -- wanted?"). A positive may carry `_intent`, the author's group. Every deviation is explained:
 -- * SPLIT: one intent across several families. The final partition left each such pair unmerged for exactly one of
@@ -250,7 +278,7 @@ local E = {
                 local nwhere = {}
                 for _, j in ipairs(cov) do if labels.neg[j] and #nwhere < 3 then nwhere[#nwhere + 1] = labels.neg[j] end end
                 fams[#fams + 1] = { members = f.members, template = a.show(f.template.body), covers = #cov, rebuilt = rebuilt,
-                    where = where, neg_where = nwhere }
+                    where = where, neg_where = nwhere, holes = hole_rows(a, f) }
                 negs = negs + #cov
             end
             return { families = fams, covered = negs, dl = pt.dl }
@@ -318,13 +346,31 @@ E.examples = {
         end },
     },
     {
+        name = 'an OPEN hole prints its kind and no value set (CART-2212): without closed=1 the same pair\'s base hole is {lit}',
+        files = {},
+        params = { examples = json({ rec('storeDyn', 'meta', 'top', 'p1'), rec('storeDyn', 'plain', 'top', 'p2') }, {}) },
+        expect = { holds = true, check = function (v)
+            for _, h in ipairs(v.families[1].holes) do
+                if h.feature == 'base' then return h.domain == '{lit}' and h.values == nil, vim.inspect(h) end
+            end
+            return false, 'no hole for base: ' .. vim.inspect(v.families[1].holes)
+        end },
+    },
+    {
         name = 'closed=1 narrows the holes instead of splitting: the pair stays ONE family with ?base in {meta, plain}, and a third base is not covered',
         files = {},
         params = { closed = '1', examples = json(
             { rec('storeDyn', 'meta', 'top', 'p1'), rec('storeDyn', 'plain', 'top', 'p2') },
             { rec('storeDyn', 'string', 'top', 'n1') }) },
         expect = { holds = true, check = function (v)
-            return #v.families == 1 and v.covered == 0, vim.inspect(v.families)
+            if not (#v.families == 1 and v.covered == 0) then return false, vim.inspect(v.families) end
+            -- the closed hole SAYS its values (CART-2212): base in {meta, plain}
+            for _, h in ipairs(v.families[1].holes) do
+                if h.feature == 'base' then
+                    return vim.deep_equal(h.values, { '"meta"', '"plain"' }) and h.domain:find('="meta"', 1, true) ~= nil, vim.inspect(h)
+                end
+            end
+            return false, 'no hole for base: ' .. vim.inspect(v.families[1].holes)
         end },
     },
     {
@@ -404,5 +450,7 @@ E.examples = {
         end },
     },
 }
+
+E.hole_rows = hole_rows -- (for its spec: a domain the examples cannot reach)
 
 return E
