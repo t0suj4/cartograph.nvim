@@ -333,9 +333,9 @@ return {
     -- pass stopped at the declared class). Multiple bases are several rows: build_super's single-parent map refuses
     -- such a class, the recv pass walks them level by level
     super_query = [=[
-        (class_specifier name: (type_identifier) @child
+        (class_specifier name: [(type_identifier) (template_type)] @child
             (base_class_clause [(type_identifier) (qualified_identifier) (template_type)] @parent))
-        (struct_specifier name: (type_identifier) @child
+        (struct_specifier name: [(type_identifier) (template_type)] @child
             (base_class_clause [(type_identifier) (qualified_identifier) (template_type)] @parent))
     ]=],
     -- a base keys by its CLASS NAME: the last segment of `ns::Base`, the template of `Base<T>`; a std:: base, and a
@@ -505,6 +505,9 @@ return {
                 declarator: (pointer_declarator declarator: (identifier) @vname) value: (_) @value)) @vdef
         ]=],
         -- the header interface, as in C, plus C++ class/struct definitions
+        -- (a SPECIALIZATION names itself with a template_type — `template <> class Tagged<int>`, `struct Box<T*>` —
+        -- and is a class of its own, named as written, which is how its methods already qualify:
+        -- `Tagged<int>::IsSmi`. The primary template keeps its bare name, CART-0442)
         interface = [=[
             (declaration declarator:
                 (function_declarator declarator: (_) @proto)) @def
@@ -512,11 +515,11 @@ return {
                 (function_declarator declarator: (_) @proto))) @def
             (preproc_function_def name: (identifier) @macrofn) @def
             (preproc_def name: (identifier) @macro) @def
-            (struct_specifier name: (type_identifier) @struct
+            (struct_specifier name: [(type_identifier) (template_type)] @struct
                 body: (field_declaration_list)) @def
-            (union_specifier name: (type_identifier) @struct
+            (union_specifier name: [(type_identifier) (template_type)] @struct
                 body: (field_declaration_list)) @def
-            (class_specifier name: (type_identifier) @struct
+            (class_specifier name: [(type_identifier) (template_type)] @struct
                 body: (field_declaration_list)) @def
             (enum_specifier name: (type_identifier) @enum
                 body: (enumerator_list)) @def
