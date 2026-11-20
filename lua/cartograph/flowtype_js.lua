@@ -249,7 +249,42 @@ function M.walker(S, files)
             if name == 'require' or name == 'module' or name == 'exports' then ownscope = true end
             return port('gjs:' .. name) -- (JS's globals, never Lua's: a tree may hold both)
         end
+        -- ★ HOISTING (CART-2217): a statement list's function / class / let / const / var names are bound BEFORE its
+        -- statements run — an earlier function's body may call one declared below it. Each is pre-bound to a placeholder
+        -- port; the declaration then flows into that port instead of binding a new one. Without it the earlier read fell
+        -- through to gjs:<name> and answered a confident none. (Not namespaces: namespace() reads an existing binding as
+        -- the namespace object. Not a destructuring pattern: its names bind as they are reached, as before)
+        local hoisted = {} -- placeholder port -> true while its declaration has not been reached
+        local function hoist(list)
+            local sc = scopes[#scopes]
+            for _, d in kids(list) do
+                if d:type() == 'export_statement' then d = d:field('declaration')[1] or d end
+                local t = d:type()
+                local names = {}
+                if t == 'function_declaration' or t == 'generator_function_declaration' or t == 'class_declaration'
+                    or t == 'abstract_class_declaration' then
+                    local nm = d:field('name')[1]
+                    if nm then names[1] = txt(nm) end
+                elseif t == 'lexical_declaration' or t == 'variable_declaration' then
+                    for _, v in kids(d) do
+                        local nm = v:type() == 'variable_declarator' and v:field('name')[1]
+                        if nm and nm:type() == 'identifier' then names[#names + 1] = txt(nm) end
+                    end
+                end
+                for _, nm in ipairs(names) do
+                    if not sc[nm] then local h = new(); hoisted[h] = true; sc[nm] = h end
+                end
+            end
+        end
         local function declare(name, p)
+            local h = scopes[#scopes][name]
+            -- (the hoisted binding: the declaration binds no new port, CART-2217. A caller with its own value p — an import,
+            -- a namespace, a narrowed guard — never names a hoisted declaration today, and keeps binding p if one ever does)
+            if h and hoisted[h] and not p then
+                hoisted[h] = nil
+                if #scopes == 1 then gdecl[name] = true; tops[#tops + 1] = { name, h } end
+                return h
+            end
             local q = p or new()
             if #scopes == 1 then -- (a script's top level is global: the tree's, if unlinked)
                 gdecl[name] = true; tops[#tops + 1] = { name, q }
@@ -346,7 +381,7 @@ function M.walker(S, files)
             fnstack[#fnstack + 1] = { fp = fp, this = this }
             local body = n:field('body')[1]
             if body then
-                if body:type() == 'statement_block' then for _, s in kids(body) do if s:named() then stmt(s) end end
+                if body:type() == 'statement_block' then hoist(body); for _, s in kids(body) do if s:named() then stmt(s) end end
                 else edge(expr(body), fp.ret) end -- (an arrow function's expression body is its value)
             end
             fnstack[#fnstack] = nil
@@ -794,6 +829,7 @@ function M.walker(S, files)
                 scopes[#scopes] = nil
             elseif t == 'statement_block' or t == 'class_body' then
                 scopes[#scopes + 1] = {}
+                if t == 'statement_block' then hoist(n) end
                 for _, c in kids(n) do if c:named() then stmt(c) end end
                 scopes[#scopes] = nil
             elseif t == 'if_statement' then
@@ -836,6 +872,7 @@ function M.walker(S, files)
                 end
             end
         end
+        hoist(tree)
         for _, s in kids(tree) do if s:named() then stmt(s) end end
         if not ownscope then for _, t in ipairs(tops) do stops[#stops + 1] = t end end
     end

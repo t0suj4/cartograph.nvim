@@ -5910,3 +5910,29 @@ test('flowtype (js): a script\'s top-level declaration is the global other scrip
     eq('exact:b.js::go@0', d['b.js:1:go'], vim.inspect(d))
     eq('set:a.js::go@0,b.js::go@0', d['c.js:0:go'], vim.inspect(d))
 end)
+-- ★ HOISTING (CART-2217): a function body may call a function, class or const declared BELOW it in the same file or
+-- block; the name is the file's / block's own binding, never the global of that name
+test('flowtype (ts): a call to a function or const declared later in the file reaches it (CART-2217)', function ()
+    if not parser_available('typescript') then skip 'no typescript parser' end
+    local root = tree({ ['m.ts'] = table.concat({
+        'export function f() { return g().go() }',
+        'function g() { return { go() { return 1 } } }',
+        'export function h() { return k().run() }',
+        'const k = () => ({ run() { return 2 } })',
+        'export function w() { { const u = () => v().zz(); u() } function v() { return { zz() { return 3 } } } }',
+        'export class A { m() { return new B().bm() } }',
+        'class B { bm() { return 4 } }',
+        'export function y() { if (1) { const u = () => q().qq(); const q = () => ({ qq() { return 5 } }); u() } }',
+    }, '\n') })
+    store.ingest(ts.extract(root))
+    local by = {}
+    for _, p in ipairs(flowtype.of(store, { open = false }).probes) do
+        by[p.line .. ':' .. p.member] = p.kind .. ':' .. table.concat(p.targets or {}, ',')
+    end
+    vim.fn.delete(root, 'rf')
+    eq('exact:m.ts::go@1', by['0:go'], vim.inspect(by))
+    eq('exact:m.ts::run@3', by['2:run'], vim.inspect(by))
+    eq('exact:m.ts::zz@4', by['4:zz'], 'a function body\'s own declarations hoist too: ' .. vim.inspect(by))
+    eq('exact:m.ts::B.bm@6', by['5:bm'], vim.inspect(by))
+    eq('exact:m.ts::qq@7', by['7:qq'], 'a block\'s own declarations hoist within the block: ' .. vim.inspect(by))
+end)
