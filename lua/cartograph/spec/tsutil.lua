@@ -1165,4 +1165,91 @@ function M.trailing_decor_repair(root, src)
     return src
 end
 
+-- ★ A FUNCTION HEADER WRITTEN AS A MACRO CALL (CART-2227). guile defines every primitive as
+--     SCM_DEFINE (scm_string_length, "string-length", 1, 0, 0, (SCM string), "doc…")
+--     #define FUNC_NAME s_scm_string_length
+--     { … }
+-- and snarf.h expands it to `SCM scm_string_length (SCM string)`. tree-sitter reads a top-level call and a stray
+-- block: the body's defs and calls are torn (libguile's largest class). A framework PACK declares such macros
+-- (names, the argument that is the C name, the one that is the parenthesized parameter list, the return type) and
+-- this rewrites each use, length-preserving: the return type over the macro's name, the C name and the parameter
+-- list kept where they stand, everything else in the call blanked (newlines kept), and the directive lines between
+-- the call and the body's `{` blanked. -> fn(root, src) -> repaired source | nil
+function M.header_macro_repair(decl)
+    local names = decl.names
+    return function (root, src)
+        if not (root and root:has_error()) then return nil end
+        local edits -- { from, to (inclusive), keep = { {a, b}, … }, head = text }
+        local pos = 1
+        while true do
+            local s, e, nm = src:find('\n[ \t]*([%a_][%w_]*)[ \t]*%(', pos)
+            if not s then break end
+            pos = e
+            if names[nm] then
+                -- scan the argument list: strings, char literals, comments and nested parens
+                local open = e
+                local depth, i, n = 1, open + 1, #src
+                local args, astart = {}, open + 1
+                while i <= n and depth > 0 do
+                    local ch = src:sub(i, i)
+                    if ch == '"' or ch == "'" then
+                        local j = i + 1
+                        while j <= n and src:sub(j, j) ~= ch do if src:sub(j, j) == '\\' then j = j + 1 end; j = j + 1 end
+                        i = j + 1
+                    elseif ch == '/' and src:sub(i + 1, i + 1) == '*' then
+                        local j = src:find('*/', i + 2, true); i = j and j + 2 or n + 1
+                    elseif ch == '/' and src:sub(i + 1, i + 1) == '/' then
+                        local j = src:find('\n', i, true); i = j or n + 1
+                    else
+                        if ch == '(' then depth = depth + 1
+                        elseif ch == ')' then
+                            depth = depth - 1
+                            if depth == 0 then args[#args + 1] = { astart, i - 1 }; break end
+                        elseif ch == ',' and depth == 1 then args[#args + 1] = { astart, i - 1 }; astart = i + 1 end
+                        i = i + 1
+                    end
+                end
+                local close = i
+                local fa, la = args[decl.name_arg], args[decl.params_arg]
+                if depth == 0 and fa and la and #decl.ret <= #nm then
+                    -- the gap to the body: only blank space and directive lines may stand between `)` and `{`
+                    local j, gapdirs, ok = close + 1, {}, false
+                    while j <= n do
+                        local line_end = src:find('\n', j, true) or n + 1
+                        local line = src:sub(j, line_end - 1)
+                        if line:match('^%s*{') then ok = true; break end
+                        if line:match('^%s*#') then
+                            local last = line_end
+                            while src:sub(j, last - 1):match('\\%s*$') and last <= n do
+                                last = (src:find('\n', last + 1, true) or n + 1)
+                            end
+                            gapdirs[#gapdirs + 1] = { j, last - 1 }
+                            j = last + 1
+                        elseif line:match('^%s*$') then j = line_end + 1
+                        else break end
+                    end
+                    if ok then
+                        edits = edits or {}
+                        edits[#edits + 1] = { from = s + 1, to = close, keep = { fa, la }, head = decl.ret, gap = gapdirs,
+                            at = src:find(nm, s + 1, true) } -- (where the macro's NAME starts: the return type goes there)
+                    end
+                end
+                pos = close
+            end
+        end
+        if not edits then return nil end
+        local b = {}
+        for k = 1, #src do b[k] = src:sub(k, k) end
+        local function blank(a, z) for k = a, z do if b[k] ~= '\n' then b[k] = ' ' end end end
+        for _, ed in ipairs(edits) do
+            local keep = {}
+            for _, r in ipairs(ed.keep) do for k = r[1], r[2] do keep[k] = true end end
+            for k = ed.from, ed.to do if not keep[k] and b[k] ~= '\n' then b[k] = ' ' end end
+            for k = 1, #ed.head do b[ed.at + k - 1] = ed.head:sub(k, k) end
+            for _, g in ipairs(ed.gap) do blank(g[1], g[2]) end
+        end
+        return table.concat(b)
+    end
+end
+
 return M

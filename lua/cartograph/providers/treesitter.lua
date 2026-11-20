@@ -9146,6 +9146,15 @@ end
 -- verbs (moved out of ruby.stdlib_names) + association/delegate def-emitters.
 -- Activated per-corpus (corpus.packs / opts.packs); measurable with-vs-without.
 M.packs = {
+    -- (CART-2227) guile's snarf macros: a primitive's C header written as a macro call. The four that DEFINE a C
+    -- function share snarf.h's signature (FNAME, PRIMNAME, REQ, OPT, VAR, ARGLIST, DOCSTRING) and expand to
+    -- `SCM FNAME ARGLIST`; SCM_PROC / SCM_GPROC only register one and are no header
+    guile = {
+        lang = 'c',
+        src_repair = require('cartograph.spec.tsutil').header_macro_repair({
+            names = { SCM_DEFINE = true, SCM_PRIMITIVE_GENERIC = true, SCM_DEFINE_PUBLIC = true, SCM_DEFINE_GSUBR = true },
+            name_arg = 1, params_arg = 6, ret = 'SCM' }),
+    },
     rails = {
         lang = 'ruby',
         -- ActiveRecord / ActionController / ActiveSupport verbs: framework
@@ -9233,6 +9242,16 @@ function M.compose_spec(lang, base, packs)
     end
     composed.stdlib_names = sn
     if cf_any then composed.ctor_finders = cf end
+    -- (a pack's source repair runs BEFORE the base spec's: a framework macro the grammar cannot read, CART-2227)
+    local reps = {}
+    for _, p in ipairs(applicable) do if p.src_repair then reps[#reps + 1] = p.src_repair end end
+    if #reps > 0 then
+        local base_rep = base.src_repair
+        composed.src_repair = function (root, src)
+            for _, r in ipairs(reps) do local x = r(root, src); if x then return x end end
+            return base_rep and base_rep(root, src) or nil
+        end
+    end
     if #synths > 0 then
         composed.synth_defs = function (tsroot, src)
             local all = {}

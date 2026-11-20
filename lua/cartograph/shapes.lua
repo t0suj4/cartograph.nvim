@@ -222,6 +222,15 @@ M.registry = {
         },
     },
     {
+        -- (CART-2227) guile itself: its snarf macros write each primitive's C header as a macro call. The marker is
+        -- the snarf header in its source layout, so only guile's own tree activates the pack
+        name = 'guile',
+        detect = function (root)
+            if has(root, 'libguile/snarf.h') then return 'libguile/snarf.h' end
+        end,
+        config = { packs = { 'guile' } },
+    },
+    {
         name = 'symfony',
         detect = function (root)
             if has(root, 'bin/console') and has(root, 'composer.json') then
