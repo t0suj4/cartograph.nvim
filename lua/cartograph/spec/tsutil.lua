@@ -215,17 +215,27 @@ local C_HEADER = { h = true, hh = true, hpp = true, hxx = true, inl = true, ipp 
 -- (CART-2224) is this var's declaration an `extern` one with no initializer — a declaration of a variable defined
 -- elsewhere (`extern UnitArray unit_array;` in a header), not a definition? `extern int x = 1;` defines, and is no
 -- such declaration. defn is the var's @vdef node: the declaration itself, or something inside it.
-function M.c_var_extern(defn, src)
+-- ★ AND A HEADER'S declaration with no initializer and no `static` (CART-2226): guile writes `SCM_API SCM scm_nullstr;`,
+-- SCM_API being its `extern` macro. Once the decoration repair blanks the macro the text no longer says extern, yet a
+-- header's initializer-less global is a declaration (or a C tentative one) and the source file holds the definition:
+-- left unmarked it made the name ambiguous and dropped 53 cross-file uses on libguile. It only steps aside where a
+-- definition elsewhere remains (M._var_defs), so a header var that IS the only one of its name still links.
+function M.c_var_extern(defn, src, file)
     local d = defn
     while d and d:type() ~= 'declaration' do d = d:parent() end
     if not d then return false end
-    local ext = false
+    local ext, static = false, false
     for _, c in M.inext, d, -1 do
         local t = c:type()
-        if t == 'storage_class_specifier' and M.node_text(c, src) == 'extern' then ext = true end
+        if t == 'storage_class_specifier' then
+            local w = M.node_text(c, src)
+            if w == 'extern' then ext = true elseif w == 'static' then static = true end
+        end
         if t == 'init_declarator' then return false end
     end
-    return ext
+    if ext then return true end
+    local e = file and file:match('%.([%w]+)$')
+    return e ~= nil and C_HEADER[e:lower()] == true and not static
 end
 
 function M.c_file_local(defn, src, file)
@@ -1033,21 +1043,65 @@ local function plain_ident(name)
     end
     return v
 end
+-- (CART-2226) which of `A X name(` is the macro? `void IMGcall f` (A a keyword type: X is it) reads the other way from
+-- `SCM_API SCM f` / `SCM_API int f`, where tree-sitter takes the leading macro as the TYPE and puts the real type in the
+-- ERROR. A real type also stands in unambiguous type positions of the same file (a parameter's type, a typedef name,
+-- a struct / union / enum name, the type of a declaration that parses); a decoration macro never does.
+local TYPE_HOLDERS = { parameter_declaration = true, field_declaration = true, declaration = true }
+local function known_types(root, src)
+    local k = {}
+    local function walk(n)
+        local t = n:type()
+        if TYPE_HOLDERS[t] and not n:has_error() then
+            local ty = n:field('type')[1]
+            if ty and ty:type() == 'type_identifier' then k[M.node_text(ty, src)] = true end
+        elseif t == 'type_definition' and not n:has_error() then
+            for _, d in ipairs(n:field('declarator')) do
+                if d:type() == 'type_identifier' then k[M.node_text(d, src)] = true end
+            end
+        elseif (t == 'struct_specifier' or t == 'union_specifier' or t == 'enum_specifier') then
+            local nm = n:field('name')[1]
+            if nm then k[M.node_text(nm, src)] = true end
+        end
+        for _, c in M.inext, n, -1 do if c:named() then walk(c) end end
+    end
+    walk(root)
+    return k
+end
+local TYPE_KW = {}
+local function type_keyword(name) -- (a builtin type the grammar knows: `int`, `unsigned`, `size_t` — `X v;` declares)
+    local v = TYPE_KW[name]
+    if v == nil then
+        local ok, p = pcall(vim.treesitter.get_string_parser, name .. ' v;', 'c')
+        v = ok and not p:parse()[1]:root():has_error() and not plain_ident(name) or false
+        TYPE_KW[name] = v
+    end
+    return v
+end
 function M.decl_macro_repair(root, src)
     if not (root and root:has_error()) then return nil end
-    local hits
+    local hits, known
+    local function blank(node)
+        local _, _, sb = node:start(); local _, _, eb = node:end_()
+        hits = hits or {}; hits[#hits + 1] = { sb, eb }
+    end
     local function walk(n)
         if not n:has_error() then return end
         if DECL_HOLDERS[n:type()] then
-            local decl = n:field('declarator')[1]
+            local decl, ty = n:field('declarator')[1], n:field('type')[1]
             if decl then
                 for _, c in M.inext, n, -1 do
                     if c:id() == decl:id() then break end
                     if c:type() == 'ERROR' and c:named_child_count() == 1 and c:child_count() == 1 then
                         local x = c:named_child(0)
-                        if x and plain_ident(M.node_text(x, src)) then -- (the probe also refuses a non-name: `3`)
-                            local _, _, sb = c:start(); local _, _, eb = c:end_()
-                            hits = hits or {}; hits[#hits + 1] = { sb, eb }
+                        local xt = x and M.node_text(x, src)
+                        local lead = ty and ty:type() == 'type_identifier' and M.node_text(ty, src)
+                        if xt and lead and type_keyword(xt) then
+                            blank(ty) -- (`SCM_API int f`: a keyword is never the decoration, the misread TYPE is)
+                        elseif xt and plain_ident(xt) then -- (the probe also refuses a non-name: `3`)
+                            known = known or known_types(root, src)
+                            if lead and known[xt] and not known[lead] then blank(ty) -- (`SCM_API SCM f`)
+                            else blank(c) end -- (`void IMGcall f`)
                         end
                     end
                 end
@@ -1056,6 +1110,55 @@ function M.decl_macro_repair(root, src)
         for _, c in M.inext, n, -1 do walk(c) end
     end
     walk(root)
+    if not hits then return nil end
+    table.sort(hits, function (a, b) return a[1] > b[1] end)
+    for _, h in ipairs(hits) do src = src:sub(1, h[1]) .. (' '):rep(h[2] - h[1]) .. src:sub(h[2] + 1) end
+    return src
+end
+
+-- ★ A TRAILING DECORATION MACRO (CART-2226): GCC-attribute macros written AFTER what they decorate. guile writes
+-- `scm_print_state *pstate SCM_UNUSED` in a parameter list and `static inline SCM f (double z) SCM_UNUSED;` after a
+-- declarator; an error in a definition's HEAD tears it (libguile: 32 first errors). Two shapes, both
+-- length-preserving, gated on the parse already having an error:
+--   * an identifier AFTER a function_declarator's parameter list: never C, always a decoration — blanked;
+--   * a parameter whose declarator identifier follows an ERROR holding the real name (`pstate`) — the trailing token
+--     is the macro, but `int MACRO a` reads the same, so it is blanked only where the SAME token stands in that role
+--     at least twice in the file (a macro repeats; parameter names vary). -> repaired source | nil
+function M.trailing_decor_repair(root, src)
+    if not (root and root:has_error()) then return nil end
+    local after_params, param_tail = {}, {}
+    local function walk(n)
+        local t = n:type()
+        if t == 'function_declarator' then
+            local seen_params = false
+            for _, c in M.inext, n, -1 do
+                if c:type() == 'parameter_list' then seen_params = true
+                elseif seen_params and c:type() == 'identifier' and plain_ident(M.node_text(c, src)) then
+                    after_params[#after_params + 1] = c
+                end
+            end
+        elseif (t == 'parameter_declaration' or t == 'pointer_declarator') and n:has_error() then
+            local prev
+            for _, c in M.inext, n, -1 do
+                if c:type() == 'identifier' and prev and prev:type() == 'ERROR' and prev:named_child_count() == 1
+                    and prev:named_child(0):type() == 'identifier' and not c:next_sibling() then
+                    local nm = M.node_text(c, src)
+                    param_tail[nm] = param_tail[nm] or {}
+                    table.insert(param_tail[nm], c)
+                end
+                prev = c
+            end
+        end
+        for _, c in M.inext, n, -1 do if c:named() or c:type() == 'ERROR' then walk(c) end end
+    end
+    walk(root)
+    local hits
+    local function blank(node)
+        local _, _, sb = node:start(); local _, _, eb = node:end_()
+        hits = hits or {}; hits[#hits + 1] = { sb, eb }
+    end
+    for _, c in ipairs(after_params) do blank(c) end
+    for _, list in pairs(param_tail) do if #list >= 2 then for _, c in ipairs(list) do blank(c) end end end
     if not hits then return nil end
     table.sort(hits, function (a, b) return a[1] > b[1] end)
     for _, h in ipairs(hits) do src = src:sub(1, h[1]) .. (' '):rep(h[2] - h[1]) .. src:sub(h[2] + 1) end

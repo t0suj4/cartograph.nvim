@@ -43,8 +43,19 @@ test('c++: the decoration repair touches only a lone ordinary identifier before 
     -- `int DECOR value;`: tree-sitter takes DECOR as the declarator and the NAME lands in an ERROR after it — no
     -- decoration before a declarator, nothing to blank
     eq(nil, repair('int DECOR value;\nint broken( {\n'))
-    -- a KEYWORD in the ERROR is never blanked: in `DECOR void f(int);` the misread type is DECOR, and `void` is real
-    eq(nil, repair('DECOR void f(int);\nint broken( {\n'))
+    -- a KEYWORD in the ERROR is never blanked: in `DECOR void f(int);` the misread type is DECOR — a LEADING macro,
+    -- and that is what goes (CART-2226)
+    local lead = repair('DECOR void f(int);\nint broken( {\n')
+    ok(lead and lead:find('void f(int);', 1, true) and not lead:find('DECOR', 1, true), tostring(lead))
+    -- guile's `SCM_API SCM f (SCM x);`: SCM is a type the file uses (a parameter's), SCM_API is not — the leading
+    -- macro goes, never the real return type (CART-2226)
+    local scm = repair('SCM_API SCM scm_exact_p (SCM x);\nint broken( {\n')
+    ok(scm and scm:find('SCM scm_exact_p (SCM x);', 1, true) and not scm:find('SCM_API', 1, true), tostring(scm))
+    -- both names types of the file: no evidence the leading one is a macro — the ERROR's token goes, as before
+    local both = repair('typedef int A;\ntypedef int B;\nA B f(A x, B y);\nint broken( {\n')
+    ok(both and both:find('A   f(A x', 1, true), tostring(both))
+    local scmi = repair('SCM_API int scm_is_exact (SCM x);\nint broken( {\n')
+    ok(scmi and scmi:find('int scm_is_exact', 1, true) and not scmi:find('SCM_API', 1, true), tostring(scmi))
     -- two tokens in the ERROR: not a lone decoration
     eq(nil, repair('void A B C f(int);\nint broken( {\n'))
     -- a lone NON-identifier in the ERROR is no macro

@@ -481,6 +481,7 @@ return {
     src_repair = function (root, src)
         return cpp_macro_repair(root, src) or tsutil.preproc_brace_repair(root, src) or tsutil.preproc_init_repair(root, src)
             or tsutil.decl_macro_repair(root, src) -- (a decoration macro in a declaration's head, CART-2225)
+            or tsutil.trailing_decor_repair(root, src) -- (a decoration macro after it, CART-2226)
     end,
         exts = { 'cpp', 'hpp', 'cc', 'hh', 'cxx', 'hxx' },
         functions = [=[

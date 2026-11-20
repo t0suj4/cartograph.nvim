@@ -10543,7 +10543,7 @@ local MATCH_OPTS = { match_limit = 65536 }
                         ty = spec.decl_type and spec.decl_type(namen, src) or nil, -- the declared type as written (CART-0696)
                         data = type(d) == 'table' and d or nil,
                         vlocal = spec.var_local and spec.var_local(defn) or nil,
-                        vext = spec.var_extern and spec.var_extern(defn, src) or nil } -- (CART-2224)
+                        vext = spec.var_extern and spec.var_extern(defn, src, file) or nil } -- (CART-2224, CART-2226)
                     if spec.decl_class then -- (CART-2119: a global receiver's class)
                         local vn = nodes[#nodes]
                         vn.tcls, vn.tptr = spec.decl_class(namen, src)
