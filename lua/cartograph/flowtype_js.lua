@@ -233,14 +233,27 @@ function M.walker(S, files)
         local exportto = { mod }
         local function export(name, v) edge(v, ofp(exportto[#exportto], name)) end
         local scopes = { {} }
+        -- ★ A SCRIPT'S TOP LEVEL IS THE GLOBAL SCOPE (CART-2178): `function Maker(){}` in a.js is the `Maker` b.js reads.
+        -- Each top-level binding is linked both ways to gjs:<name> after the walk — only when the file is a SCRIPT: no
+        -- import / export statement and no free read of CommonJS's `require` / `module` / `exports` (a CommonJS file's
+        -- top level is its wrapper function's, so its names are its own). (.mjs / .cjs files are not walked at all)
+        local tops, ownscope = {}, false
+        for _, c in kids(tree) do
+            local ct = c:type()
+            if ct == 'import_statement' or ct == 'export_statement' then ownscope = true; break end
+        end
         local function lookup(name, w)
             for i = #scopes, 1, -1 do local p = scopes[i][name]; if p then return p end end
             if w then gwrite[name] = true else gread[name] = true end
+            if name == 'require' or name == 'module' or name == 'exports' then ownscope = true end
             return port('gjs:' .. name) -- (JS's globals, never Lua's: a tree may hold both)
         end
         local function declare(name, p)
-            if #scopes == 1 then gdecl[name] = true end -- (a script's top level is global: the tree's, if unlinked)
-            local q = p or new(); scopes[#scopes][name] = q; return q
+            local q = p or new()
+            if #scopes == 1 then -- (a script's top level is global: the tree's, if unlinked)
+                gdecl[name] = true; tops[#tops + 1] = { name, q }
+            end
+            scopes[#scopes][name] = q; return q
         end
         local fnstack = {} -- { fp, this port }
         local guard_of -- (cond) -> name, prototype port | nil: an `x instanceof C` condition
@@ -823,6 +836,7 @@ function M.walker(S, files)
             end
         end
         for _, s in kids(tree) do if s:named() then stmt(s) end end
+        if not ownscope then for _, t in ipairs(tops) do local g = port('gjs:' .. t[1]); edge(t[2], g); edge(g, t[2]) end end
     end
     -- (`export * from`: every field either side knows — the source's exports, the names importers read — flows
     -- source → re-exporter; a chain of barrels to a fixpoint. `default` is not re-exported)

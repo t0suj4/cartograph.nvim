@@ -5871,3 +5871,33 @@ test('flowtype: package.searchers is a host table where the code may be 5.2+, ab
     eq('', run('5.1'), '5.1: no such member — it reads nothing')
     vim.fn.delete(root, 'rf')
 end)
+-- ★ A SCRIPT'S TOP LEVEL IS THE GLOBAL SCOPE (CART-2178): a function declared at the top of one script is the global
+-- another script reads, and a global another script assigns is what the declaring script's own name holds. A module's
+-- top level (import / export) and a CommonJS file's (a free `module` / `exports` / `require`) are their own
+test('flowtype (js): a script\'s top-level declaration is the global other scripts read and write; a module\'s is not (CART-2178)', function ()
+    if not parser_available('javascript') then skip 'no javascript parser' end
+    local function probes(files)
+        local root = tree(files)
+        store.ingest(ts.extract(root))
+        local by = {}
+        for _, p in ipairs(flowtype.of(store, { open = false }).probes) do
+            by[p.file .. ':' .. p.line .. ':' .. p.member] = p.kind .. ':' .. table.concat(p.targets or {}, ',')
+        end
+        vim.fn.delete(root, 'rf')
+        return by
+    end
+    local by = probes {
+        ['a.js'] = 'function Maker2() { return { go2: function () { return 2 } } }\nvar cfg = null\nfunction use() { return cfg.run() }\n',
+        ['b.js'] = 'new Maker2().go2()\nMaker2().go2()\ncfg = { run: function () { return 1 } }\n',
+    }
+    eq('exact:a.js::go2@0', by['b.js:0:go2'], vim.inspect(by))
+    eq('exact:a.js::go2@0', by['b.js:1:go2'], vim.inspect(by))
+    eq('exact:b.js::run@2', by['a.js:2:run'], 'another script\'s write reaches the declaring script\'s own name: ' .. vim.inspect(by))
+    for _, a in ipairs({
+        'export function Maker2() { return { go2: function () { return 2 } } }\n',
+        'function Maker2() { return { go2: function () { return 2 } } }\nmodule.exports = Maker2\n',
+    }) do
+        local m = probes { ['a.js'] = a, ['b.js'] = 'new Maker2().go2()\n' }
+        ok(not (m['b.js:0:go2'] or ''):find('exact', 1, true), 'a module\'s top level is not global: ' .. vim.inspect(m))
+    end
+end)
