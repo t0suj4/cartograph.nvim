@@ -56,3 +56,46 @@ end)
 test('tracerows: the trace-rows tactic examples hold (CART-2203)', function ()
     run_examples('trace-rows')
 end)
+
+test('tracerows: pair_class — a stale field never compares, a one-sided attribute is its own field, an ended stream is only-a/b (CART-2204)', function ()
+    local spec = T.format('misc')
+    local a = T.parse_line(spec, 'CRASH PC: 0012 : 0100 -( 0111 )-> 0008 ACCU: 0110')
+    local b = T.parse_line(spec, 'CRASH PC: 0012 : 0100 -( 0999 )-> 0008 ACCU: 0110')
+    eq('equal', T.pair_class(spec, a, b), 'both crashed: val is stale on both sides')
+    local c = T.parse_line(spec, 'PC: 0012 : 0100 -( 0999 )-> 0008 ACCU: 0111')
+    eq('differs:+crash,accu', T.pair_class(spec, a, c), 'stale on one side still skips val')
+    eq('differs:accu', T.pair_class(spec, T.parse_line(spec, 'PC: 0012 : 0100 -( 0999 )-> 0008 ACCU: 0110'), c))
+    eq('equal', T.pair_class(spec, b, a, { 'pc', 'src' }), 'a projection compares only its fields')
+    eq('differs:+crash', T.pair_class(spec, a, c, { 'pc', 'src' }), 'an attribute is observed under any projection')
+    eq('only-a', T.pair_class(spec, a, nil)); eq('only-b', T.pair_class(spec, nil, a))
+    eq('CRASH pc=0012 src=0100 val=0111 dst=0008 accu=0110', T.text(spec, a))
+end)
+
+test('tracerows: lockstep keeps the context ring and counts classes after the first divergence (CART-2204)', function ()
+    local rows = {}
+    for i = 1, 10 do rows[i] = ('PC: %04x : 0100 -( 0110 )-> 0008 ACCU: 0110'):format(i) end
+    local pa = file(table.concat(rows, '\n') .. '\n')
+    rows[8] = 'PC: 0008 : 0100 -( 0110 )-> 0008 ACCU: 0fff'
+    rows[9] = 'PC: 0009 : 0100 -( 0110 )-> 0008 ACCU: 0fff'
+    local pb = file(table.concat(rows, '\n') .. '\n')
+    local seen = 0
+    local r = T.lockstep(pa, pb, T.format('misc'), { context = 3, on_row = function () seen = seen + 1 end })
+    os.remove(pa); os.remove(pb)
+    eq(8, r.first.i); eq('differs:accu', r.first.class)
+    eq(3, #r.first.before); eq('pc=0007 src=0100 val=0110 dst=0008 accu=0110', r.first.before[3])
+    eq({ equal = 8, ['differs:accu'] = 2 }, r.classes)
+    eq({ equal = 1, ['differs:accu'] = 1 }, r.after, 'rows after the first divergence, the first itself excluded')
+    eq(10, seen)
+end)
+
+test('tracerows: the trace-lockstep tactic examples hold (CART-2204)', function ()
+    run_examples('trace-lockstep')
+end)
+
+test('tracerows: the trace-lockstep claim refuses a value whose pairs do not cover the longer stream (CART-2204)', function ()
+    local e = tb.load('trace-lockstep')
+    local held = e.claim({ compared = 3, counted = 3, classes = {}, a = { rows = 3 }, b = { rows = 4 } })
+    eq(false, held, 'a dropped tail row is not a lockstep')
+    eq(false, (e.claim({ compared = 4, counted = 3, classes = {}, a = { rows = 4 }, b = { rows = 4 } })), 'classes miss a pair')
+    eq(true, (e.claim({ compared = 4, counted = 4, classes = {}, a = { rows = 4 }, b = { rows = 2 } })))
+end)

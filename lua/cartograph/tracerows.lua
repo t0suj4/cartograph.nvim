@@ -102,6 +102,7 @@ function M.stream(path, spec)
     if not fd then return nil, err end
     local st = { n = 0, lines = 0, other = 0, unparsed = 0, xz = 0, attrs = {} }
     function st.next()
+        if st.closed then return nil end -- lockstep keeps asking a stream that has ended
         while true do
             local line = fd:read('*l')
             if not line then fd:close(); st.closed = true; return nil end
@@ -160,6 +161,77 @@ function M.distinct(path, spec, fields, group)
     end
     return { rows = st.n, distinct = distinct, groups = groups, order = order,
         other = st.other, unparsed = st.unparsed, xz_rows = st.xz, attrs = st.attrs }
+end
+
+--- A ROW BACK IN TEXT, canonical (lowercase hex, attributes first): for reports
+function M.text(spec, row)
+    local parts = {}
+    for a in pairs(row.attrs or {}) do parts[#parts + 1] = a:upper() end
+    table.sort(parts)
+    for _, f in ipairs(spec.fields) do parts[#parts + 1] = f .. '=' .. show(spec, row[f]) end
+    return table.concat(parts, ' ')
+end
+
+--- the CLASS of one lockstep pair: 'equal', 'differs:<fields>' (sorted; a stale field never compares, an attribute
+--- set on one side only is a field of its own, `+crash`, under any projection), 'only-a' / 'only-b' when one stream has ended
+function M.pair_class(spec, a, b, fields)
+    if not a then return 'only-b' end
+    if not b then return 'only-a' end
+    local diff = {}
+    for _, f in ipairs(fields or spec.fields) do
+        local sa, sb = false, false
+        for attr, st in pairs(spec.stale or {}) do
+            if st[f] then
+                if a.attrs and a.attrs[attr] then sa = true end
+                if b.attrs and b.attrs[attr] then sb = true end
+            end
+        end
+        if not (sa or sb) and show(spec, a[f]) ~= show(spec, b[f]) then diff[#diff + 1] = f end
+    end
+    local attrs = {}
+    for k in pairs(a.attrs or {}) do attrs[k] = true end
+    for k in pairs(b.attrs or {}) do attrs[k] = true end
+    for k in pairs(attrs) do
+        if not ((a.attrs or {})[k] and (b.attrs or {})[k]) then diff[#diff + 1] = '+' .. k end
+    end
+    if #diff == 0 then return 'equal' end
+    table.sort(diff)
+    return 'differs:' .. table.concat(diff, ',')
+end
+
+--- LOCKSTEP over two ordered streams (CART-2204): row i of A against row i of B — the same program from the same start
+--- runs identically up to its first divergence. -> { rows_a, rows_b, first = { i, class, a, b, before = {texts} } | nil,
+--- classes = { [class] = n } (every compared row), after = { [class] = n } (rows after the first divergence: counted,
+--- but no longer the same program point), counters }. `on_row(i, class, a, b)` sees every pair (the case-map
+--- classification, CART-2186). Streams both files; keeps only `context` agreed rows.
+function M.lockstep(path_a, path_b, spec, opts)
+    opts = opts or {}
+    local A, ea = M.stream(path_a, spec)
+    if not A then return nil, 'a: ' .. tostring(ea) end
+    local B, eb = M.stream(path_b, spec)
+    if not B then A.close(); return nil, 'b: ' .. tostring(eb) end
+    local ctx = opts.context or 6
+    local ring, first, classes, after = {}, nil, {}, {}
+    local i = 0
+    while true do
+        local a, b = A.next(), B.next()
+        if not a and not b then break end
+        i = i + 1
+        local cls = M.pair_class(spec, a, b, opts.fields)
+        classes[cls] = (classes[cls] or 0) + 1
+        if first then after[cls] = (after[cls] or 0) + 1 end
+        if not first and cls ~= 'equal' then
+            first = { i = i, class = cls, a = a and M.text(spec, a) or nil, b = b and M.text(spec, b) or nil,
+                before = { (table.unpack or unpack)(ring) } }
+        elseif not first then
+            ring[#ring + 1] = M.text(spec, a)
+            if #ring > ctx then table.remove(ring, 1) end
+        end
+        if opts.on_row then opts.on_row(i, cls, a, b) end
+    end
+    return { rows_a = A.n, rows_b = B.n, compared = i, first = first, classes = classes, after = after,
+        other_a = A.other, other_b = B.other, unparsed_a = A.unparsed, unparsed_b = B.unparsed,
+        xz_a = A.xz, xz_b = B.xz, attrs_a = A.attrs, attrs_b = B.attrs }
 end
 
 return M
