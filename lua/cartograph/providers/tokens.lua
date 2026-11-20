@@ -33,7 +33,7 @@ M.DIALECTS = {
         -- definer word -> kind of the word it defines (name = NEXT token)
         definers = {
             [':'] = 'function', code = 'function', defer = 'function',
-            synonym = 'function', alias = 'function',
+            synonym = 'function', alias = 'function', -- (alias: `xt ALIAS name`, the target ticked BEFORE, CART-2180)
             variable = 'var', ['2variable'] = 'var', fvariable = 'var',
             cvariable = 'var', constant = 'var', ['2constant'] = 'var',
             fconstant = 'var', value = 'var', ['2value'] = 'var',
@@ -735,8 +735,17 @@ function M.extract(root, opts)
                             open = { node = node, opener = key,
                                 sidx = key == ':' and (i + 2) or nil }
                         end
-                        if key == 'synonym' or key == 'alias' then
-                            -- SYNONYM new old: old is a mention
+                        -- ★ TWO ALIAS FORMS SHARE ONE WORD (CART-2180). gforth's `xt ALIAS name` takes its TARGET
+                        -- BEFORE, as an execution token (`' special? ALIAS special>?`), and only the name after; read
+                        -- as two names it swallowed the next token (sim.fs lost the `: dotable` after an ALIAS line).
+                        -- Open Firmware's `alias new old` is SYNONYM-shaped. The ticked word right before decides:
+                        -- measured, gforth writes 301 ticked forms, Open Firmware 0 of its 495
+                        local x, tick = toks[i - 1], toks[i - 2]
+                        local xt_form = key == 'alias' and x and tick and dialect.tickers[tick.t:lower()]
+                        if xt_form then
+                            pf.mentions[#pf.mentions + 1] = { name = x.t, l = x.l, c = x.c, from = node.id }
+                        elseif key == 'synonym' or key == 'alias' then
+                            -- SYNONYM new old / alias new old: old is a mention
                             if toks[i + 2] then
                                 pf.mentions[#pf.mentions + 1] =
                                     { name = toks[i + 2].t, l = toks[i + 2].l,

@@ -429,3 +429,41 @@ test('tokens: agc code falls through to the next label unless it jumps away', fu
     ok(not edges['A.agc::FIVE@5>A.agc::SIX@8[ref]'], 'a packed GOTO does not fall through')
     ok(edges['A.agc::SIX@8>A.agc::BANKCALL@9[ref]'].fall, 'SIX falls into BANKCALL')
 end)
+
+-- CART-2180: gforth's `xt ALIAS name` takes its TARGET before (an execution token, usually ticked) and only the NAME
+-- after. Read as `SYNONYM new old`, the token after the name was swallowed as the "old" word — loop-research sim.fs:132
+-- `' special? ALIAS special>?  ' special? ALIAS >special?` lost the `: dotable` on the next line.
+test('tokens: forth xt ALIAS name defines one name and swallows nothing; it refers to the ticked target (CART-2180)', function ()
+    local _, byid, edges = fixture({
+        ['sim.fs'] = table.concat({
+            ': special? ( c -- f ) 0= ;',
+            "' special? ALIAS special>?  ' special? ALIAS >special?",
+            ': dotable ( a -- b ) special>? ;',
+            ': use dotable ;',
+            'SYNONYM same special?',
+        }, '\n'),
+    })
+    ok(byid['sim.fs::special>?@1'] and byid['sim.fs::>special?@1'], 'both aliases are defined')
+    ok(byid['sim.fs::dotable@2'], 'the definition after the ALIAS line is not swallowed')
+    ok(edges['sim.fs::use@3>sim.fs::dotable@2[ref]'], 'a use of it resolves')
+    ok(edges['sim.fs::dotable@2>sim.fs::special>?@1[ref]'], 'a use of an alias resolves to the alias')
+    ok(edges['sim.fs::special>?@1>sim.fs::special?@0[ref]'], 'the alias refers to its ticked target')
+    -- SYNONYM keeps its own order: new old
+    ok(edges['sim.fs::same@4>sim.fs::special?@0[ref]'], 'SYNONYM new old still reads old after the name')
+end)
+
+-- (and Open Firmware's `alias new old`, no execution token before it, keeps the two-name reading: 495 of its aliases)
+test('tokens: an alias with no ticked target before it is the two-name form, alias new old (CART-2180)', function ()
+    local _, byid, edges = fixture({
+        ['ofw.fth'] = table.concat({
+            ': probe-usb ( -- ) ;',
+            'alias probe-usb2 probe-usb',
+            ': boot probe-usb2 ;',
+        }, '\n'),
+    })
+    ok(byid['ofw.fth::probe-usb2@1'], 'the alias is defined')
+    ok(byid['ofw.fth::boot@2'], 'the next definition is not swallowed')
+    ok(edges['ofw.fth::probe-usb2@1>ofw.fth::probe-usb@0[ref]'], 'the alias refers to the old name after it')
+    ok(edges['ofw.fth::boot@2>ofw.fth::probe-usb2@1[ref]'], 'a use of the alias resolves')
+    ok(not byid['ofw.fth::probe-usb@1'], 'the old name is no definition')
+end)
