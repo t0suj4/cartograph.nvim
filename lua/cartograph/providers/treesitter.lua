@@ -8684,7 +8684,7 @@ local function reduce_mentions(file, buf, L)
             -- (and never across LANGUAGES, CART-1587: the unique candidate is unique among the mention's OWN
             -- language's vars — 1007 of 8159 use edges on lua/cartograph linked a free lua name to a var of
             -- luajs/pack.js, the partition CART-1568 gave the call join)
-            local xc = not var and M._lang_list(cands, M.lang_of(file))
+            local xc = not var and M._var_defs(M._lang_list(cands, M.lang_of(file)))
             if xc and #xc == 1 and not xc[1].vlocal
                 and not (L.scopes and L.scopes[xc[1].file]
                     ~= L.scopes[file]) then
@@ -8974,7 +8974,7 @@ function M.lookups(nodes, root, narrow, edges)
             -- interface types/macros (ctype) are browse-only, not use targets
             var_named[n.name] = var_named[n.name] or {}
             table.insert(var_named[n.name],
-                { id = n.id, file = n.file, line = atr.sl(n.range), vlocal = n.vlocal })
+                { id = n.id, file = n.file, line = atr.sl(n.range), vlocal = n.vlocal, vext = n.vext })
         end
     end
     -- scope map: languages with a resolution boundary (rust crates) get
@@ -9696,6 +9696,19 @@ local function drop_overrides(nodes, edges, exact, tail)
         end
     end
     return n
+end
+-- ★ AN `extern` DECLARATION IS THE DEFINITION'S OWN NAME, NOT A SECOND VARIABLE (CART-2224). C / C++ mint
+-- `extern UnitArray unit_array;` in a header as a var (CART-0537: a declaration with no initializer is still the place
+-- writes are charged to), so a global has TWO var nodes, the header's declaration and the source's definition, and
+-- the cross-file fallback, which takes a name only when ONE var of it exists, dropped every use in every other file:
+-- 646 use edges on 7kaa (479 to unit_array) from e9c84ec3 on. The extern declarations step aside when exactly one
+-- definition remains. -> the list without them | the list as given
+function M._var_defs(list)
+    if not list or #list < 2 then return list end
+    local defs = {}
+    for _, v in ipairs(list) do if not v.vext then defs[#defs + 1] = v end end
+    if #defs == 1 then return defs end
+    return list
 end
 M._drop_overrides = drop_overrides -- (relink applies it to the merged graph: via M, the function is at the upvalue limit)
 
@@ -10529,7 +10542,8 @@ local MATCH_OPTS = { match_limit = 65536 }
                         torn = torn, decl = declonly or nil,
                         ty = spec.decl_type and spec.decl_type(namen, src) or nil, -- the declared type as written (CART-0696)
                         data = type(d) == 'table' and d or nil,
-                        vlocal = spec.var_local and spec.var_local(defn) or nil }
+                        vlocal = spec.var_local and spec.var_local(defn) or nil,
+                        vext = spec.var_extern and spec.var_extern(defn, src) or nil } -- (CART-2224)
                     if spec.decl_class then -- (CART-2119: a global receiver's class)
                         local vn = nodes[#nodes]
                         vn.tcls, vn.tptr = spec.decl_class(namen, src)
@@ -12919,7 +12933,7 @@ local MATCH_OPTS = { match_limit = 65536 }
             local list = {}
             for _, v in ipairs(vars) do
                 list[#list + 1] = { id = v.id, file = v.file,
-                    line = atr.sl(v.range), vlocal = v.vlocal }
+                    line = atr.sl(v.range), vlocal = v.vlocal, vext = v.vext }
             end
             var_named[name] = list
         end

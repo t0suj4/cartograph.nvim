@@ -107,6 +107,8 @@ M.SLOTS = {
     flocal = 'SCOPE&KEY',          -- C/C++: file-local by linkage (static, a source-file macro), CART-1081
     var_local = 'SCOPE&KEY',       -- a module VAR invisible outside its file (lua `local`): never the cross-file
                                    -- fallback target of a free name in another file (CART-1473)
+    var_extern = 'SCOPE&KEY',      -- C/C++: a var node minted from an `extern` declaration (no initializer); the
+                                   -- cross-file fallback prefers the one definition over it (CART-2224)
     clink = 'SCOPE&KEY',           -- C/C++: declared inside extern "C" (the C/C++ join bridge, CART-1079)
     escape_names = 'SCOPE&KEY',    -- names mentioned in a VALUE position in a file:
                                    -- the other half of exported_def, since a

@@ -7,6 +7,7 @@
 local tsutil = require 'cartograph.spec.tsutil'
 
 return {
+    var_extern = tsutil.c_var_extern, -- an `extern` declaration's var is the definition's own name (CART-2224)
     clink = tsutil.c_linkage, -- extern "C" evidence for the C/C++ join bridge (CART-1079)
     flocal = tsutil.c_file_local, -- `static` / source-file macro: invisible outside its file (CART-1081)
     torn_context = tsutil.c_torn_context, -- tear by damaged CONTEXT, not by position after an error (CART-1084)

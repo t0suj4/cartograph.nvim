@@ -212,6 +212,22 @@ end
 -- (in a class body) has class linkage and is exempt too. Found when the C/C++ join bridge (CART-1079) linked
 -- luanti's noise.cpp `next()` to lua's llex.c `next` macro and codeql's scanner.cc `advance` to another grammar's static.
 local C_HEADER = { h = true, hh = true, hpp = true, hxx = true, inl = true, ipp = true, tcc = true }
+-- (CART-2224) is this var's declaration an `extern` one with no initializer — a declaration of a variable defined
+-- elsewhere (`extern UnitArray unit_array;` in a header), not a definition? `extern int x = 1;` defines, and is no
+-- such declaration. defn is the var's @vdef node: the declaration itself, or something inside it.
+function M.c_var_extern(defn, src)
+    local d = defn
+    while d and d:type() ~= 'declaration' do d = d:parent() end
+    if not d then return false end
+    local ext = false
+    for _, c in M.inext, d, -1 do
+        local t = c:type()
+        if t == 'storage_class_specifier' and M.node_text(c, src) == 'extern' then ext = true end
+        if t == 'init_declarator' then return false end
+    end
+    return ext
+end
+
 function M.c_file_local(defn, src, file)
     local ext = file and file:match('%.([%w]+)$')
     if not ext or C_HEADER[ext:lower()] then return false end
