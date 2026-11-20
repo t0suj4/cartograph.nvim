@@ -50,9 +50,9 @@ return {
         value = 'string?', group = 'string?', generalize = 'string?', out = 'string?', limit = 'string?' },
     measure = function (store, p)
         local spec, why = spec_of(p)
-        if not spec then return nil, why end
+        if not spec then return { error = why } end
         local d, err = T.distinct(resolve(store, p.file), spec, p.pattern and nil or csv(p.fields), csv(p.group))
-        if not d then return nil, 'cannot read the trace: ' .. tostring(err) end
+        if not d then return { error = 'cannot read the trace: ' .. tostring(err) } end
         local gen = p.generalize == '1' or p.generalize == 'true'
         local A = gen and require('cartograph.algebra').load() or nil
         local limit = tonumber(p.limit) or 20
@@ -79,7 +79,7 @@ return {
         end
         if p.out and p.out ~= '' then
             local fd, e = io.open(resolve(store, p.out), 'w')
-            if not fd then return nil, 'cannot write ' .. tostring(p.out) .. ': ' .. tostring(e) end
+            if not fd then return { error = 'cannot write ' .. tostring(p.out) .. ': ' .. tostring(e) } end
             fd:write(vim.json.encode({ pos = all, neg = {} })); fd:close()
         end
         local rebuilt = true
@@ -90,6 +90,7 @@ return {
             generalized = gen or nil, rebuilt = gen and rebuilt or nil, out = (p.out ~= '' and p.out) or nil }
     end,
     claim = function (v)
+        if v.error then return false, v.error end
         if v.counted ~= v.rows then return false, ('the distinct tuples count %d rows, the stream read %d'):format(v.counted, v.rows) end
         if v.generalized and not v.rebuilt then return false, 'a group template does not re-instantiate one of its records' end
         return true, ('%d rows -> %d distinct tuples in %d group(s); %d non-row line(s), %d unparsed, %d row(s) with x/z values%s')
@@ -128,6 +129,12 @@ return {
             expect = { holds = true, check = function (v)
                 return v.rows == 3 and v.distinct == 3 and v.other == 1, vim.inspect(v)
             end },
+        },
+        {
+            name = 'an unknown format is refused, by name',
+            files = { ['t.log'] = 'x\n' },
+            params = { file = 't.log', format = 'nope' },
+            expect = { holds = false, check = function (v) return (v.error or ''):find('no trace format "nope"', 1, true) ~= nil, tostring(v.error) end },
         },
     },
 }

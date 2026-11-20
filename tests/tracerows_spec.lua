@@ -99,3 +99,46 @@ test('tracerows: the trace-lockstep claim refuses a value whose pairs do not cov
     eq(false, (e.claim({ compared = 4, counted = 3, classes = {}, a = { rows = 4 }, b = { rows = 4 } })), 'classes miss a pair')
     eq(true, (e.claim({ compared = 4, counted = 4, classes = {}, a = { rows = 4 }, b = { rows = 2 } })))
 end)
+
+test('tracerows: a case map is declared, never guessed — ranges inclusive, the first listed wins, x/z in no case (CART-2186)', function ()
+    local p = file('# c\n0010 0014 a\n\n0014 0018 b\n')
+    local m = T.cases(p)
+    os.remove(p)
+    eq(2, #m.cases); eq(1, m.overlaps)
+    eq('a', m.case_of(0x14).id, 'the first listed wins'); eq('b', m.case_of(0x18).id)
+    eq(nil, m.case_of(0x19)); eq(nil, m.case_of('00xx'))
+    local bad = file('0018 0010 backwards\n')
+    local m2, why = T.cases(bad)
+    os.remove(bad)
+    eq(nil, m2); ok(why:find(':1: last 10 is before first 18', 1, true), why)
+end)
+
+test('tracerows: keyjoin pairs (key, occurrence) — a skipped row is one-sided, not a shift; folded streams count repeats (CART-2186)', function ()
+    local spec = T.format('misc')
+    local pa = file('PC: 0010 : 0001 -( 0001 )-> 0002 ACCU: 0000\nPC: 0012 : 0001 -( 0001 )-> 0002 ACCU: 0000\nPC: 0014 : 0001 -( 0001 )-> 0002 ACCU: 0000\nPC: 0010 : 0001 -( 0009 )-> 0002 ACCU: 0000\n')
+    local pb = file('PC: 0010 : 0001 -( 0001 )-> 0002 ACCU: 0000\nPC: 0014 : 0001 -( 0001 )-> 0002 ACCU: 0000\nPC: 0010 : 0001 -( 0001 )-> 0002 ACCU: 0000\nPC: 0016 : 0001 -( 0001 )-> 0002 ACCU: 0000\nPC: 0016 : 0001 -( 0001 )-> 0002 ACCU: 0000\n')
+    local seen = {}
+    local r = T.keyjoin(T.stream(pa, spec), T.folded(T.stream(pb, spec), spec), spec,
+        { on_pair = function (at, cls, _, _, seq) seen[#seen + 1] = at .. ' ' .. cls .. ' ' .. seq end })
+    eq({ equal = 2, ['differs:val'] = 1, ['only-a'] = 1, ['only-b'] = 1 }, r.classes)
+    -- arrival order (a one-sided row is known only at the end), each pair's seq = the earlier side's row index
+    eq({ '0010#1 equal 1', '0014#1 equal 2', '0010#2 differs:val 3', '0012#1 only-a 2', '0016#1 only-b 4' }, seen)
+    local F = T.folded(T.stream(pb, spec), spec)
+    while F.next() do end
+    eq(1, F.repeats); eq(5, F.n, 'the stream underneath read every row')
+    os.remove(pa); os.remove(pb)
+end)
+
+test('tracerows: the trace-cases tactic examples hold (CART-2186)', function ()
+    run_examples('trace-cases')
+end)
+
+test('tracerows: the trace-cases claim refuses counts that do not add up (CART-2186)', function ()
+    local e = tb.load('trace-cases')
+    local function v(cases, pairs_n, div, classes) return { join = 'key', pairs = pairs_n, diverged = div, classes = classes, cases = cases, cases_hit = 1, ncases = 1, overlaps = 0 } end
+    eq(true, (e.claim(v({ { id = 'a', pairs = 3, agreed = 2, diverged = 1 } }, 3, 1, { x = 1 }))))
+    eq(false, (e.claim(v({ { id = 'a', pairs = 3, agreed = 1, diverged = 1 } }, 3, 1, { x = 1 }))), 'agreed + diverged ~= pairs')
+    eq(false, (e.claim(v({ { id = 'a', pairs = 3, agreed = 2, diverged = 1 } }, 4, 1, { x = 1 }))), 'a pair in no case')
+    eq(false, (e.claim(v({ { id = 'a', pairs = 3, agreed = 2, diverged = 1 } }, 3, 2, { x = 1 }))), 'a divergence in no case')
+    eq(false, (e.claim(v({ { id = 'a', pairs = 3, agreed = 2, diverged = 1 } }, 3, 1, { x = 2 }))), 'a class count too many')
+end)

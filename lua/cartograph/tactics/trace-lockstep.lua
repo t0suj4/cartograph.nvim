@@ -33,10 +33,10 @@ return {
         value = 'string?', fields = 'string?', context = 'string?' },
     measure = function (store, p)
         local spec, why = spec_of(p)
-        if not spec then return nil, why end
+        if not spec then return { error = why } end
         local r, err = T.lockstep(resolve(store, p.a), resolve(store, p.b), spec,
             { fields = csv(p.fields), context = tonumber(p.context) or 6 })
-        if not r then return nil, 'cannot read the traces: ' .. tostring(err) end
+        if not r then return { error = 'cannot read the traces: ' .. tostring(err) } end
         local classes = {}
         for c, n in pairs(r.classes) do classes[#classes + 1] = { class = c, n = n, after_first = r.after[c] or 0 } end
         table.sort(classes, function (x, y) if x.n ~= y.n then return x.n > y.n end return x.class < y.class end)
@@ -47,6 +47,7 @@ return {
             b = { rows = r.rows_b, other = r.other_b, unparsed = r.unparsed_b, xz_rows = r.xz_b, attrs = r.attrs_b } }
     end,
     claim = function (v)
+        if v.error then return false, v.error end
         if v.counted ~= v.compared then return false, ('the classes count %d pairs, %d were compared'):format(v.counted, v.compared) end
         local longer = math.max(v.a.rows, v.b.rows)
         if v.compared ~= longer then return false, ('%d pairs compared, the longer stream has %d rows'):format(v.compared, longer) end
@@ -109,6 +110,12 @@ return {
             files = { ['x'] = 'PC: 0010 : 0100 -( 0110 )-> 0008 ACCU: 0110\n', ['y'] = 'PC: 0010 : 0100 -( 0110 )-> 0008 ACCU: 0110\n' },
             params = { a = 'x', b = 'y' },
             expect = { holds = true, check = function (v) return v.first == nil and v.compared == 1, vim.inspect(v) end },
+        },
+        {
+            name = 'a missing trace is refused, naming the side',
+            files = { ['x'] = 'PC: 0010 : 0100 -( 0110 )-> 0008 ACCU: 0110\n' },
+            params = { a = 'x', b = 'missing' },
+            expect = { holds = false, check = function (v) return (v.error or ''):find('b: ', 1, true) ~= nil, tostring(v.error) end },
         },
     },
 }
