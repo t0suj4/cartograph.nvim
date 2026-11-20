@@ -486,6 +486,38 @@ end
 --- An undeclared param, a missing required one, and a param of a type this list does not name refuse as ill-posed BY
 --- NAME (an unknown type used to pass the value through unchecked).
 --- -> params | nil, why, class
+--- WHERE an `@path` param value points (CART-2211). An absolute path (or `~/…`) is itself. A RELATIVE one has two
+--- natural bases: the process's directory (a CLI caller's shell — what `@file` always meant there) and the GRAPH ROOT (the
+--- subject — the only base an MCP caller can know: the server's own directory is invisible to it, and a relative
+--- `examples=@x.json` over MCP was refused as unreadable). Both are tried; one existing file is the answer; two DIFFERENT
+--- files are refused as ambiguous, never picked between; none names every path tried.
+--- -> absolute path | nil, why, 'ill-posed'
+function M.at_path(store, path)
+    if path:sub(1, 1) == '/' then return path end
+    if path:sub(1, 2) == '~/' then return vim.fn.expand('~') .. path:sub(2) end
+    local cands, seen = {}, {}
+    local function add(base)
+        if not base or base == '' then return end
+        local full = vim.fn.fnamemodify(base .. '/' .. path, ':p')
+        if not seen[full] then seen[full] = true; cands[#cands + 1] = full end
+    end
+    add(vim.fn.getcwd())
+    add(store and store.data and store.data.root)
+    local found, real = {}, {}
+    for _, c in ipairs(cands) do
+        if vim.fn.filereadable(c) == 1 then
+            local r = vim.uv.fs_realpath(c) or c
+            if not real[r] then real[r] = true; found[#found + 1] = c end
+        end
+    end
+    if #found == 1 then return found[1] end
+    if #found > 1 then
+        return nil, ('@%s is ambiguous: %s (the working directory) and %s (the graph root) are different files — give an absolute path')
+            :format(path, found[1], found[2]), 'ill-posed'
+    end
+    return nil, ('cannot read %s (tried %s)'):format(path, table.concat(cands, ', ')), 'ill-posed'
+end
+
 function M.coerce(store, e, raw)
     raw = raw or {}
     local decl = e.params or {}
@@ -543,8 +575,10 @@ function M.coerce(store, e, raw)
             if type(v) ~= 'string' then return nil, ('param `%s` must be a string'):format(k), 'ill-posed' end
             local path = v:match('^@(.+)$')
             if path then
-                local fd = io.open(path)
-                if not fd then return nil, ('param `%s`: cannot read %s'):format(k, path), 'ill-posed' end
+                local at, awhy = M.at_path(store, path)
+                if not at then return nil, ('param `%s`: %s'):format(k, awhy), 'ill-posed' end
+                local fd = io.open(at)
+                if not fd then return nil, ('param `%s`: cannot read %s'):format(k, at), 'ill-posed' end
                 -- ★ THE FILE'S BYTES, EXACTLY: stripping a final newline here (for a definition written by writefile) made
                 -- every file CREATED through the edit verb lose its own (19 files, 2026-09-28) — a caller that wants a
                 -- trimmed text trims it

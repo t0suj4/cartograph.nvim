@@ -6,7 +6,8 @@
 -- (this veto) and NARROWING the holes (`closed`: the summary policy 'enumerate', each hole closed to the values its
 -- members bound, up to `cap`). A negative covered by a SINGLETON's template (the positive itself) is the features'
 -- limit — a different label on the same record — reported as `inseparable`, not a failure of the learner.
--- Input: `examples` = JSON { pos = [records], neg = [records] } (`@file` reads one; keys starting with `_` are labels,
+-- Input: `examples` = JSON { pos = [records], neg = [records] } (`@file` reads one — absolute, or relative to the working
+-- directory or the graph root, toolbelt.at_path; keys starting with `_` are labels,
 -- not features: `_where` names the site in the report), or `pos` / `neg` as lists of algebra terms. Records are read
 -- through the kv view (A.lua_kv) and encoded as ONE family, so positives and negatives share their shape.
 -- ★ A FAILED NEGATIVE IS A DIAGNOSTIC (USER 2026-10-18: "a failed negative could produce enough for diagnostics. Like
