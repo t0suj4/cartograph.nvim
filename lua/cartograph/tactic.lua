@@ -717,8 +717,8 @@ function eval(store, t, opts, where)
             return adopt(outcome(), { class = 'ill-posed', where = here, why = ('bind needs a DISCOVERY to measure; `%s` is a %s'):format(t.name, tostring(e.kind)) })
         end
         if e.kind == 'discovery' then
-            local okm, value = pcall(e.measure, store, p)
-            if not okm then return adopt(outcome(), { class = 'unbuilt', where = here, why = 'the measurement raised: ' .. tostring(value) }) end
+            local value, mwhy, mclass = tb.measure(e, store, p)
+            if value == nil and mwhy then return adopt(outcome(), { class = mclass or 'ill-posed', where = here, why = mwhy }) end
             local holds, cwhy = e.claim(value)
             local o = outcome()
             o.trace[1] = { where = here, verb = (t.op == 'bind' and 'bind:' or 'use:') .. t.name, ok = holds and true or false, why = cwhy }

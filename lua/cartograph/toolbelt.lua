@@ -734,6 +734,20 @@ function M.throwaway(src, label)
     return e
 end
 
+--- MEASURE a discovery (CART-2231): -> value | nil, why, class. A measure REFUSES its input with `nil, why`; the
+--- second value used to be dropped at every call site, so the refusal reached the claim as `nil` and crashed it
+--- (contrast-families with no positive examples). A measure that RAISES is 'unbuilt'; one that refuses is 'ill-posed'.
+--- (`{ error = why }` stays a VALUE its claim reads — the older convention, unchanged.) A throwaway that declares no
+--- claim may still measure nothing: nil with no reason is its value, as before.
+function M.measure(e, store, params)
+    local okm, value, why = pcall(e.measure, store, params or {})
+    if not okm then return nil, ('%s: the measurement raised: %s'):format(e.name, tostring(value)), 'unbuilt' end
+    if value == nil and (why ~= nil or e.claim) then
+        return nil, ('%s refused: %s'):format(e.name, why ~= nil and tostring(why) or 'the measurement returned nothing'), 'ill-posed'
+    end
+    return value
+end
+
 --- run an entry by name — or opts.entry, an entry already in hand (a throwaway) -> result | nil, why, class
 function M.run(store, name, params, opts)
     opts = opts or {}
@@ -747,8 +761,8 @@ function M.run(store, name, params, opts)
     else params, why, cls = M.coerce(store, e, params) end
     if not params then return nil, why, cls or 'ill-posed' end
     if e.kind == 'discovery' then
-        local okm, value = pcall(e.measure, store, params or {})
-        if not okm then return nil, ('%s: the measurement raised: %s'):format(name, tostring(value)), 'unbuilt' end
+        local value, mwhy, mclass = M.measure(e, store, params)
+        if value == nil and mwhy then return nil, mwhy, mclass or 'ill-posed' end
         if not e.claim then return { value = value, throwaway = e.throwaway or nil } end -- (a throwaway may claim nothing)
         local holds, cwhy = e.claim(value)
         return { value = value, holds = holds and true or false, why = cwhy, throwaway = e.throwaway or nil }

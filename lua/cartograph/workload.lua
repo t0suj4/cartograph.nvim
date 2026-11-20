@@ -87,8 +87,9 @@ local code, ours, name, pfile, out = _G.arg[1], _G.arg[2], _G.arg[3], _G.arg[4],
 package.path = code .. '/lua/?.lua;' .. code .. '/lua/?/init.lua;' .. ours .. '/lua/?.lua;' .. ours .. '/lua/?/init.lua;' .. package.path
 local fd = assert(io.open(pfile)); local p = vim.json.decode(fd:read('a')); fd:close()
 local e = require('cartograph.tactics.' .. name)
-local ok, v = pcall(e.measure, { data = { root = code } }, p)
-if not ok then v = { error = 'the measurement raised in ' .. code .. ': ' .. tostring(v) } end
+local ok, v, why = pcall(e.measure, { data = { root = code } }, p)
+if not ok then v = { error = 'the measurement raised in ' .. code .. ': ' .. tostring(v) }
+elseif v == nil then v = { error = name .. ' refused in ' .. code .. ': ' .. tostring(why or 'the measurement returned nothing') } end -- (CART-2231)
 fd = assert(io.open(out, 'w')); fd:write(vim.json.encode(v)); fd:close()
 ]]
 

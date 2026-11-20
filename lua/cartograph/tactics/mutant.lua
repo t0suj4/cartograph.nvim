@@ -40,8 +40,8 @@ local function measure(store, p)
         raw.repo = root
         local q, qwhy = tb.coerce(store, e, raw)
         if not q then return nil, qwhy end
-        local okm, value = pcall(e.measure, store, q)
-        if not okm then return nil, 'the discovery raised: ' .. tostring(value) end
+        local value, mwhy = tb.measure(e, store, q)
+        if value == nil and mwhy then return nil, mwhy end
         local holds, cwhy = e.claim(value)
         return { holds = holds and true or false, why = cwhy }
     end

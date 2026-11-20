@@ -631,3 +631,17 @@ test('spec-fails (the mutation oracle): the SUMMARY LINE decides; a spec that HA
     local gone = vim.wait(3000, function () return vim.system({ 'kill', '-0', pid }):wait().code ~= 0 end, 50)
     ok(gone, 'the hung child ' .. pid .. ' was killed with its process group')
 end)
+
+test('tactic: a used discovery that REFUSES its input (`nil, why`) stops the run ill-posed with its reason, never crashing its claim (CART-2231)', function ()
+    if not ready() then skip 'no lua parser' end
+    mkroot(ORIG)
+    local d = vim.fn.tempname(); vim.fn.mkdir(d, 'p')
+    local fd = assert(io.open(d .. '/refuser.lua', 'w'))
+    fd:write("return { name = 'refuser', kind = 'discovery', summary = 's', params = {}, examples = { { name = 'x' } }, "
+        .. "measure = function () return nil, 'nothing to measure here' end, claim = function (v) return v.n > 0, 'n' end }\n"); fd:close()
+    local r = run(T.seq(T.use('refuser'), W('a.lua')), { toolbelt_dir = d })
+    eq('failed', r.status); eq('ill-posed', r.class)
+    ok(tostring(r.why):find('nothing to measure here', 1, true), tostring(r.why))
+    local b = run(T.bind('refuser', {}, function () return W('a.lua') end), { toolbelt_dir = d })
+    eq('ill-posed', b.class); ok(tostring(b.why):find('refuser refused', 1, true), tostring(b.why))
+end)

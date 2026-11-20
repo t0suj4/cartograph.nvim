@@ -529,3 +529,34 @@ test('toolbelt (CART-1916): a project tactic is LISTED from its source, never ru
     os.remove(marker)
     vim.fn.delete(root .. '/.cartograph', 'rf')
 end)
+
+test('toolbelt: a discovery that REFUSES its input (`nil, why`) is refused ill-posed with its reason; a raise is unbuilt; a claimless throwaway may still measure nothing (CART-2231)', function ()
+    if not ready() then skip 'no lua parser or algebra' end
+    local st = require 'cartograph.store'
+    local r = tb.throwaway('return { measure = function () return nil, "no input here" end, claim = function (v) return v.x end }', 'r')
+    local res, why, class = tb.run(st, nil, {}, { entry = r })
+    eq(nil, res); eq('ill-posed', class); ok(tostring(why):find('no input here', 1, true), tostring(why))
+    -- nothing returned and a claim to read it: refused too, by name
+    local n = tb.throwaway('return { measure = function () end, claim = function (v) return v.x end }', 'n')
+    local _, nwhy, nclass = tb.run(st, nil, {}, { entry = n })
+    eq('ill-posed', nclass); ok(tostring(nwhy):find('returned nothing', 1, true), tostring(nwhy))
+    local x = tb.throwaway('return { measure = function () error("boom") end, claim = function () return true end }', 'x')
+    local _, xwhy, xclass = tb.run(st, nil, {}, { entry = x })
+    eq('unbuilt', xclass); ok(tostring(xwhy):find('boom', 1, true), tostring(xwhy))
+    local q = tb.throwaway('return { measure = function () return nil end }', 'q')
+    local qres = tb.run(st, nil, {}, { entry = q })
+    ok(qres ~= nil, 'a claimless throwaway measuring nothing is a value, as before'); eq(nil, qres.value)
+    -- the reproducer: contrast-families with no positive examples refuses with its own words, not a crash in its claim
+    local cres, cwhy, cclass = tb.run(st, 'contrast-families', { examples = '{"pos":[],"neg":[]}' })
+    eq(nil, cres); eq('ill-posed', cclass); ok(tostring(cwhy):find('no positive examples', 1, true), tostring(cwhy))
+end)
+
+test('workload.elsewhere: a measure that refuses in the other tree comes back as { error } WITH its reason, not "wrote no JSON: null" (CART-2231)', function ()
+    local code = vim.fn.tempname()
+    vim.fn.mkdir(code .. '/lua/cartograph/tactics', 'p')
+    local fd = assert(io.open(code .. '/lua/cartograph/tactics/zzrefuse.lua', 'w'))
+    fd:write("return { measure = function () return nil, 'nothing to measure in this tree' end }\n"); fd:close()
+    local v = require('cartograph.workload').elsewhere(code, 'zzrefuse', {})
+    vim.fn.delete(code, 'rf')
+    ok(type(v) == 'table' and tostring(v.error):find('nothing to measure in this tree', 1, true), vim.inspect(v))
+end)
