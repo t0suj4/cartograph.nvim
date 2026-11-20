@@ -36,7 +36,7 @@ Extensions, straight from each spec's `exts`:
 | rust | `rs` |
 | scheme | `scm` |
 | tsx | `tsx` |
-| typescript | `ts` |
+| typescript | `ts` `mts` `cts` (ES-module and CommonJS TypeScript, CART-2218) |
 | zig | `zig` |
 
 ## 2. The capability ladder

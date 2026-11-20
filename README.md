@@ -3093,7 +3093,7 @@ This was a real bug, caught on `ruby-lsp`: with one `max()` the Ruby code report
 Three tables ship: **Ruby** (10 syntax features 2.3 → 3.1, 18 gated methods),
 **Python** (11 features 3.3 → 3.12, 9 gated methods) and the **JS family** (13
 features ES2015 → ES2022, 6 gated methods, one table serving
-`.js/.mjs/.cjs/.jsx/.ts/.tsx`). A table is per-language, small and additive —
+`.js/.mjs/.cjs/.jsx/.ts/.mts/.cts/.tsx`). A table is per-language, small and additive —
 each entry is a node type plus an optional structural predicate — and adding one
 needs no engine change, since the languages a report covers are derived from the
 tables themselves.
