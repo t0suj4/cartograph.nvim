@@ -282,13 +282,11 @@ function M.walker(S, files)
             -- a namespace, a narrowed guard — never names a hoisted declaration today, and keeps binding p if one ever does)
             if h and hoisted[h] and not p then
                 hoisted[h] = nil
-                if #scopes == 1 then gdecl[name] = true; tops[#tops + 1] = { name, h } end
+                if #scopes == 1 then tops[#tops + 1] = { name, h } end
                 return h
             end
             local q = p or new()
-            if #scopes == 1 then -- (a script's top level is global: the tree's, if unlinked)
-                gdecl[name] = true; tops[#tops + 1] = { name, q }
-            end
+            if #scopes == 1 then tops[#tops + 1] = { name, q } end -- (a top-level binding: global if the file is a script)
             scopes[#scopes][name] = q; return q
         end
         local fnstack = {} -- { fp, this port }
@@ -874,7 +872,10 @@ function M.walker(S, files)
         end
         hoist(tree)
         for _, s in kids(tree) do if s:named() then stmt(s) end end
-        if not ownscope then for _, t in ipairs(tops) do stops[#stops + 1] = t end end
+        -- (only a SCRIPT's top level is global, so only a script's declaration makes the name the tree's own: a module's
+        -- `export function Mk` kept EXT off gjs:Mk, and another file's free `Mk().go()` answered a confident none,
+        -- CART-2216. gdecl is read at finish only)
+        if not ownscope then for _, t in ipairs(tops) do stops[#stops + 1] = t; gdecl[t[1]] = true end end
     end
     -- (`export * from`: every field either side knows — the source's exports, the names importers read — flows
     -- source → re-exporter; a chain of barrels to a fixpoint. `default` is not re-exported)

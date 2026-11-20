@@ -5936,3 +5936,30 @@ test('flowtype (ts): a call to a function or const declared later in the file re
     eq('exact:m.ts::B.bm@6', by['5:bm'], vim.inspect(by))
     eq('exact:m.ts::qq@7', by['7:qq'], 'a block\'s own declarations hoist within the block: ' .. vim.inspect(by))
 end)
+-- ★ ONLY A SCRIPT'S DECLARATION MAKES A GLOBAL THE TREE'S OWN (CART-2216): a module's (import / export) or a CommonJS
+-- file's top-level name is private to it, so another file's free read of that name is unknown code's global — it was
+-- kept off EXT and answered a confident none
+test('flowtype (js): a free read of a name only a MODULE declares is unknown, not a confident none (CART-2216)', function ()
+    if not parser_available('javascript') then skip 'no javascript parser' end
+    local function probes(files)
+        local root = tree(files)
+        store.ingest(ts.extract(root))
+        local by = {}
+        for _, p in ipairs(flowtype.of(store, { open = false }).probes) do
+            by[p.file .. ':' .. p.line .. ':' .. p.member] = p.kind .. (p.partial and '~' or '')
+        end
+        vim.fn.delete(root, 'rf')
+        return by
+    end
+    for _, m in ipairs({
+        'export function Mk() { return { go: function () { return 3 } } }\n',
+        'function Mk() { return { go: function () { return 3 } } }\nmodule.exports = Mk\n',
+        "import { Mk } from './k.js'\n", -- (an imported name: bound by declare's own path, not hoisted)
+    }) do
+        local by = probes { ['m.js'] = m, ['u.js'] = 'Mk().go()\n' }
+        eq('unknown', by['u.js:0:go'], vim.inspect(by))
+    end
+    -- a script's declaration still makes it the tree's own: no unknown code's value joins it
+    local s = probes { ['m.js'] = 'function Mk() { return { go: function () { return 3 } } }\n', ['u.js'] = 'Mk().go()\n' }
+    eq('exact', s['u.js:0:go'], vim.inspect(s))
+end)
