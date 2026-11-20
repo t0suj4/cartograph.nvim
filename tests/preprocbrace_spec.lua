@@ -134,10 +134,39 @@ test('c++: the split-initializer repair leaves every other conditional group alo
     eq(nil, repair('int f() {\n#if A\n  return 1;\n#else\n  return 2;\n#endif\n}\n' .. broken))
     -- a comparison continued into the group is no initializer
     eq(nil, repair('int v = a ==\n#if A\n  1;\n#else\n  2;\n#endif\n' .. broken))
+    -- braces inside strings do not make a branch unbalanced
+    eq(nil, repair('int f() {\n#if A\n  puts("{");\n#else\n  puts("}");\n#endif\n}\n' .. broken))
     -- a directive line ending in `=` is not a declaration
     eq(nil, repair('#define EQ =\n#if A\n{ 1 };\n#else\n{ 2 };\n#endif\n' .. broken))
     -- no alternative: nothing to choose between
     eq(nil, repair('int t[] =\n#if A\n{ 1 };\n#endif\n' .. broken))
     -- a parse without an error is never touched
     eq(nil, repair('int f() {\n#if A\n  return 1;\n#else\n  return 2;\n#endif\n}\n'))
+end)
+
+test('c++: a statement head written once per configuration keeps its first branch (CART-2222)', function ()
+    if not parser_available('cpp') then skip 'no cpp parser' end
+    local function parse(s) return vim.treesitter.get_string_parser(s, 'cpp'):parse()[1]:root() end
+    local function repair(s) return tsutil.preproc_init_repair(parse(s), s) end
+    -- OUNITA.cpp's shape: the `if` head differs per configuration, one body follows the group
+    local head = 'int f(int a, int b) {\n#ifdef DEBUG\n  if (a && b)\n#else\n  if (b)\n#endif\n  {\n    return 1;\n  }\n  return 0;\n}\n'
+    ok(parse(head):has_error(), 'the fixture reproduces')
+    local fixed = repair(head)
+    ok(fixed and fixed:find('if (a && b)', 1, true) and not fixed:find('if (b)', 1, true) and not parse(fixed):has_error(), tostring(fixed))
+    -- enet/multiplayer.cpp's shape: each branch opens the block the code after the group closes
+    -- (each branch ends in `;` — complete as a statement — yet leaves its `{` open: only the brace count sees it)
+    local brace = 'int g() {\n  int n = 0;\n#ifdef ANY\n  if (!open(0)) { n = 1;\n#else\n  if (!open(7)) { n = 2;\n#endif\n    n++;\n  }\n  return n;\n}\n'
+    ok(parse(brace):has_error(), 'the fixture reproduces')
+    local fixed2 = repair(brace)
+    ok(fixed2 and fixed2:find('open(0)', 1, true) and not fixed2:find('open(7)', 1, true) and not parse(fixed2):has_error(), tostring(fixed2))
+    eq(#brace, #fixed2, 'length-preserving')
+end)
+
+test('c++: a branch of multi-line #defines is complete — the repair leaves it (CART-2222)', function ()
+    if not parser_available('cpp') then skip 'no cpp parser' end
+    local function parse(s) return vim.treesitter.get_string_parser(s, 'cpp'):parse()[1]:root() end
+    -- gettext-gnu.h's shape: each configuration defines the same macros, their bodies continued with `\`
+    local macros = '#ifdef ENABLE_NLS\n# define tr(m) \\\n    real_tr (m)\n#else\n# define tr(m) \\\n    ((const char *) (m))\n#endif\nint broken( {\n'
+    ok(parse(macros):has_error(), 'the file has an error (elsewhere)')
+    eq(nil, tsutil.preproc_init_repair(parse(macros), macros))
 end)

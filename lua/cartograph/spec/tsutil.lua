@@ -909,10 +909,15 @@ end
 --     { … };
 --     #endif
 -- tree-sitter parses the branches as statements of their own, so the declaration ends at a dangling `=` and the rest
--- of the file is one ERROR: 196 + 56 defs torn. The repair keeps the FIRST branch and blanks (length-preserving) the
--- group's directive lines and every other branch, for a group with alternatives (#else / #elif) that starts right
--- after a line ending in `=`: the declaration then reads as the first configuration wrote it. Gated, like the brace
--- repair, on the parse already having an error. -> repaired source | nil
+-- of the file is one ERROR: 196 + 56 defs torn. The same holds for a statement HEAD written once per configuration
+-- (OUNITA.cpp `#ifdef DEBUG` / `if (a && b)` / `#else` / `if (b)` / `#endif` / `{ … }`, and with the `{` inside each
+-- branch in enet/multiplayer.cpp). The repair keeps the FIRST branch and blanks (length-preserving) the group's
+-- directive lines and every other branch, for a group with alternatives (#else / #elif) whose branches are not
+-- complete on their own: it starts right after a line ending in `=`, or EVERY branch ends mid-statement (its last
+-- code character is not `;` / `}`), or every branch leaves its braces unbalanced. The code then reads as the first
+-- configuration wrote it. Gated, like the brace repair, on the parse already having an error. A directive and its
+-- continuation lines are no statement: a branch of multi-line `#define`s is complete (read as code, gettext-gnu.h's
+-- macro branches looked unfinished and lost 15 real function declarations). -> repaired source | nil
 function M.preproc_init_repair(root, src)
     if not (root and root:has_error()) or not src:find('#%s*if') then return nil end
     local lines = vim.split(src, '\n', { plain = true })
@@ -967,7 +972,28 @@ function M.preproc_init_repair(root, src)
             local g = table.remove(stack)
             g.branches[#g.branches][2] = k - 1
             g.dirs[#g.dirs + 1] = { k, last }
-            if g.eq and #g.branches > 1 then
+            -- (every branch incomplete: ends mid-statement, or opens / closes more braces than it matches)
+            local open_end, unbal = #g.branches > 1, #g.branches > 1
+            for _, b in ipairs(g.branches) do
+                local lastc, bal = nil, 0
+                local j = b[1]
+                while j <= (b[2] or 0) do
+                    local dd, dl = directive(j)
+                    if dd then
+                        j = dl + 1 -- (a directive and its continuation lines: a `#define` body is no statement)
+                    else
+                        local c = code[j]:gsub('"[^"]*"', '""'):gsub("'[^']*'", "''")
+                        local _, o = c:gsub('{', ''); local _, cl = c:gsub('}', '')
+                        bal = bal + o - cl
+                        local t = c:match('(%S)%s*$')
+                        if t then lastc = t end
+                        j = j + 1
+                    end
+                end
+                if lastc == nil or lastc == ';' or lastc == '}' then open_end = false end
+                if bal == 0 then unbal = false end
+            end
+            if (g.eq or open_end or unbal) and #g.branches > 1 then
                 for _, r in ipairs(g.dirs) do blank[#blank + 1] = r end
                 for b = 2, #g.branches do blank[#blank + 1] = g.branches[b] end
             end

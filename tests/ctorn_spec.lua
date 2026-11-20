@@ -60,9 +60,22 @@ end)
 
 test('ctorn: a def nested in a function body by preprocessor-split braces is kept when its name is QUALIFIED (v8 ppc LoadPC)', function ()
     if not parser_available('cpp') then skip 'no cpp parser' end
+    -- (the RAW parse: since CART-2222 extraction repairs this split — each #if branch opens a `{` — so the nesting
+    -- the structural check judges exists only before the repair; the check still decides every damage it cannot fix)
+    local tsutil = require 'cartograph.spec.tsutil'
+    local src = table.concat(vim.fn.readfile(FIX .. '/split.cpp'), '\n')
+    local root = vim.treesitter.get_string_parser(src, 'cpp'):parse()[1]:root()
+    local function def_at(row)
+        local d = root:named_descendant_for_range(row, 6, row, 6)
+        while d and d:type() ~= 'function_definition' do d = d:parent() end
+        return d
+    end
+    eq(false, tsutil.c_torn_context(def_at(16), 'Qual::later'), 'Qual::later names its own class, wherever the tree put it')
+    eq(true, tsutil.c_torn_context(def_at(18), 'unqual_after'), 'an unqualified name nested in a body may have lost its class')
+    -- and through extraction the repair un-nests both: neither is torn (CART-2222)
     local g = graph()
-    eq(nil, g.nodes['split.cpp::Qual::later@16'].torn, 'Qual::later names its own class, wherever the tree put it')
-    eq(true, g.nodes['split.cpp::unqual_after@18'].torn, 'an unqualified name nested in a body may have lost its class')
+    eq(nil, g.nodes['split.cpp::Qual::later@16'].torn)
+    eq(nil, g.nodes['split.cpp::unqual_after@18'].torn)
 end)
 
 test('ctorn: the structural check spares a def cartograph NAMED with its class (v8 JSCallReducerAssembler::ReceiverInput)', function ()
