@@ -1,0 +1,165 @@
+-- tracerows.lua — ORDERED OBSERVATION FILES READ AS TERMS (CART-2203, CART-2204, CART-2186).
+-- @langs any (a declared row format, not a grammar)
+--
+-- An instruction trace is an ordered stream of rows, one observation each: the loop-research MISC traces are
+-- `PC: 0010 : 0100 -( 0110 )-> 0008 ACCU: 0110` from the emulator (sim.fs .stat, uppercase, a `CRASH ` prefix on a
+-- caught crash) and from the HDL ($fwrite, lowercase, `x` / `z` digits where a bit is unknown). They were read by
+-- hand-written tools outside cartograph (tools/trace.lua, firstdiv.lua, compare.lua); this is the reader.
+--
+-- A FORMAT is declared, never guessed:
+--   pattern   a Lua pattern that ANCHORS a row anywhere in a line (UART bytes can share the stream), one capture
+--             per field
+--   fields    the captures' names, in order
+--   value     how a capture is read: 'hex' (an integer; a value with an x / z digit is KEPT AS PRINTED — unknown is a
+--             value, not a number, and 'X' (partly unknown) is not 'x' (all unknown)), 'int', or 'str'
+--   prefixes  words right before the anchor that are ATTRIBUTES of the row, not another row: CRASH -> crash = true
+--   stale     attribute -> fields whose value is not an observation when it is set (a crash row's `val`)
+-- Non-row lines are skipped and counted (`other`); a line with the anchor's first word that does not parse is
+-- counted as `unparsed` — a half row cut by $finish.
+--
+-- Everything STREAMS: a 2M-row trace is read line by line, never loaded whole.
+local M = {}
+
+local H4 = '([0-9a-fA-FxXzZ][0-9a-fA-FxXzZ][0-9a-fA-FxXzZ][0-9a-fA-FxXzZ])'
+
+M.FORMATS = {
+    -- the MISC CPU traces of the loop research: emulator and HDL share one row shape
+    misc = {
+        pattern = 'PC: ' .. H4 .. ' : ' .. H4 .. ' %-%( ' .. H4 .. ' %)%-> ' .. H4 .. ' ACCU: ' .. H4,
+        anchor = 'PC: ',
+        fields = { 'pc', 'src', 'val', 'dst', 'accu' },
+        value = 'hex',
+        prefixes = { CRASH = 'crash' },
+        stale = { crash = { val = true } },
+    },
+}
+
+--- a format by name, or a caller's own declaration (pattern + fields at least) -> spec | nil, why
+function M.format(f)
+    if type(f) == 'table' then
+        if type(f.pattern) ~= 'string' or type(f.fields) ~= 'table' or #f.fields == 0 then
+            return nil, 'a format declares `pattern` (one capture per field) and `fields`'
+        end
+        return f
+    end
+    local spec = M.FORMATS[f or 'misc']
+    if not spec then return nil, ('no trace format %q (known: misc; or declare pattern + fields)'):format(tostring(f)) end
+    return spec
+end
+
+local function read_value(how, s)
+    if how == 'hex' then
+        if s:find('[xXzZ]') then return s end
+        return tonumber(s, 16)
+    elseif how == 'int' then
+        return tonumber(s) or s
+    end
+    return s
+end
+M.read_value = read_value
+
+--- one line -> row | nil, unparsed (true when the line carried the anchor but did not parse)
+--- row = { <field> = value …, attrs = { crash = true } | nil }
+function M.parse_line(spec, line)
+    local caps = { line:find(spec.pattern) }
+    local s = caps[1]
+    if not s then
+        return nil, spec.anchor ~= nil and line:find(spec.anchor, 1, true) ~= nil
+    end
+    local row = {}
+    for i, f in ipairs(spec.fields) do row[f] = read_value(spec.value or 'str', caps[i + 2]) end
+    local pre = line:sub(1, s - 1)
+    for word, attr in pairs(spec.prefixes or {}) do
+        if pre:match(word .. '%s*$') then row.attrs = row.attrs or {}; row.attrs[attr] = true end
+    end
+    return row
+end
+
+--- the canonical text of one value: an integer as lowercase hex (when the format is hex), anything else as printed
+local function show(spec, v)
+    if type(v) == 'number' and spec.value == 'hex' then return ('%04x'):format(v) end
+    return tostring(v)
+end
+M.show = show
+
+--- the observation key of a row over `fields` (default all): a stale field reads as its attribute, so a crash row
+--- never compares by its stale `val`
+function M.key(spec, row, fields)
+    local parts = {}
+    for _, f in ipairs(fields or spec.fields) do
+        local v = row[f]
+        for attr, st in pairs(spec.stale or {}) do
+            if row.attrs and row.attrs[attr] and st[f] then v = attr:upper() end
+        end
+        parts[#parts + 1] = show(spec, v)
+    end
+    return table.concat(parts, ' ')
+end
+
+--- a STREAM over a file: next() -> row, index (1-based among rows), lineno | nil; counters on the stream
+function M.stream(path, spec)
+    local fd, err = io.open(path, 'rb')
+    if not fd then return nil, err end
+    local st = { n = 0, lines = 0, other = 0, unparsed = 0, xz = 0, attrs = {} }
+    function st.next()
+        while true do
+            local line = fd:read('*l')
+            if not line then fd:close(); st.closed = true; return nil end
+            st.lines = st.lines + 1
+            local row, half = M.parse_line(spec, line)
+            if row then
+                st.n = st.n + 1
+                for a in pairs(row.attrs or {}) do st.attrs[a] = (st.attrs[a] or 0) + 1 end
+                for _, f in ipairs(spec.fields) do
+                    if type(row[f]) == 'string' and spec.value == 'hex' then st.xz = st.xz + 1; break end
+                end
+                return row, st.n, st.lines
+            elseif half then st.unparsed = st.unparsed + 1
+            else st.other = st.other + 1 end
+        end
+    end
+    function st.close() if not st.closed then fd:close(); st.closed = true end end
+    return st
+end
+
+--- a row as a plain RECORD (the kv view the algebra reads: kv_generalize, drift, contrast-families): its fields and
+--- its attributes; a stale field is dropped
+function M.record(spec, row, fields)
+    local r = {}
+    for _, f in ipairs(fields or spec.fields) do
+        local stale = false
+        for attr, st in pairs(spec.stale or {}) do if row.attrs and row.attrs[attr] and st[f] then stale = true end end
+        if not stale then r[f] = row[f] end
+    end
+    for a in pairs(row.attrs or {}) do r[a] = true end
+    return r
+end
+
+--- DEDUPLICATE a stream to its distinct tuples over `fields` (default all), grouped by `group` (a field list, or nil
+--- for one group). -> { rows, distinct, groups = { [gkey] = { key = gkey, tuples = { {record, n, first} … } } },
+--- order = { gkey … }, counters } — a 2M-row trace becomes the few thousand distinct moves the algebra can take
+function M.distinct(path, spec, fields, group)
+    local st, err = M.stream(path, spec)
+    if not st then return nil, err end
+    local groups, order, seen, distinct = {}, {}, {}, 0
+    while true do
+        local row, i = st.next()
+        if not row then break end
+        local k = M.key(spec, row, fields)
+        local gk = group and M.key(spec, row, group) or ''
+        local g = groups[gk]
+        if not g then g = { key = gk, tuples = {} }; groups[gk] = g; order[#order + 1] = gk end
+        local t = seen[gk .. '\0' .. k]
+        if t then t.n = t.n + 1
+        else
+            t = { record = M.record(spec, row, fields), key = k, n = 1, first = i }
+            seen[gk .. '\0' .. k] = t
+            g.tuples[#g.tuples + 1] = t
+            distinct = distinct + 1
+        end
+    end
+    return { rows = st.n, distinct = distinct, groups = groups, order = order,
+        other = st.other, unparsed = st.unparsed, xz_rows = st.xz, attrs = st.attrs }
+end
+
+return M
