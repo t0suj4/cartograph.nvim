@@ -38,6 +38,7 @@ M.NODE_FIELDS = {
     clink = true,    -- C/C++: declared inside extern "C" (the C/C++ join bridge, CART-1079)
     retflow = true,  -- type-variable return: the return expressions as type terms (java_ret_flow, CART-1077)
     cpath = true,    -- the dotted NESTED-CLASS path of a java method's class (spec.def_path, CART-1077)
+    nsp = true,      -- a C++ def's enclosing NAMESPACE path, '' at global scope (spec.def_namespace, CART-2148; undeclared until CART-2219)
     abody = true,    -- the innermost anonymous / enum-constant class body around a def: { sl, sc, el, ec } (CART-2124)
     incl = true,     -- an INCLUDER by its body (php): { i = parameter, pre | ptail } (spec.def_includes, CART-2126)
     entry = true, exported = true, effects = true, apertures = true, mtab = true, mlit = true, nsal = true, drk = true, -- (mtab: a module node's exported table; mlit: its `return { k = f }` export map, CART-2141; drk: a dotted def's root binder, CART-1715)

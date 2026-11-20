@@ -215,3 +215,14 @@ test('c++: a class-qualified call admits only that class\'s or a base\'s method 
     end
     vim.fn.delete(root, 'rf')
 end)
+
+-- (the namespace path is a DECLARED node field: CART-2148 minted n.nsp and never declared it, so every C++ graph since
+-- carried node-field schema violations — 5,009 on the 7kaa gate — that no spec looked at)
+test('c++: a def\'s namespace path is a declared node field — the graph validates clean', function ()
+    if not parser_available('cpp') then skip 'no cpp parser' end
+    local root = tree()
+    local d = ts.extract(root)
+    vim.fn.delete(root, 'rf')
+    local r = require('cartograph.validate').check(d)
+    eq(nil, r.violations['node-field'], vim.inspect(r.violations['node-field']))
+end)
