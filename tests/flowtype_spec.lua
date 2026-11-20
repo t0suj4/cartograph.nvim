@@ -5900,4 +5900,13 @@ test('flowtype (js): a script\'s top-level declaration is the global other scrip
         local m = probes { ['a.js'] = a, ['b.js'] = 'new Maker2().go2()\n' }
         ok(not (m['b.js:0:go2'] or ''):find('exact', 1, true), 'a module\'s top level is not global: ' .. vim.inspect(m))
     end
+    -- two scripts that each declare `init` keep their own: each one's call stays exact, a third script's read sees both
+    local d = probes {
+        ['a.js'] = 'function init() { return { go: function () { return 1 } } }\ninit().go()\n',
+        ['b.js'] = 'function init() { return { go: function () { return 2 } } }\ninit().go()\n',
+        ['c.js'] = 'init().go()\n',
+    }
+    eq('exact:a.js::go@0', d['a.js:1:go'], vim.inspect(d))
+    eq('exact:b.js::go@0', d['b.js:1:go'], vim.inspect(d))
+    eq('set:a.js::go@0,b.js::go@0', d['c.js:0:go'], vim.inspect(d))
 end)

@@ -23,6 +23,7 @@ function M.walker(S, files)
     -- (CART-2155: the GLOBALS the tree reads, writes and declares at a file's top level — a global it only READS is the
     -- host's or unknown code's: `window`, `globalThis`, `JSON`, CommonJS `require` — seeded EXT once every file is walked)
     local gread, gwrite, gdecl, dynimport = {}, {}, {}, false
+    local stops = {} -- { name, port }: a SCRIPT's top-level bindings, linked to gjs:<name> at finish (CART-2178)
     -- (CART-2159: host calls modelled in place of the unknown-code call — { callee, args, res }, made for real at finish
     -- when the tree turns out to bind the global itself)
     local hostcalls = {}
@@ -234,7 +235,7 @@ function M.walker(S, files)
         local function export(name, v) edge(v, ofp(exportto[#exportto], name)) end
         local scopes = { {} }
         -- ★ A SCRIPT'S TOP LEVEL IS THE GLOBAL SCOPE (CART-2178): `function Maker(){}` in a.js is the `Maker` b.js reads.
-        -- Each top-level binding is linked both ways to gjs:<name> after the walk — only when the file is a SCRIPT: no
+        -- Each top-level binding is linked to gjs:<name> at finish — only when the file is a SCRIPT: no
         -- import / export statement and no free read of CommonJS's `require` / `module` / `exports` (a CommonJS file's
         -- top level is its wrapper function's, so its names are its own). (.mjs / .cjs files are not walked at all)
         local tops, ownscope = {}, false
@@ -836,11 +837,24 @@ function M.walker(S, files)
             end
         end
         for _, s in kids(tree) do if s:named() then stmt(s) end end
-        if not ownscope then for _, t in ipairs(tops) do local g = port('gjs:' .. t[1]); edge(t[2], g); edge(g, t[2]) end end
+        if not ownscope then for _, t in ipairs(tops) do stops[#stops + 1] = t end end
     end
     -- (`export * from`: every field either side knows — the source's exports, the names importers read — flows
     -- source → re-exporter; a chain of barrels to a fixpoint. `default` is not re-exported)
     local function finish()
+        -- (CART-2178: each script's top-level binding flows INTO its global, so another script's read sees it. Back from
+        -- the global — another script's assignment reaching the declaring script's own name — only when ONE script
+        -- declares the name: two scripts that each define `init` are often never loaded together (a page each, a .js and
+        -- its .min.js), and the back edge made each one's own `init().go()` a set of both. AT FINISH, not as each file
+        -- ends: the solve propagates as edges arrive and CAP drops out by arrival order, and the same edges added
+        -- per file took magento/js's closed solve from 1.1 GB to past the 2.86 GB cap)
+        local ndecl = {}
+        for _, t in ipairs(stops) do ndecl[t[1]] = (ndecl[t[1]] or 0) + 1 end
+        for _, t in ipairs(stops) do
+            local g = port('gjs:' .. t[1])
+            edge(t[2], g)
+            if ndecl[t[1]] == 1 then edge(g, t[2]) end
+        end
         -- (CART-2155: a global the tree only reads holds unknown code's value — it was an EMPTY port, so `JSON.parse(s).m()`
         -- or `window.foo.m()` answered none, and an instanceof guard over it narrowed. One the tree writes or declares at
         -- a top level is the tree's own; a dynamic import() of anything, unknown code's too)
