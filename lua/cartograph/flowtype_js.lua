@@ -237,8 +237,9 @@ function M.walker(S, files)
         -- ★ A SCRIPT'S TOP LEVEL IS THE GLOBAL SCOPE (CART-2178): `function Maker(){}` in a.js is the `Maker` b.js reads.
         -- Each top-level binding is linked to gjs:<name> at finish — only when the file is a SCRIPT: no
         -- import / export statement and no free read of CommonJS's `require` / `module` / `exports` (a CommonJS file's
-        -- top level is its wrapper function's, so its names are its own). (.mjs / .cjs files are not walked at all)
-        local tops, ownscope = {}, false
+        -- top level is its wrapper function's, so its names are its own). An .mjs file is an ES module and a .cjs file
+        -- CommonJS, whatever they contain (CART-2215)
+        local tops, ownscope = {}, file:match('%.[mc]js$') ~= nil
         for _, c in kids(tree) do
             local ct = c:type()
             if ct == 'import_statement' or ct == 'export_statement' then ownscope = true; break end

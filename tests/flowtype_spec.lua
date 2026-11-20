@@ -5963,3 +5963,24 @@ test('flowtype (js): a free read of a name only a MODULE declares is unknown, no
     local s = probes { ['m.js'] = 'function Mk() { return { go: function () { return 3 } } }\n', ['u.js'] = 'Mk().go()\n' }
     eq('exact', s['u.js:0:go'], vim.inspect(s))
 end)
+-- ★ .mjs AND .cjs ARE WALKED (CART-2215): the extractor took them and flowtype skipped them — no probe, no exports. An
+-- .mjs file is an ES module and a .cjs file CommonJS by its extension: neither's top level is global
+test('flowtype (js): .mjs and .cjs files are walked, and their top level is their own (CART-2215)', function ()
+    if not parser_available('javascript') then skip 'no javascript parser' end
+    local root = tree({
+        ['lib.mjs'] = 'export function mk() { return { go: function () { return 1 } } }\nfunction Own() { return { own: function () { return 2 } } }\n',
+        ['use.mjs'] = "import { mk } from './lib.mjs'\nmk().go()\n",
+        ['c.cjs'] = 'function Cj() { return { cj: function () { return 3 } } }\nCj().cj()\n',
+        ['s.js'] = 'Own().own()\nCj().cj()\n',
+    })
+    store.ingest(ts.extract(root))
+    local by = {}
+    for _, p in ipairs(flowtype.of(store, { open = false }).probes) do
+        by[p.file .. ':' .. p.line .. ':' .. p.member] = p.kind .. ':' .. table.concat(p.targets or {}, ',')
+    end
+    vim.fn.delete(root, 'rf')
+    eq('exact:lib.mjs::go@0', by['use.mjs:1:go'], 'an .mjs import reaches its export: ' .. vim.inspect(by))
+    eq('exact:c.cjs::cj@0', by['c.cjs:1:cj'], 'a .cjs file\'s own calls get probes: ' .. vim.inspect(by))
+    ok(not (by['s.js:0:own'] or ''):find('exact', 1, true), 'an .mjs top level is not global: ' .. vim.inspect(by))
+    ok(not (by['s.js:1:cj'] or ''):find('exact', 1, true), 'a .cjs top level is not global: ' .. vim.inspect(by))
+end)
