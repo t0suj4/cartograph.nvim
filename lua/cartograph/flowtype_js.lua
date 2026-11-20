@@ -40,6 +40,9 @@ function M.walker(S, files)
         for _, e in ipairs(EXTS) do
             local cand = base:gsub('%.js$', '') .. e
             if inset[cand] then return cand end
+            -- (TypeScript's ESM / CommonJS rule: `./x.mjs` names the source x.mts, `./x.cjs` x.cts — CART-2218)
+            local mc = base:match('%.([mc])js$')
+            if mc and e == '' and inset[base:sub(1, -4) .. mc .. 'ts'] then return base:sub(1, -4) .. mc .. 'ts' end
             if inset[base .. e] then return base .. e end
         end
         return nil
@@ -190,7 +193,7 @@ function M.walker(S, files)
         return o
     end
     local function walk(file, src)
-        local lang = file:match('%.tsx$') and 'tsx' or (file:match('%.tsx?$') and 'typescript' or 'javascript')
+        local lang = file:match('%.tsx$') and 'tsx' or ((file:match('%.tsx?$') or file:match('%.[mc]ts$')) and 'typescript' or 'javascript')
         local okp, parser = pcall(vim.treesitter.get_string_parser, src, lang)
         if not okp then return end
         local tree = parser:parse()[1]:root()
@@ -237,9 +240,9 @@ function M.walker(S, files)
         -- ★ A SCRIPT'S TOP LEVEL IS THE GLOBAL SCOPE (CART-2178): `function Maker(){}` in a.js is the `Maker` b.js reads.
         -- Each top-level binding is linked to gjs:<name> at finish — only when the file is a SCRIPT: no
         -- import / export statement and no free read of CommonJS's `require` / `module` / `exports` (a CommonJS file's
-        -- top level is its wrapper function's, so its names are its own). An .mjs file is an ES module and a .cjs file
-        -- CommonJS, whatever they contain (CART-2215)
-        local tops, ownscope = {}, file:match('%.[mc]js$') ~= nil
+        -- top level is its wrapper function's, so its names are its own). An .mjs / .mts file is an ES module and a .cjs /
+        -- .cts file CommonJS, whatever they contain (CART-2215, CART-2218)
+        local tops, ownscope = {}, file:match('%.[mc][jt]s$') ~= nil
         for _, c in kids(tree) do
             local ct = c:type()
             if ct == 'import_statement' or ct == 'export_statement' then ownscope = true; break end

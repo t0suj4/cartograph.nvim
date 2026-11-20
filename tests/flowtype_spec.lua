@@ -5984,3 +5984,28 @@ test('flowtype (js): .mjs and .cjs files are walked, and their top level is thei
     ok(not (by['s.js:0:own'] or ''):find('exact', 1, true), 'an .mjs top level is not global: ' .. vim.inspect(by))
     ok(not (by['s.js:1:cj'] or ''):find('exact', 1, true), 'a .cjs top level is not global: ' .. vim.inspect(by))
 end)
+-- ★ .mts AND .cts ARE TYPESCRIPT (CART-2218): extracted with the typescript grammar (type syntax parses), walked, their
+-- top level their own; `./x.mjs` in an import names the source x.mts, as TypeScript resolves it
+test('flowtype (ts): .mts and .cts files are extracted as typescript and walked; ./x.mjs imports x.mts (CART-2218)', function ()
+    if not parser_available('typescript') then skip 'no typescript parser' end
+    local root = tree({
+        ['lib.mts'] = 'export function mk(): { go(): number } { return { go(): number { return 1 } } }\nfunction Own(): { own(): number } { return { own() { return 2 } } }\n',
+        ['use.mts'] = "import { mk } from './lib.mjs'\nconst n: number = mk().go()\n",
+        ['c.cts'] = 'function Cj(): { cj(): number } { return { cj() { return 3 } } }\nconst m: number = Cj().cj()\n',
+        ['s.ts'] = 'Own().own()\nCj().cj()\n',
+    })
+    local data = ts.extract(root)
+    store.ingest(data)
+    local fns = {}
+    for _, n in ipairs(data.nodes) do if n.kind == 'function' then fns[n.file .. ':' .. n.name] = true end end
+    local by = {}
+    for _, p in ipairs(flowtype.of(store, { open = false }).probes) do
+        by[p.file .. ':' .. p.line .. ':' .. p.member] = p.kind .. ':' .. table.concat(p.targets or {}, ',')
+    end
+    vim.fn.delete(root, 'rf')
+    ok(fns['lib.mts:mk'] and fns['c.cts:Cj'], 'an .mts / .cts file is extracted: ' .. vim.inspect(fns))
+    eq('exact:lib.mts::go@0', by['use.mts:1:go'], 'an ./x.mjs import reaches x.mts: ' .. vim.inspect(by))
+    eq('exact:c.cts::cj@0', by['c.cts:1:cj'], vim.inspect(by))
+    ok(not (by['s.ts:0:own'] or ''):find('exact', 1, true), 'an .mts top level is not global: ' .. vim.inspect(by))
+    ok(not (by['s.ts:1:cj'] or ''):find('exact', 1, true), 'a .cts top level is not global: ' .. vim.inspect(by))
+end)

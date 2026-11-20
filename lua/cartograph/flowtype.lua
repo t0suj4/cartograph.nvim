@@ -5549,7 +5549,7 @@ local function build(store, opts)
         local seen = {}
         for _, n in ipairs(store.data.nodes) do
             local f = n.file
-            if type(f) == 'string' and (f:match('%.lua$') or f:match('%.go$') or f:match('%.[jt]sx?$') or f:match('%.[mc]js$')) and not f:match('%.d%.ts$') and not seen[f]
+            if type(f) == 'string' and (f:match('%.lua$') or f:match('%.go$') or f:match('%.[jt]sx?$') or f:match('%.[mc][jt]s$')) and not f:match('%.d%.ts$') and not seen[f]
                 and not (opts.exclude and f:match(opts.exclude)) then seen[f] = true; files[#files + 1] = f end
         end
         table.sort(files)
@@ -5763,7 +5763,7 @@ local function build(store, opts)
             if f:match('%.go$') then
                 gowalk = gowalk or require('cartograph.flowtype_go').walker(S, files)
                 gowalk(f, src)
-            elseif f:match('%.[jt]sx?$') or f:match('%.[mc]js$') then -- (.mjs / .cjs too: the extractor takes them, CART-2215)
+            elseif f:match('%.[jt]sx?$') or f:match('%.[mc][jt]s$') then -- (.mjs / .cjs / .mts / .cts too: CART-2215, CART-2218)
                 if not jswalk then jswalk, jsfinish = require('cartograph.flowtype_js').walker(S, files) end
                 jswalk(f, src)
             else walk_file(f, src) end

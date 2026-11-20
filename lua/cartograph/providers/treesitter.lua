@@ -900,7 +900,7 @@ M.spec.java = javaspec
 
 -- typescript is the javascript spec under another parser
 M.spec.typescript = vim.tbl_extend('force', {}, M.spec.javascript)
-M.spec.typescript.exts = { 'ts' }
+M.spec.typescript.exts = { 'ts', 'mts', 'cts' } -- (.mts / .cts: TypeScript's ES-module and CommonJS files, CART-2218)
 
 -- SCOPE-REGIME per language: declaration node types that are BLOCK-scoped (the
 -- binding dies at its region's end); everything unlisted = function-scoped. The
