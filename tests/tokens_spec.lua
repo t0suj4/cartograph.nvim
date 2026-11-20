@@ -467,3 +467,49 @@ test('tokens: an alias with no ticked target before it is the two-name form, ali
     ok(edges['ofw.fth::boot@2>ofw.fth::probe-usb2@1[ref]'], 'a use of the alias resolves')
     ok(not byid['ofw.fth::probe-usb@1'], 'the old name is no definition')
 end)
+
+-- CART-2183: gforth's cross-compiler (cross.fs) defines its target's words with definers ordinary Forth lacks. As a
+-- dialect OPTION (off unless asked for): `Cond: name … ;Cond`, `Builder name`, `Code: name … end-code`, `Label name`,
+-- `Doer: name`.
+test('tokens: forth dialect option `cross` reads the cross-compiler definers; off by default (CART-2183)', function ()
+    local src = table.concat({
+        'Cond: IF ( -- ) helper ;Cond  after',
+        'Builder Variable',
+        'Code: :docol  next-op end-code',
+        'Label start',
+        'Doer: :dovar',
+        ': helper ;',
+        ': next-op ;',
+        ': use IF start ;',
+        ': after ;',
+        '[IFDEF] Label  : Label ( -- ) helper ; [THEN]',
+        "' [defined] alias defined immediate",
+        '[UNDEFINED]',
+        'variable flag',
+    }, '\n')
+    local function run(dopts)
+        local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
+        local fd = assert(io.open(root .. '/k.fs', 'w')); fd:write(src); fd:close()
+        local data = tok.extract(root, dopts and { dialect_options = dopts } or nil)
+        vim.fn.delete(root, 'rf')
+        local byid, edges = {}, {}
+        for _, n in ipairs(data.nodes) do byid[n.id] = n end
+        for _, e in ipairs(data.edges) do edges[e.from .. '>' .. e.to .. '[' .. e.kind .. ']'] = e end
+        return data, byid, edges
+    end
+    local d, byid, edges = run({ forth = { cross = true } })
+    for _, id in ipairs({ 'k.fs::IF@0', 'k.fs::Variable@1', 'k.fs:::docol@2', 'k.fs::start@3', 'k.fs:::dovar@4' }) do
+        ok(byid[id], 'defined with the option: ' .. id)
+    end
+    ok(edges['k.fs::IF@0>k.fs::helper@5[ref]'], 'a Cond: body\'s mention is the cond word\'s')
+    ok(not edges['k.fs::IF@0>k.fs::after@8[ref]'], ';Cond ends the body: what follows is not the cond word\'s')
+    ok(edges['k.fs:::docol@2>k.fs::next-op@6[ref]'], 'a Code: body\'s mention is the code word\'s')
+    ok(edges['k.fs::use@7>k.fs::IF@0[ref]'] and edges['k.fs::use@7>k.fs::start@3[ref]'], 'uses resolve to them')
+    eq({ forth = { cross = true } }, d.dialect_options, 'recorded on the graph')
+    ok(byid['k.fs::Label@9'], '[IFDEF] names Label, it defines nothing: the colon def after it stands')
+    ok(byid['k.fs::defined@10'], 'a TICKED [defined] parses nothing: the alias after it defines')
+    ok(byid['k.fs::flag@12'], 'a refparser on an EARLIER line does not reach this definer')
+    -- without the option nothing of it is read as a definer
+    local _, plain = run(nil)
+    ok(not plain['k.fs::IF@0'] and not plain['k.fs::start@3'], 'off by default')
+end)

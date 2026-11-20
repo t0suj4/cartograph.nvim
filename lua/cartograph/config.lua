@@ -37,6 +37,9 @@ M.luals_bin = nil
 -- note warned about is gone rather than merely managed; the declared-source
 -- rule still governs the path because a reader is still a reader.
 M.algebra = true
+-- Token-provider dialect OPTIONS (CART-2183), off unless set: { forth = { cross = true } } switches on gforth's
+-- cross-compiler definers (`Cond:`, `Builder`, `Code:`, `Label`, `Doer:`) for a cross-compiled Forth tree.
+M.token_dialect_options = nil
 M.algebra_path = nil
 
 -- go-to-def into an environment profile's source (RBS/stdlib): overrides the

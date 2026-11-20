@@ -247,6 +247,8 @@ function M.extract(name_or_root, opts)
     -- overlay packs (rails): a corpus declares its framework packs; thread them
     -- into extraction opts so the composed spec is used
     if c.packs then opts = vim.tbl_extend('keep', { packs = c.packs }, opts or {}) end
+    -- (a token corpus's dialect options: gforth's cross-compiler definers, CART-2183)
+    if c.dialect_options then opts = vim.tbl_extend('keep', { dialect_options = c.dialect_options }, opts or {}) end
 
     local want, why = warm_ok(opts)
     if why then print('bench: COLD — ' .. why) end

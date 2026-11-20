@@ -41,6 +41,9 @@ M.DIALECTS = {
             user = 'var', vocabulary = 'var', ['field:'] = 'var',
         },
         enders = { [';'] = ':', ['end-code'] = 'code' },
+        opens = { [':'] = true, code = true }, -- (definers whose body runs to an ender: mentions inside are the def's)
+        -- words whose next token is a word NAMED, never run (a definer after one defines nothing)
+        refparsers = { ['[ifdef]'] = true, ['[ifundef]'] = true, ['[defined]'] = true, ['[undefined]'] = true },
         -- next token is a WORD REFERENCE, not a call
         tickers = { ["'"] = true, ["[']"] = true, postpone = true },
         -- next token is WRITTEN (value/defer stores)
@@ -91,6 +94,49 @@ M.DIALECTS = {
         jumps = { TCF = true, GOTO = true, RVQ = true, RETURN = true },
     },
 }
+
+-- ★ DIALECT OPTIONS (CART-2183): a variant a project switches on, never on by default. `cross`: gforth's
+-- cross-compiler (cross.fs) defines its target's words with definers ordinary Forth does not have — `Cond: name …
+-- ;Cond` (162 uses in gforth), `Builder name` (99), `Code: name … end-code` (42), `Label name` (93), `Doer: name` (32).
+-- Without them every such name read as undefined. NOT here: `c:` (arch/misc's colon-alike is also gforth's char-LOCAL
+-- syntax inside `{ … }`, which this reader does not skip), `Build:` / `DO:` bodies (no name of their own), and the
+-- `T` / `H` switches (they change VISIBILITY — the wordlist model, CART-2181). Passed as opts.dialect_options or set
+-- in config.token_dialect_options: { forth = { cross = true } }.
+M.DIALECT_OPTIONS = {
+    forth = {
+        cross = {
+            definers = { ['cond:'] = 'function', builder = 'function', ['code:'] = 'function',
+                label = 'function', ['doer:'] = 'function' },
+            enders = { [';cond'] = 'cond:' },
+            opens = { ['cond:'] = true, ['code:'] = true },
+        },
+    },
+}
+--- the dialect `name` with the options `on` (a set of option names) merged in; memoized per (name, options)
+local DIALECT_MEMO = {}
+function M.dialect_with(name, on)
+    local base = M.DIALECTS[name]
+    if not (base and on and next(on)) then return base end
+    local keys = {}
+    for k, v in pairs(on) do if v then keys[#keys + 1] = k end end
+    if #keys == 0 then return base end
+    table.sort(keys)
+    local mk = name .. '\0' .. table.concat(keys, ',')
+    if DIALECT_MEMO[mk] then return DIALECT_MEMO[mk] end
+    local d = setmetatable({}, { __index = base })
+    for _, k in ipairs(keys) do
+        local o = (M.DIALECT_OPTIONS[name] or {})[k]
+        assert(o, ('tokens: no dialect option %q for %s'):format(k, name))
+        for field, add in pairs(o) do
+            local t = {}
+            for kk, vv in pairs(d[field] or {}) do t[kk] = vv end
+            for kk, vv in pairs(add) do t[kk] = vv end
+            d[field] = t
+        end
+    end
+    DIALECT_MEMO[mk] = d
+    return d
+end
 
 M.ext_dialect = {}
 for dname, d in pairs(M.DIALECTS) do
@@ -492,6 +538,9 @@ function M.extract(root, opts)
         nodes = {}, edges = {}, calls = {}, stamps = {} }
     local nodes, edges, calls = data.nodes, data.edges, data.calls
     local abs = (opts and opts.abs) or function (f) return root .. '/' .. f end
+    -- (the dialect options in force, CART-2183: the caller's, else config's; recorded on the graph)
+    local dopts = (opts and opts.dialect_options) or require('cartograph.config').token_dialect_options or {}
+    if next(dopts) then data.dialect_options = dopts end
 
     -- file discovery (or an explicit list, mirroring ts.extract)
     local files = opts and opts.files
@@ -562,7 +611,7 @@ function M.extract(root, opts)
         if s then data.stamps[file] = s end
         if src then
             local dname = dialect_of(file)
-            local dialect = M.DIALECTS[dname]
+            local dialect = M.dialect_with(dname, dopts[dname])
             local pf = perfile[file]
             pf.dialect = dialect
             if dialect.agc then
@@ -708,6 +757,14 @@ function M.extract(root, opts)
                     local tk = toks[i]
                     local key = tk.t:lower()
                     local kind = dialect.definers[key]
+                    -- (a definer NAMED, not run: `[IFDEF] Label` tests whether Label exists — cross.fs's
+                    -- `[IFDEF] Label : Label … ; [THEN]` lost its colon def to a Label read as a definer, CART-2183)
+                    -- Only the REAL argument: on the same line (gforth's `\g` comments out the rest of a line, a
+                    -- `TESTING [DEFINED] [UNDEFINED]` heading ends one), and not a refparser that is itself ticked
+                    -- (`' [defined] alias defined` defines `defined`)
+                    local rp = i > 1 and toks[i - 1]
+                    if kind and rp and dialect.refparsers and dialect.refparsers[rp.t:lower()] and rp.l == tk.l
+                        and not (i > 2 and dialect.tickers[toks[i - 2].t:lower()]) then kind = nil end
                     if kind and toks[i + 1] then
                         local nm = toks[i + 1].t
                         local node = add_def(file, nm, kind, toks[i + 1].l,
@@ -724,7 +781,7 @@ function M.extract(root, opts)
                                 end
                             end
                         end
-                        if dialect.enders[';'] and (key == ':' or key == 'code') then
+                        if dialect.opens and dialect.opens[key] then
                             if open then
                                 open.node.range['end'].line = tk.l
                                 if open.sidx then

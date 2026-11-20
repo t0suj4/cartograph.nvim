@@ -336,6 +336,8 @@ return {
         expected = { refs = 33422, nodes = 21215 }, -- recalib 2026-11-20 (v379, CART-2180, 30d1b4d0): refs +227, nodes +50 — `xt ALIAS name` no longer swallows the next token (+52 defs recovered, -2 artefacts `Alias` / `Header`; the gate's whole item diff is this commit, the v207 baseline matched HEAD before it). Prior: recalibrated @ dup-id fix (aliased edges split honest)
         provider = 'tokens',
         lang = 'forth',
+        -- (gforth cross-compiles its own kernel: cross.fs's definers are part of the dialect here, CART-2183)
+        dialect_options = { forth = { cross = true } },
         notes = 'forth mid tier (555 files) — the language\'s own kernel;'
             .. ' [IF] dup defs = candidate sets; inline only',
     },
