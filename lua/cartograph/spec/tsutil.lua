@@ -1010,4 +1010,56 @@ function M.preproc_init_repair(root, src)
     return table.concat(out, '\n')
 end
 
+-- ★ A DECORATION MACRO IN A DECLARATION'S HEAD (CART-2225). 7kaa's IMGFUN.h declares `void IMGcall IMGbar(char*, …);`
+-- with IMGcall #defined in ANOTHER header as `_stdcall`, `__attribute__((stdcall))` or nothing. tree-sitter keeps the
+-- declaration and wraps the macro in an ERROR between the type and the declarator, and that error in the HEAD tears
+-- the def (45 in IMGFUN.h, the generic implementations too). The gate is STRUCTURAL and fires only where the parse is
+-- already wrong, with no macro list (as cpp's class-macro repair): an ERROR whose only content is ONE token, standing
+-- before a declaration's or definition's declarator, is blanked (length-preserving) when that token is an ORDINARY
+-- identifier. A macro there can only decorate the declaration (calling convention, export, attribute):
+-- `static int DECOR value = 3;` reads the same way. The identifier test asks the GRAMMAR, not a keyword list: in
+-- `DECOR void f(int);` tree-sitter takes DECOR as the type and labels the keyword `void` an identifier inside the
+-- ERROR. The probe is an assignment, `void f() { X = 1; }`: tree-sitter accepts `int void;`, but no keyword or
+-- builtin type (`void`, `const`, `size_t`, `__stdcall`) parses as an assignment target. -> repaired source | nil
+local DECL_HOLDERS = { declaration = true, function_definition = true, field_declaration = true }
+local PLAIN_IDENT = {}
+local function plain_ident(name)
+    local v = PLAIN_IDENT[name]
+    if v == nil then
+        local probe = 'void f() { ' .. name .. ' = 1; }'
+        local ok, p = pcall(vim.treesitter.get_string_parser, probe, 'cpp')
+        v = ok and not p:parse()[1]:root():has_error() or false
+        PLAIN_IDENT[name] = v
+    end
+    return v
+end
+function M.decl_macro_repair(root, src)
+    if not (root and root:has_error()) then return nil end
+    local hits
+    local function walk(n)
+        if not n:has_error() then return end
+        if DECL_HOLDERS[n:type()] then
+            local decl = n:field('declarator')[1]
+            if decl then
+                for _, c in M.inext, n, -1 do
+                    if c:id() == decl:id() then break end
+                    if c:type() == 'ERROR' and c:named_child_count() == 1 and c:child_count() == 1 then
+                        local x = c:named_child(0)
+                        if x and plain_ident(M.node_text(x, src)) then -- (the probe also refuses a non-name: `3`)
+                            local _, _, sb = c:start(); local _, _, eb = c:end_()
+                            hits = hits or {}; hits[#hits + 1] = { sb, eb }
+                        end
+                    end
+                end
+            end
+        end
+        for _, c in M.inext, n, -1 do walk(c) end
+    end
+    walk(root)
+    if not hits then return nil end
+    table.sort(hits, function (a, b) return a[1] > b[1] end)
+    for _, h in ipairs(hits) do src = src:sub(1, h[1]) .. (' '):rep(h[2] - h[1]) .. src:sub(h[2] + 1) end
+    return src
+end
+
 return M

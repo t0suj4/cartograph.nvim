@@ -480,6 +480,7 @@ return {
     -- (and an initializer split across #if branches, CART-2222: tsutil.preproc_init_repair)
     src_repair = function (root, src)
         return cpp_macro_repair(root, src) or tsutil.preproc_brace_repair(root, src) or tsutil.preproc_init_repair(root, src)
+            or tsutil.decl_macro_repair(root, src) -- (a decoration macro in a declaration's head, CART-2225)
     end,
         exts = { 'cpp', 'hpp', 'cc', 'hh', 'cxx', 'hxx' },
         functions = [=[
