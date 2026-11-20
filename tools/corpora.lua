@@ -333,7 +333,7 @@ return {
         root = HOME .. '/git/gforth',
         repo = 'https://git.savannah.gnu.org/git/gforth.git',
         rev = '0235f65b468a',
-        expected = { refs = 33195, nodes = 21165 }, -- recalibrated @ dup-id fix (aliased edges split honest)
+        expected = { refs = 33422, nodes = 21215 }, -- recalib 2026-11-20 (v379, CART-2180, 30d1b4d0): refs +227, nodes +50 — `xt ALIAS name` no longer swallows the next token (+52 defs recovered, -2 artefacts `Alias` / `Header`; the gate's whole item diff is this commit, the v207 baseline matched HEAD before it). Prior: recalibrated @ dup-id fix (aliased edges split honest)
         provider = 'tokens',
         lang = 'forth',
         notes = 'forth mid tier (555 files) — the language\'s own kernel;'
@@ -344,7 +344,7 @@ return {
         budget_mb = 1200, -- ~2x fresh-process inline peak @ new clock
         repo = 'https://github.com/openbios/openfirmware',
         rev = 'd1681c6293f6',
-        expected = { refs = 67997, nodes = 48349 }, -- recalibrated @ dup-id fix; walk +52 only (fload paths ${BP}-templated, banked)
+        expected = { refs = 67998, nodes = 48349 }, -- recalib 2026-11-20 (v379, CART-2180, 30d1b4d0): refs +1 — metacompile.fth's one TICKED alias (`16\`) now refers to its target; the other 495 `alias new old` keep their reading. Prior: recalibrated @ dup-id fix; walk +52 only (fload paths ${BP}-templated, banked)
         provider = 'tokens',
         lang = 'forth',
         notes = 'forth SCALE tier (1804 .fth, 1.77M tokens) — the volume'
