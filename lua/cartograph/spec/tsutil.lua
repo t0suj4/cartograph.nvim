@@ -791,4 +791,98 @@ function M.scopefits(q, u, names)
     return sp == q or (#sp > #q + 2 and sp:sub(-(#q + 2)) == '::' .. q)
 end
 
+-- ★ A BRACE ONE PREPROCESSOR GROUP OPENS AND ANOTHER CLOSES (CART-2220). 7kaa's OUNITAT.cpp writes
+--     #ifdef DEBUG
+--         if(!debug_sim_game_type) {
+--     #endif
+--             …
+--     #ifdef DEBUG
+--         }
+--     #endif
+-- and tree-sitter, which parses every group as its own statement list, cannot match the brace: the function is
+-- one ERROR and every def after it in the file is torn (31 there, Unit::actual_damage among them). The repair
+-- blanks the DIRECTIVE LINES of each simple group (#if / #ifdef / #ifndef … #endif, no #else / #elif) whose
+-- content does not balance its braces, so the content reads as if the condition held, which is what the grammar
+-- already does with every group's content. Length-preserving (spaces), gated on the parse being wrong (root has
+-- an error) and on a `#if` in the text; a group with an #else / #elif is left alone, since its branches are
+-- alternatives and keeping both would duplicate the brace. -> repaired source | nil
+function M.preproc_brace_repair(root, src)
+    if not (root and root:has_error()) or not src:find('#%s*if') then return nil end
+    -- lines with their byte starts
+    local lines, starts, pos = {}, {}, 1
+    while pos <= #src + 1 do
+        local e = src:find('\n', pos, true)
+        local l = src:sub(pos, (e or (#src + 1)) - 1)
+        lines[#lines + 1] = l; starts[#starts + 1] = pos
+        if not e then break end
+        pos = e + 1
+    end
+    -- the brace balance of a line, outside comments, strings and char literals (incomment carries a /* */ across lines)
+    local incomment = false
+    local function balance(l)
+        local b, i, n = 0, 1, #l
+        while i <= n do
+            if incomment then
+                local e = l:find('*/', i, true)
+                if not e then return b end
+                incomment = false; i = e + 2
+            else
+                local ch = l:sub(i, i)
+                if ch == '/' and l:sub(i + 1, i + 1) == '/' then return b
+                elseif ch == '/' and l:sub(i + 1, i + 1) == '*' then incomment = true; i = i + 2
+                elseif ch == '"' or ch == "'" then
+                    local j = i + 1
+                    while j <= n and l:sub(j, j) ~= ch do if l:sub(j, j) == '\\' then j = j + 1 end; j = j + 1 end
+                    i = j + 1
+                else
+                    if ch == '{' then b = b + 1 elseif ch == '}' then b = b - 1 end
+                    i = i + 1
+                end
+            end
+        end
+        return b
+    end
+    -- a directive line and the continuation lines it spans
+    local function directive(i)
+        local d = not incomment and lines[i]:match('^%s*#%s*(%a+)')
+        if not d then return nil end
+        local last = i
+        while lines[last]:match('\\%s*$') and last < #lines do last = last + 1 end
+        return d, last
+    end
+    local stack, blank = {}, {}
+    local i = 1
+    while i <= #lines do
+        local d, last = directive(i)
+        if d == 'if' or d == 'ifdef' or d == 'ifndef' then
+            stack[#stack + 1] = { open = { i, last }, bal = 0, simple = true }
+            i = last + 1
+        elseif d == 'elif' or d == 'else' or d == 'elifdef' or d == 'elifndef' then
+            if stack[#stack] then stack[#stack].simple = false end
+            i = last + 1
+        elseif d == 'endif' then
+            local g = table.remove(stack)
+            if g then
+                if g.simple and g.bal ~= 0 then
+                    blank[#blank + 1] = g.open; blank[#blank + 1] = { i, last }
+                end
+                if stack[#stack] then stack[#stack].bal = stack[#stack].bal + g.bal end
+            end
+            i = last + 1
+        elseif d then
+            i = last + 1
+        else
+            local b = balance(lines[i])
+            if stack[#stack] then stack[#stack].bal = stack[#stack].bal + b end
+            i = i + 1
+        end
+    end
+    if #blank == 0 then return nil end
+    local out = {}
+    local blanked = {}
+    for _, r in ipairs(blank) do for k = r[1], r[2] do blanked[k] = true end end
+    for k, l in ipairs(lines) do out[k] = blanked[k] and (' '):rep(#l) or l end
+    return table.concat(out, '\n')
+end
+
 return M

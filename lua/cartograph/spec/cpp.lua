@@ -236,6 +236,93 @@ local function cpp_recv_class(calln, src, model)
     return b.ty, 'binder'
 end
 
+local function cpp_macro_repair(root, src)
+    -- ★ A PLAIN-TEXT SUPERSET FILTER FIRST, because the tree walk is paid by every
+    -- C++ file and collected by almost none. The wreck ALWAYS reads
+    -- `class <ident> <ident>` in the bytes (the macro then the real name), so a
+    -- file without that text cannot hold one. MEASURED: it rejects 93% of colobot's
+    -- 467 C++ files and 94% of 7kaa's 514 before any tree is walked, and what
+    -- survives costs 2.9% / 4.0% of a cold extract. A superset — it can only save
+    -- work, never skip a hit.
+    if not (src:find('%f[%w_]class%s+[%a_][%w_]*%s+[%a_]')
+            or src:find('%f[%w_]struct%s+[%a_][%w_]*%s+[%a_]')
+            or src:find('%f[%w_]union%s+[%a_][%w_]*%s+[%a_]')) then
+        return nil
+    end
+    local hits
+    local function fn_declarator(d)
+        while d do
+            local t = d:type()
+            if t == 'function_declarator' then return true end
+            if t ~= 'pointer_declarator' and t ~= 'reference_declarator' then
+                return false
+            end
+            d = d:field('declarator')[1]
+        end
+        return false
+    end
+    local function scan (n)
+        if n:type() == 'function_definition' then
+            local ty = n:field('type')[1]
+            local tt = ty and ty:type()
+            if (tt == 'class_specifier' or tt == 'struct_specifier'
+                    or tt == 'union_specifier')
+                and ty:field('name')[1] and #ty:field('body') == 0 then
+                local decl = n:field('declarator')[1]
+                local genuine = fn_declarator(decl)
+                if genuine and decl then
+                    -- …unless an ERROR sits between the specifier and the
+                    -- declarator: then the "function declarator" is a mangled
+                    -- base clause, not a signature.
+                    local _, _, db = decl:start()
+                    for _, c in tsutil.inext, n, -1 do
+                        if c:type() == 'ERROR' then
+                            local _, _, eb = c:start()
+                            if eb < db then genuine = false break end
+                        end
+                    end
+                end
+                if not genuine then
+                    local nm = ty:field('name')[1]
+                    local _, _, sb = nm:start()
+                    local _, _, eb = nm:end_()
+                    -- ★★ AND IS THE SPECIFIER'S `name` REALLY THE MACRO? A wreck can
+                    -- ALSO come from a macro in the BASE CLAUSE
+                    -- (`struct TSCallDescriptor : public NON_EXPORTED_BASE(ZoneObject)`,
+                    -- 5 sites measured), where the specifier's name is the REAL CLASS
+                    -- NAME and blanking it DESTROYS it — measured: it cost
+                    -- operations.h its EffectHandler struct and both its methods. The
+                    -- tell is what follows the name: another identifier means the name
+                    -- was a macro and the real one is next; `:`/`{`/`(`/`<` means the
+                    -- name is the class and the damage is downstream, which this
+                    -- repair does not claim to fix. `final` is a class-virt-specifier,
+                    -- not a name — the one keyword this has to know.
+                    local body = n:field('body')[1]
+                    local bb = eb
+                    if body then local _, _, b = body:start(); bb = b end
+                    local after = src:sub(eb + 1, bb):gsub('^%s+', '')
+                    if after:match('^[A-Za-z_]') and not after:match('^final%f[%W]')
+                    then
+                        hits = hits or {}
+                        hits[#hits + 1] = { sb, eb }
+                    end
+                end
+            end
+        end
+        for _, c in tsutil.inext, n, -1 do
+            if c:named() or c:type() == 'ERROR' then scan(c) end
+        end
+    end
+    scan(root)
+    if not hits then return nil end
+    -- blank back-to-front so earlier offsets stay valid
+    table.sort(hits, function (a, b) return a[1] > b[1] end)
+    for _, h in ipairs(hits) do
+        src = src:sub(1, h[1]) .. (' '):rep(h[2] - h[1]) .. src:sub(h[2] + 1)
+    end
+    return src
+end
+
 return {
     recv_class = cpp_recv_class, -- the receiver's declared / enclosing class, a side fact for the `recv` pass (CART-2111)
     scan_fields = cpp_scan_fields, -- a class's fields and their declared class: data.fieldtypes (CART-2112)
@@ -388,92 +475,8 @@ return {
     -- Iterated to a fixpoint by the caller: `class V8_EXPORT_PRIVATE V8_NODISCARD Foo`
     -- needs two rounds, and `extern template class EXPORT_TEMPLATE_DECLARE(V8_EXPORT_PRIVATE)`
     -- never converges to a class — the `name` requirement stops it after one.
-    src_repair = function (root, src)
-        -- ★ A PLAIN-TEXT SUPERSET FILTER FIRST, because the tree walk is paid by every
-        -- C++ file and collected by almost none. The wreck ALWAYS reads
-        -- `class <ident> <ident>` in the bytes (the macro then the real name), so a
-        -- file without that text cannot hold one. MEASURED: it rejects 93% of colobot's
-        -- 467 C++ files and 94% of 7kaa's 514 before any tree is walked, and what
-        -- survives costs 2.9% / 4.0% of a cold extract. A superset — it can only save
-        -- work, never skip a hit.
-        if not (src:find('%f[%w_]class%s+[%a_][%w_]*%s+[%a_]')
-                or src:find('%f[%w_]struct%s+[%a_][%w_]*%s+[%a_]')
-                or src:find('%f[%w_]union%s+[%a_][%w_]*%s+[%a_]')) then
-            return nil
-        end
-        local hits
-        local function fn_declarator(d)
-            while d do
-                local t = d:type()
-                if t == 'function_declarator' then return true end
-                if t ~= 'pointer_declarator' and t ~= 'reference_declarator' then
-                    return false
-                end
-                d = d:field('declarator')[1]
-            end
-            return false
-        end
-        local function scan (n)
-            if n:type() == 'function_definition' then
-                local ty = n:field('type')[1]
-                local tt = ty and ty:type()
-                if (tt == 'class_specifier' or tt == 'struct_specifier'
-                        or tt == 'union_specifier')
-                    and ty:field('name')[1] and #ty:field('body') == 0 then
-                    local decl = n:field('declarator')[1]
-                    local genuine = fn_declarator(decl)
-                    if genuine and decl then
-                        -- …unless an ERROR sits between the specifier and the
-                        -- declarator: then the "function declarator" is a mangled
-                        -- base clause, not a signature.
-                        local _, _, db = decl:start()
-                        for _, c in tsutil.inext, n, -1 do
-                            if c:type() == 'ERROR' then
-                                local _, _, eb = c:start()
-                                if eb < db then genuine = false break end
-                            end
-                        end
-                    end
-                    if not genuine then
-                        local nm = ty:field('name')[1]
-                        local _, _, sb = nm:start()
-                        local _, _, eb = nm:end_()
-                        -- ★★ AND IS THE SPECIFIER'S `name` REALLY THE MACRO? A wreck can
-                        -- ALSO come from a macro in the BASE CLAUSE
-                        -- (`struct TSCallDescriptor : public NON_EXPORTED_BASE(ZoneObject)`,
-                        -- 5 sites measured), where the specifier's name is the REAL CLASS
-                        -- NAME and blanking it DESTROYS it — measured: it cost
-                        -- operations.h its EffectHandler struct and both its methods. The
-                        -- tell is what follows the name: another identifier means the name
-                        -- was a macro and the real one is next; `:`/`{`/`(`/`<` means the
-                        -- name is the class and the damage is downstream, which this
-                        -- repair does not claim to fix. `final` is a class-virt-specifier,
-                        -- not a name — the one keyword this has to know.
-                        local body = n:field('body')[1]
-                        local bb = eb
-                        if body then local _, _, b = body:start(); bb = b end
-                        local after = src:sub(eb + 1, bb):gsub('^%s+', '')
-                        if after:match('^[A-Za-z_]') and not after:match('^final%f[%W]')
-                        then
-                            hits = hits or {}
-                            hits[#hits + 1] = { sb, eb }
-                        end
-                    end
-                end
-            end
-            for _, c in tsutil.inext, n, -1 do
-                if c:named() or c:type() == 'ERROR' then scan(c) end
-            end
-        end
-        scan(root)
-        if not hits then return nil end
-        -- blank back-to-front so earlier offsets stay valid
-        table.sort(hits, function (a, b) return a[1] > b[1] end)
-        for _, h in ipairs(hits) do
-            src = src:sub(1, h[1]) .. (' '):rep(h[2] - h[1]) .. src:sub(h[2] + 1)
-        end
-        return src
-    end,
+    -- (then a brace a preprocessor group opens and another closes, CART-2220: tsutil.preproc_brace_repair)
+    src_repair = function (root, src) return cpp_macro_repair(root, src) or tsutil.preproc_brace_repair(root, src) end,
         exts = { 'cpp', 'hpp', 'cc', 'hh', 'cxx', 'hxx' },
         functions = [=[
             (function_definition
