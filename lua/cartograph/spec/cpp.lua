@@ -477,7 +477,10 @@ return {
     -- needs two rounds, and `extern template class EXPORT_TEMPLATE_DECLARE(V8_EXPORT_PRIVATE)`
     -- never converges to a class — the `name` requirement stops it after one.
     -- (then a brace a preprocessor group opens and another closes, CART-2220: tsutil.preproc_brace_repair)
-    src_repair = function (root, src) return cpp_macro_repair(root, src) or tsutil.preproc_brace_repair(root, src) end,
+    -- (and an initializer split across #if branches, CART-2222: tsutil.preproc_init_repair)
+    src_repair = function (root, src)
+        return cpp_macro_repair(root, src) or tsutil.preproc_brace_repair(root, src) or tsutil.preproc_init_repair(root, src)
+    end,
         exts = { 'cpp', 'hpp', 'cc', 'hh', 'cxx', 'hxx' },
         functions = [=[
             (function_definition

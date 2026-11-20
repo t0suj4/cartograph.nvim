@@ -83,3 +83,61 @@ test('c++: the repair blanks only the directives of an UNBALANCED simple group, 
     -- a parse without an error is never touched
     eq(nil, repair('int f() {\n#ifdef A\n  g();\n#endif\n  return 0;\n}\n'))
 end)
+
+-- CART-2222: an initializer split across #if branches (`static char t[N] =` / `#if … { … };` / `#else { … };` / `#endif`)
+-- leaves a dangling `=` and tears every def after it: 7kaa's OGAMEMP.cpp (196 defs) and OGAMSING.cpp (56).
+local SPLIT_INIT = table.concat({
+    'static char race_table[4] =   // translation table',
+    '#if(MAX_RACE == 10)',
+    '{',
+    '    1, 2, 3, 4',
+    '};',
+    '#else',
+    '{',
+    '    4, 3, 2, 1',
+    '};',
+    '#endif',
+    'class Game { public: int pick(int i); int other(); };',
+    'int Game::pick(int i) { return race_table[i] + other(); }',
+    'int Game::other() { return 0; }',
+}, '\n') .. '\n'
+
+test('c++: an initializer split across #if branches keeps its first branch; the defs after it are not torn (CART-2222)', function ()
+    if not parser_available('cpp') then skip 'no cpp parser' end
+    local function parse(s) return vim.treesitter.get_string_parser(s, 'cpp'):parse()[1]:root() end
+    local root = parse(SPLIT_INIT)
+    ok(root:has_error(), 'the fixture reproduces the dangling `=`')
+    local fixed = ts.spec.cpp.src_repair(root, SPLIT_INIT)
+    ok(fixed, 'the cpp spec hook repairs it')
+    eq(#SPLIT_INIT, #fixed, 'length-preserving')
+    ok(fixed:find('1, 2, 3, 4', 1, true) and not fixed:find('4, 3, 2, 1', 1, true) and not fixed:find('#', 1, true), fixed)
+    ok(not parse(fixed):has_error(), fixed)
+    -- through extraction: the defs after the table are call targets, not torn
+    local dir = tree({ ['g.cpp'] = SPLIT_INIT })
+    local d = ts.extract(dir)
+    vim.fn.delete(dir, 'rf')
+    local torn = {}
+    for _, n in ipairs(d.nodes) do if n.torn then torn[#torn + 1] = n.id end end
+    eq({}, torn)
+    local to
+    for _, c in ipairs(d.calls) do if c.callee == 'other' then to = c.to end end
+    eq('g.cpp::Game::other@12', to)
+end)
+
+test('c++: the split-initializer repair leaves every other conditional group alone (CART-2222)', function ()
+    if not parser_available('cpp') then skip 'no cpp parser' end
+    local function repair(s)
+        return tsutil.preproc_init_repair(vim.treesitter.get_string_parser(s, 'cpp'):parse()[1]:root(), s)
+    end
+    local broken = 'int broken( {\n'
+    -- alternatives that are statements, not an initializer
+    eq(nil, repair('int f() {\n#if A\n  return 1;\n#else\n  return 2;\n#endif\n}\n' .. broken))
+    -- a comparison continued into the group is no initializer
+    eq(nil, repair('int v = a ==\n#if A\n  1;\n#else\n  2;\n#endif\n' .. broken))
+    -- a directive line ending in `=` is not a declaration
+    eq(nil, repair('#define EQ =\n#if A\n{ 1 };\n#else\n{ 2 };\n#endif\n' .. broken))
+    -- no alternative: nothing to choose between
+    eq(nil, repair('int t[] =\n#if A\n{ 1 };\n#endif\n' .. broken))
+    -- a parse without an error is never touched
+    eq(nil, repair('int f() {\n#if A\n  return 1;\n#else\n  return 2;\n#endif\n}\n'))
+end)

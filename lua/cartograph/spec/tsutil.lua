@@ -901,4 +901,87 @@ function M.preproc_brace_repair(root, src)
     return table.concat(out, '\n')
 end
 
+-- ★ AN INITIALIZER SPLIT ACROSS #if BRANCHES (CART-2222). 7kaa's OGAMEMP.cpp / OGAMSING.cpp write
+--     static char race_table[MAX_RACE] =
+--     #if(MAX_RACE == 10)
+--     { … };
+--     #else
+--     { … };
+--     #endif
+-- tree-sitter parses the branches as statements of their own, so the declaration ends at a dangling `=` and the rest
+-- of the file is one ERROR: 196 + 56 defs torn. The repair keeps the FIRST branch and blanks (length-preserving) the
+-- group's directive lines and every other branch, for a group with alternatives (#else / #elif) that starts right
+-- after a line ending in `=`: the declaration then reads as the first configuration wrote it. Gated, like the brace
+-- repair, on the parse already having an error. -> repaired source | nil
+function M.preproc_init_repair(root, src)
+    if not (root and root:has_error()) or not src:find('#%s*if') then return nil end
+    local lines = vim.split(src, '\n', { plain = true })
+    local incomment = false
+    local code = {} -- line -> its text outside comments ('' for a comment-only line)
+    for k, l in ipairs(lines) do
+        local out, i, n = {}, 1, #l
+        while i <= n do
+            if incomment then
+                local e = l:find('*/', i, true)
+                if not e then i = n + 1 else incomment = false; i = e + 2 end
+            else
+                local a, b = l:find('/*', i, true), l:find('//', i, true)
+                if b and (not a or b < a) then out[#out + 1] = l:sub(i, b - 1); i = n + 1
+                elseif a then out[#out + 1] = l:sub(i, a - 1); incomment = true; i = a + 2
+                else out[#out + 1] = l:sub(i); i = n + 1 end
+            end
+        end
+        code[k] = table.concat(out)
+    end
+    local function directive(k)
+        local d = code[k]:match('^%s*#%s*(%a+)')
+        if not d then return nil end
+        local last = k
+        while lines[last]:match('\\%s*$') and last < #lines do last = last + 1 end
+        return d, last
+    end
+    local function ends_with_eq(k) -- the nearest earlier line with code ends in `=` (not `==`, `<=`, …)
+        for j = k - 1, 1, -1 do
+            local c = code[j]:gsub('%s+$', '')
+            if c ~= '' then
+                if c:match('^%s*#') then return false end
+                return c:sub(-1) == '=' and not c:sub(-2, -2):match('[=!<>+%-*/%%&|^]') or false
+            end
+        end
+        return false
+    end
+    local stack, blank = {}, {}
+    local k = 1
+    while k <= #lines do
+        local d, last = directive(k)
+        if d == 'if' or d == 'ifdef' or d == 'ifndef' then
+            stack[#stack + 1] = { dirs = { { k, last } }, branches = { { last + 1 } }, eq = ends_with_eq(k) }
+            k = last + 1
+        elseif (d == 'elif' or d == 'else' or d == 'elifdef' or d == 'elifndef') and stack[#stack] then
+            local g = stack[#stack]
+            g.branches[#g.branches][2] = k - 1
+            g.dirs[#g.dirs + 1] = { k, last }
+            g.branches[#g.branches + 1] = { last + 1 }
+            k = last + 1
+        elseif d == 'endif' and stack[#stack] then
+            local g = table.remove(stack)
+            g.branches[#g.branches][2] = k - 1
+            g.dirs[#g.dirs + 1] = { k, last }
+            if g.eq and #g.branches > 1 then
+                for _, r in ipairs(g.dirs) do blank[#blank + 1] = r end
+                for b = 2, #g.branches do blank[#blank + 1] = g.branches[b] end
+            end
+            k = last + 1
+        else
+            k = (last or k) + 1
+        end
+    end
+    if #blank == 0 then return nil end
+    local blanked = {}
+    for _, r in ipairs(blank) do for j = r[1], r[2] do blanked[j] = true end end
+    local out = {}
+    for j, l in ipairs(lines) do out[j] = blanked[j] and (' '):rep(#l) or l end
+    return table.concat(out, '\n')
+end
+
 return M
