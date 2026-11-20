@@ -2,7 +2,8 @@
 --
 --   nvim --headless -u NONE -l tools/toolbelt.lua list
 --   nvim --headless -u NONE -l tools/toolbelt.lua run <name> <dir> [key=value ...]   (a discovery re-measures <dir>;
---                                                                                   a write tactic PREVIEWS, add apply=1)
+--                                                                                   a write tactic PREVIEWS, add apply=1;
+--                                                                                   json=1 prints JSON, a refusal too)
 --   nvim --headless -u NONE -l tools/toolbelt.lua examples [name]                    (run the examples: usage AND test)
 --   nvim --headless -u NONE -l tools/toolbelt.lua find <name> | tag=<t> [at=<path>] [root=<dir>]   (the binding and what
 --                                                   it shadows; tags with their source: declared | derived | scope)
@@ -80,13 +81,14 @@ elseif cmd == 'examples' then
 elseif cmd == 'run' then
     local name, dir = arg[2], arg[3]
     if not (name and dir) then io.stderr:write('usage: run <name> | @<file> | @- <dir> [key=value ...]   (@: a THROWAWAY — any source, nothing registered)\n'); os.exit(2) end
-    local params, apply, on_stop, approvals = {}, false, nil, nil
+    local params, apply, on_stop, approvals, json = {}, false, nil, nil, false
     for i = 4, #arg do
         local k, v = arg[i]:match('^([%w_]+)=(.*)$')
         -- rollback=1: a run that does not finish is UNDONE (journaled writes by the journal, compensable ones by their
         -- compensation — CART-1186); without it a stopped run keeps what it completed (forward recovery)
         -- approvals=<dir>: a directory of SIGNED approval tokens (tools/approvals.lua) that may answer the run's decisions
-        if k == 'apply' then apply = v == '1' elseif k == 'rollback' then on_stop = v == '1' and 'rollback' or nil
+        -- json=1: the result as JSON (toolbelt.jsonable), for a caller with a JSON parser rather than `load` (CART-2213)
+        if k == 'apply' then apply = v == '1' elseif k == 'json' then json = v == '1' elseif k == 'rollback' then on_stop = v == '1' and 'rollback' or nil
         elseif k == 'approvals' then approvals = v elseif k then params[k] = v end
     end
     local store = require 'cartograph.store'
@@ -96,22 +98,29 @@ elseif cmd == 'run' then
     else store.ingest((require('cartograph.cache').graph((vim.fn.fnamemodify(dir, ':p'):gsub('/$', ''))))) end -- (warm when unchanged, CART-1449)
     -- `@<file>` / `@-` (stdin): a THROWAWAY — an entry from a source anywhere, run by the same machinery, committed to
     -- nothing (toolbelt.throwaway)
+    -- one exit for a refusal: text, or { refused, class } as JSON
+    local function refuse(why, class)
+        if json then io.write(vim.json.encode(tb.jsonable({ refused = tostring(why), class = class })), '\n')
+        else io.write('refused: ', tostring(why), '\n') end
+        os.exit(1)
+    end
     local entry
     if name:sub(1, 1) == '@' then
         local path = name:sub(2)
         local src
         if path == '-' then src = io.read('a') else local fd = io.open(path); src = fd and fd:read('a'); if fd then fd:close() end end
-        if not src then io.write('refused: no throwaway source at ', path, '\n'); os.exit(1) end
+        if not src then refuse('no throwaway source at ' .. path, 'ill-posed') end
         local e, ewhy = tb.throwaway(src, path == '-' and 'stdin' or vim.fn.fnamemodify(path, ':t:r'))
-        if not e then io.write('refused: ', tostring(ewhy), '\n'); os.exit(1) end
+        if not e then refuse(ewhy, 'unbuilt') end
         entry, name = e, e.name
     end
-    local res, why = tb.run(store, name, params, { apply = apply, on_stop = on_stop, approvals = approvals, entry = entry })
-    if not res then io.write('refused: ', tostring(why), '\n'); os.exit(1) end
-    io.write(vim.inspect(res.value ~= nil and { holds = res.holds, why = res.why, value = res.value, throwaway = res.throwaway }
+    local res, why, class = tb.run(store, name, params, { apply = apply, on_stop = on_stop, approvals = approvals, entry = entry })
+    if not res then refuse(why, class) end
+    local out = res.value ~= nil and { holds = res.holds, why = res.why, value = res.value, throwaway = res.throwaway }
         or { status = res.status, class = res.class, why = res.why, applied = res.applied, residue = res.residue,
             -- a stop's options carry each question's `key`: tools/decisions.lua remember key=<key> kind=<kind> answers it for good
-            options = res.options }), '\n')
+            options = res.options }
+    io.write(json and vim.json.encode(tb.jsonable(out)) or vim.inspect(out), '\n')
 else
     io.stderr:write('toolbelt: unknown command ' .. cmd .. '\n'); os.exit(2)
 end

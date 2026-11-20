@@ -560,3 +560,41 @@ test('workload.elsewhere: a measure that refuses in the other tree comes back as
     vim.fn.delete(code, 'rf')
     ok(type(v) == 'table' and tostring(v.error):find('nothing to measure in this tree', 1, true), vim.inspect(v))
 end)
+
+test('toolbelt.jsonable: lists stay lists, other tables become string-keyed objects, functions / NaN / cycles become text (CART-2213)', function ()
+    local cyc = { name = 'c' }; cyc.self = cyc
+    local v = tb.jsonable({ list = { 1, 2, 3 }, holey = { 1, nil, 3 }, mixed = { 'a', k = 'b' }, sparse = { [1000000] = 1 },
+        f = print, nan = 0 / 0, inf = math.huge, cyc = cyc, shared = { cyc, cyc } })
+    eq({ 1, 2, 3 }, v.list)
+    eq({ ['1'] = 1, ['3'] = 3 }, v.holey, 'a hole makes it an object, never a padded array')
+    eq({ ['1'] = 'a', k = 'b' }, v.mixed)
+    eq({ ['1000000'] = 1 }, v.sparse)
+    eq('<function>', v.f); eq('inf', v.inf); ok(v.nan:find('nan', 1, true), v.nan)
+    eq('<cycle>', v.cyc.self, 'a table met again on its own path')
+    eq('c', v.shared[2].name, 'the same table twice, but not on its own path, is no cycle')
+    -- everything it returns encodes, and decodes back to the same data
+    local text = vim.json.encode(v)
+    eq(v.mixed, vim.json.decode(text).mixed)
+end)
+
+test('toolbelt CLI: run json=1 prints the result as JSON, and a refusal as { refused, class } with exit 1 (CART-2213)', function ()
+    local repo = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h')
+    local function cli(args, stdin)
+        local cmd = { vim.v.progpath, '--headless', '-u', 'NONE', '-l', repo .. '/tools/toolbelt.lua', 'run' }
+        vim.list_extend(cmd, args)
+        return vim.system(cmd, { stdin = stdin, text = true }):wait(120000)
+    end
+    local r = cli({ '@-', '-', 'json=1' }, 'return { measure = function () return { a = { 1, 2 }, f = print } end, claim = function () return true, "ok" end }')
+    eq(0, r.code, r.stderr)
+    local okj, v = pcall(vim.json.decode, r.stdout)
+    ok(okj, 'stdout is JSON: ' .. r.stdout)
+    eq(true, v.holds); eq({ 1, 2 }, v.value.a); eq('<function>', v.value.f)
+    local x = cli({ 'contrast-families', '-', 'examples={"pos":[],"neg":[]}', 'json=1' })
+    eq(1, x.code)
+    local okx, xv = pcall(vim.json.decode, x.stdout)
+    ok(okx, 'a refusal is JSON too: ' .. x.stdout)
+    eq('ill-posed', xv.class); ok(xv.refused:find('no positive examples', 1, true), xv.refused)
+    -- without json=1 the text form is unchanged
+    local t = cli({ 'contrast-families', '-', 'examples={"pos":[],"neg":[]}' })
+    ok(t.stdout:find('^refused: '), t.stdout)
+end)

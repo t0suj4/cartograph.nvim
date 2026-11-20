@@ -734,6 +734,33 @@ function M.throwaway(src, label)
     return e
 end
 
+--- A VALUE AS JSON-SAFE DATA (CART-2213): what `run json=1` prints, so a caller reads a run with a JSON parser
+--- instead of `load`ing vim.inspect text. A list (keys exactly 1..n) stays a list; any other table becomes an object
+--- with string keys (a sparse or mixed table would otherwise encode as a padded array or not at all); a function,
+--- userdata or thread becomes `<type>`; NaN and ±inf become their text; a table met again on its own path is `<cycle>`.
+--- An empty table is `[]` (vim.json's choice; Lua cannot tell an empty list from an empty map).
+function M.jsonable(v, path)
+    local t = type(v)
+    if t == 'number' then
+        if v ~= v or v == math.huge or v == -math.huge then return tostring(v) end
+        return v
+    elseif t == 'string' or t == 'boolean' or v == nil or v == vim.NIL then return v
+    elseif t ~= 'table' then return '<' .. t .. '>' end
+    path = path or {}
+    if path[v] then return '<cycle>' end
+    path[v] = true
+    local n, count = #v, 0
+    for _ in pairs(v) do count = count + 1 end
+    local out = {}
+    if count == n then
+        for i = 1, n do out[i] = M.jsonable(v[i], path) end
+    else
+        for k, x in pairs(v) do out[tostring(k)] = M.jsonable(x, path) end
+    end
+    path[v] = nil
+    return out
+end
+
 --- MEASURE a discovery (CART-2231): -> value | nil, why, class. A measure REFUSES its input with `nil, why`; the
 --- second value used to be dropped at every call site, so the refusal reached the claim as `nil` and crashed it
 --- (contrast-families with no positive examples). A measure that RAISES is 'unbuilt'; one that refuses is 'ill-posed'.
