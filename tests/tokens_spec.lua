@@ -513,3 +513,36 @@ test('tokens: forth dialect option `cross` reads the cross-compiler definers; of
     local _, plain = run(nil)
     ok(not plain['k.fs::IF@0'] and not plain['k.fs::start@3'], 'off by default')
 end)
+
+-- CART-2185: an unresolved (or ambiguous) word is AGGREGATED per (file, name) — volume discipline — and kept only its
+-- first line and a count. "Where is this undefined word used" needs every file:line:col.
+test('tokens: an aggregated unresolved / ambiguous word keeps every occurrence, and `sites` lists each (CART-2185)', function ()
+    local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
+    local function put(f, t) local fd = assert(io.open(root .. '/' .. f, 'w')); fd:write(t); fd:close() end
+    put('a.fs', table.concat({ ': one  nowhere nowhere ;', ': two  nowhere twin ;' }, '\n'))
+    put('b.fs', ': twin ;\n')
+    put('c.fs', ': twin ;\n')
+    local data = tok.extract(root)
+    local un, am
+    for _, c in ipairs(data.calls) do
+        if c.file == 'a.fs' and c.callee == 'nowhere' then un = c end
+        if c.file == 'a.fs' and c.callee == 'twin' then am = c end
+    end
+    ok(un and am, 'both aggregated records exist')
+    eq(3, un.n)
+    eq({ 0, 7, 0, 15, 1, 7 }, un.occ, 'every occurrence, flat: line, col (graph positions, 0-based)')
+    eq(0, un.line, 'line is still the first occurrence\'s')
+    eq({ 1, 15 }, am.occ, 'an ambiguous word keeps its occurrences too')
+    -- through the agent: one site row per occurrence (protocol positions, 1-based)
+    local store = require 'cartograph.store'
+    data.root = root
+    store.ingest(data)
+    local agent = require 'cartograph.agent'
+    local res = agent.answer(store, 'sites', { name = 'nowhere' }).result
+    local got = {}
+    for _, r in ipairs(res) do got[#got + 1] = r.file .. ':' .. r.line .. ':' .. r.col .. ':' .. r.status end
+    table.sort(got)
+    eq({ 'a.fs:1:16:unresolved', 'a.fs:1:8:unresolved', 'a.fs:2:8:unresolved' }, got)
+    eq(nil, require('cartograph.validate').check(data).violations['call-field'], 'the field is declared')
+    vim.fn.delete(root, 'rf')
+end)

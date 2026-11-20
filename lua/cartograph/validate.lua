@@ -208,6 +208,7 @@ M.CALL_FIELDS = {
     -- ([[cartograph-graph-improvements]] #1)
     indirect = true, traced = true, strarg = true, hedge = true,
     rt = true, n = true, tinf = true, -- type-inferred tier (graph-VM)
+    occ = true, -- an AGGREGATED record's every occurrence, flat line, col, … (token provider, CART-2185)
     rtfull = true, -- c.full was SYNTHESIZED by the return-type rounds (not
     -- lexical): the parallel audit nulls it with the resolution it rode
 

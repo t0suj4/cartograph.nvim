@@ -2199,14 +2199,26 @@ local function v_sites(store, args)
             local callee = callrec.callee(c)
             if callee == name or tail(callee) == name then
                 local r = c.at
-                if r and c.file then
+                if (r or c.occ) and c.file then
                     local status, detail
                     if callrec.to(c) then status = 'resolved'
                     elseif c.refused then status, detail = 'refused', c.refused.rule
                     elseif c.ext then status, detail = 'external', c.ext.why
                     else status = 'unresolved' end
-                    add(c.file, r, { kind = 'call', callee = callee, qualified = nn(callrec.full(c)),
-                        target = nn(callrec.to(c)), status = status, why = nn(detail), fn = nn(callrec.fn(c)) })
+                    local function row()
+                        return { kind = 'call', callee = callee, qualified = nn(callrec.full(c)),
+                            target = nn(callrec.to(c)), status = status, why = nn(detail), fn = nn(callrec.fn(c)) }
+                    end
+                    if c.occ then
+                        -- (an AGGREGATED record — the token provider's one per (file, name) — carries EVERY occurrence:
+                        -- a row each, CART-2185)
+                        for k = 1, #c.occ - 1, 2 do
+                            local l, col = c.occ[k], c.occ[k + 1]
+                            add(c.file, { start = { line = l, char = col }, ['end'] = { line = l, char = col + #callee } }, row())
+                        end
+                    else
+                        add(c.file, r, row())
+                    end
                 end
             end
         end

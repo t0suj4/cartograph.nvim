@@ -1085,12 +1085,13 @@ function M.extract(root, opts)
                             -- carried the whole uncapped NODE list and no `n`, so neither `truncated` nor `complete`
                             -- could be answered and the refusal-shadow / chain-continuation premises declined on it)
                             a = { file = file, callee = m.name, n = 0,
-                                line = m.l,
+                                line = m.l, occ = {},
                                 refused = require('cartograph.spec.tsutil').refusal('ambiguous', cands) }
                             ambig[ak] = a
                             calls[#calls + 1] = a
                         end
                         a.n = a.n + 1
+                        a.occ[#a.occ + 1] = m.l; a.occ[#a.occ + 1] = m.c
                     end
                 end
             else
@@ -1099,11 +1100,16 @@ function M.extract(root, opts)
                 local uk = file .. '\31' .. key
                 local u = unres[uk]
                 if not u then
-                    u = { file = file, callee = m.name, n = 0, line = m.l }
+                    -- ★ EVERY OCCURRENCE, not a first line and a count (CART-2185): "where is this undefined word
+                    -- used" needs each file:line:col (loop-research S1 / S2 hand-scanned for them). `occ` is FLAT,
+                    -- line, col, line, col, … (graph positions), two numbers an occurrence — 80k on openfirmware. No
+                    -- `at` range table per record: on openfirmware's ~100k records it cost more than the occurrences
+                    u = { file = file, callee = m.name, n = 0, line = m.l, occ = {} }
                     unres[uk] = u
                     calls[#calls + 1] = u
                 end
                 u.n = u.n + 1
+                u.occ[#u.occ + 1] = m.l; u.occ[#u.occ + 1] = m.c
             end
         end
     end
