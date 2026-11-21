@@ -949,3 +949,128 @@ test('forth order: a derived body that reaches itself again is cut at once, not 
     ok(ok_, 'the walk finished: ' .. tostring(err))
     ok(events <= 4, 'one UNKNOWN per re-entry, not an exponential walk: ' .. events)
 end)
+
+test('forth order: an order effect under control flow that is the IDENTITY on every path keeps the order known (cross.fs Make-Ghost, CART-2181)', function ()
+    local data, byid = fixture({ ['g.fs'] = table.concat({
+        'vocabulary ghosts  vocabulary target  variable flag',
+        "' ghosts >wordlist constant ghosts-wl",                          -- 1
+        ': make-ghost  get-current >r ghosts-wl set-current  r> set-current ;', -- 2: save / restore current
+        ': ghost  flag @ if make-ghost then ;',                           -- 3: under an IF, but the identity
+        ': bad  flag @ if also then ;',                                    -- 4: one arm changes the order: unknown
+        ': swing  flag @ if also else previous then ;',                    -- 5: each arm alone changes it: unknown
+        'only forth also target definitions  ghost  : after ;',            -- 6
+        'only forth also target definitions  bad  : after2 ;',             -- 7
+        'only forth also target definitions  swing  : after3 ;',           -- 8
+        ': tailchg  flag @ if then also ;',                               -- 9: the LAST segment changes the order
+        'only forth also target definitions  tailchg  : after4 ;',         -- 10
+        ': pick  flag @ if get-current else get-current then also previous ;', -- 11: identity, but the stack is unknown
+        'only forth also target definitions  forth definitions  pick set-current  : after5 ;', -- 12
+        ': dual  [IF] also [ELSE] previous [THEN] ;',                     -- 13: both [IF] arms compiled, each its own segment
+        'only forth also target definitions  dual  : after6 ;',            -- 14
+        ': pre  also [IF] previous [THEN] ;',                              -- 15: split at [IF] too: [also] alone is no identity
+        'only forth also target definitions  pre  : after7 ;',             -- 16
+        ': post  [IF] also [THEN] previous ;',                             -- 17: split at [THEN]: [previous] alone is none
+        'only forth also target definitions  post  : after8 ;',            -- 18
+    }, '\n') })
+    eq('target', byid['g.fs::after@6'].nsp, 'ghost changes neither order nor current on any path')
+    eq(nil, byid['g.fs::after2@7'].nsp, 'one arm adds to the order: current unknown after it')
+    eq(nil, byid['g.fs::after3@8'].nsp, '`if also else previous then` is no identity either')
+    eq(nil, byid['g.fs::after4@10'].nsp, 'a change after the last control point is seen too')
+    eq(nil, byid['g.fs::after5@12'].nsp, 'an identity body keeps order and current, not its stack: what it leaves is unknown')
+    eq(nil, byid['g.fs::after6@14'].nsp, '`[IF] also [ELSE] previous [THEN]` in a body: each arm is a segment, no identity')
+    eq(nil, byid['g.fs::after7@16'].nsp, '`also [IF] previous [THEN]`: no identity')
+    eq(nil, byid['g.fs::after8@18'].nsp, '`[IF] also [THEN] previous`: no identity')
+    _ = data
+end)
+
+test('forth order: the identity probe raises no UNKNOWN events of its own — only a body that RUNS does (CART-2181)', function ()
+    local O = require 'cartograph.providers.forthorder'
+    local walk, events = O.walk, {}
+    O.walk = function (c)
+        c.on_unknown = function (site, why) events[#events + 1] = tostring(site) .. ' ' .. tostring(why) end
+        return walk(c)
+    end
+    local ok_, err = pcall(fixture, { ['p.fs'] = table.concat({
+        'vocabulary v  variable flag',
+        ': opq  flag @ if s" x" evaluate then ;',  -- 1: probed when compiled (an opaque word under an IF), never run
+        'opq',                                       -- 2: runs: ONE event
+    }, '\n') })
+    O.walk = walk
+    ok(ok_, tostring(err))
+    eq(1, #events, 'only the run raises an event: ' .. vim.inspect(events))
+end)
+
+test('forth order: a body\'s own program ends at does> — the children\'s runtime neither poisons the order nor makes a definer (CART-2181)', function ()
+    local _, byid = fixture({ ['d.fs'] = table.concat({
+        'vocabulary ghosts  vocabulary target',
+        "' ghosts >wordlist constant ghosts-wl",                                                  -- 1
+        ': maker  get-current >r ghosts-wl set-current  create 0 ,  r> set-current  does> s" x" evaluate ;', -- 2
+        'only forth also target definitions  maker m1  : after ;',                                -- 3
+        ': kid  does> create 0 , ;',                                                              -- 4: a definer only after does>
+        'kid k1',                                                                                 -- 5
+    }, '\n') })
+    eq('target', byid['d.fs::after@3'].nsp, 'maker restores current before its does>: the order stays known')
+    ok(byid['d.fs::m1@3'], 'maker is a defining word')
+    eq(nil, byid['d.fs::k1@5'], 'a definer after does> is the children\'s, not kid\'s')
+end)
+
+test('forth order: control flow only in the DOES> part still keeps a body from being a defining word (CART-2181, CART-2232)', function ()
+    -- the does> cut is for the ORDER (what runs when the body runs); whether a body defines is CART-2232's rule, and
+    -- there control flow anywhere blocks it
+    local _, byid = fixture({ ['c.fs'] = table.concat({
+        'vocabulary v',                                       -- 0
+        ': mk  create , does> @ if 1 then ;',                 -- 1: control flow only after does>
+        ': plain  create , does> @ ;',                        -- 2
+        '5 mk n1  6 plain n2',                                -- 3
+    }, '\n') })
+    eq(nil, byid['c.fs::n1@3'], 'mk has control flow (in its does> part): it defines nothing')
+    ok(byid['c.fs::n2@3'], 'plain is a defining word')
+end)
+
+test('forth order: a deferred word that is its own target is cut at the depth cap, not followed forever (CART-2181)', function ()
+    -- openfirmware cpu/x86/assem.fth: `defer here  forth ' here  assembler is here`, then `(asm,)` calls it under an IF.
+    -- The identity probe runs that body; the defer hop is a tail call, so without the cap the walk spins (no stack
+    -- overflow, no UNKNOWN event to count): an instruction-count hook turns the spin into an error
+    local O = require 'cartograph.providers.forthorder'
+    local walk, whys = O.walk, {}
+    O.walk = function (c)
+        c.on_unknown = function (_, why) whys[#whys + 1] = why end
+        return walk(c)
+    end
+    jit.off()
+    local n = 0
+    debug.sethook(function () n = n + 1; if n > 200 then error('the defer hop spins') end end, '', 1000000)
+    local ok_, err = pcall(fixture, { ['h.fs'] = table.concat({
+        'vocabulary v',                                        -- 0
+        'defer here',                                          -- 1
+        "' here is here",                                      -- 2: the walk binds `' here` to the new defer
+        ': put  if here also previous then ;',                 -- 3: an order effect under control flow: probed
+        'here',                                                -- 4: and run at interpret state
+    }, '\n') })
+    debug.sethook(); jit.on()
+    O.walk = walk
+    ok(ok_, 'the walk finished: ' .. tostring(err))
+    ok(vim.tbl_contains(whys, 'recursion'), 'the self-target is UNKNOWN as recursion: ' .. table.concat(whys, ', '))
+end)
+
+test('forth order: what the identity probe writes stays in the probe — a probed `is` arms no deferred word (CART-2181)', function ()
+    -- `arm` is an order effect under control flow that is the identity, so it is probed; its `is hook` runs on proxies.
+    -- Leaked, `hook` would run `sw` at line 4 and put `after` in v; kept, `hook` has no known target: UNKNOWN
+    local O = require 'cartograph.providers.forthorder'
+    local walk, whys = O.walk, {}
+    O.walk = function (c)
+        c.on_unknown = function (_, why) whys[#whys + 1] = why end
+        return walk(c)
+    end
+    local _, byid = fixture({ ['m.fs'] = table.concat({
+        'vocabulary v',                                                  -- 0
+        'defer hook',                                                    -- 1
+        ': sw  also v definitions previous ;',                           -- 2: an order effect, straight-line
+        ": arm  if ['] sw is hook then get-current set-current ;",       -- 3: probed: the identity on every path
+        'hook',                                                          -- 4
+        ': after ;',                                                     -- 5
+    }, '\n') })
+    O.walk = walk
+    ok(vim.tbl_contains(whys, 'deferred hook'), 'hook has no target outside the probe: ' .. table.concat(whys, ', '))
+    ok(byid['m.fs::after@5'] and byid['m.fs::after@5'].nsp ~= 'v', 'the probe\'s `is` did not leak: ' .. tostring(byid['m.fs::after@5'] and byid['m.fs::after@5'].nsp))
+end)
