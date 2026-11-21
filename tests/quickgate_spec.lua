@@ -56,7 +56,7 @@ test('quickgate: every known-red entry in corpora.lua names its ticket and diffe
             ok(c.red.refs ~= c.expected.refs or c.red.nodes ~= c.expected.nodes, name .. ': red differs from the pin')
         end
     end
-    ok(n > 0, 'the four red quick gates of 2026-11-21 are recorded')
+    _ = n -- (none is fine: a red gate's entry goes when it is attributed and re-pinned, CART-2241)
     local fd = assert(io.open(vim.fn.getcwd() .. '/.githooks/pre-commit'))
     local hook = fd:read('a'); fd:close()
     ok(hook:find('\nstep "[^"\n]+" "%$NVIM" %-%-headless %-u NONE %-l tools/quickgate%.lua\n'),
