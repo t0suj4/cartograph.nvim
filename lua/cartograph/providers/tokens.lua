@@ -178,8 +178,15 @@ end
 -- and string CONTENTS are dropped here; stack-effect comments are a v2
 -- concern and will hang off the def site, not the token stream.
 
-local function forth_tokens(src)
+-- ★ A WORD NAMED, NOT A COMMENT (CART-2235): the token after a ticker, an eater or `:` is a word NAME taken raw,
+-- so `' .(` ticks the word `.(` (searchordertest.fs read it as an unclosed comment and lost 50 lines), `postpone \`
+-- compiles `\` (the rest of the line is not a comment) and `: c"dup"` defines the word `c"dup"` (no string opens).
+-- Only `:` among the definers: the others are also COMPILED inside colon bodies, where `Constant ( label )` is a
+-- comment (gforth's m68k assembler), and the token reader does not know the state.
+-- `dialect` is the file's dialect (its tickers and eaters); without one nothing is raw.
+local function forth_tokens(src, dialect)
     local out, l = {}, 0
+    local tk, ea = dialect and dialect.tickers or {}, dialect and dialect.eaters or {}
     local parens = {} -- first ( … ) comment per line: l -> {c=, text=}
     local incomment = false -- an unclosed ( … comment spans lines
     local opentext -- the paren record still accumulating text
@@ -206,6 +213,13 @@ local function forth_tokens(src)
             local s, e = line:find('%S+', c)
             if not s then break end
             local t = line:sub(s, e)
+            local prev = out[#out]
+            local pk = prev and prev.l == l and prev.t:lower()
+            if pk and (tk[pk] or ea[pk] or pk == ':') then
+                out[#out + 1] = { t = t, l = l, c = s - 1 }
+                c = e + 1
+                goto continue
+            end
             -- \ comments to EOL — and so do gforth's \G doc comments
             if t == '\\' or t:lower() == '\\g' then break end
             if t == '(' or t == '.(' then
@@ -232,6 +246,7 @@ local function forth_tokens(src)
                 out[#out + 1] = { t = t, l = l, c = s - 1 }
                 c = e + 1
             end
+            ::continue::
         end
         l = l + 1
     end
@@ -750,7 +765,7 @@ function M.extract(root, opts)
                 end
             else
                 -- ── Forth: definer tables + a colon-def range stack ──
-                local toks, parens = forth_tokens(src)
+                local toks, parens = forth_tokens(src, dialect)
                 local open -- the current : … ; definition
                 local i = 1
                 while i <= #toks do
@@ -1174,7 +1189,7 @@ function M.extract(root, opts)
             local src = fd and fd:read('a')
             if fd then fd:close() end
             if src then
-                local toks = forth_tokens(src)
+                local toks = forth_tokens(src, pf.dialect)
                 for _, sp in ipairs(pf.spans) do
                     local d, reason = derive_effect(toks, sp.s, sp.e,
                         pf.dialect, bind, file)

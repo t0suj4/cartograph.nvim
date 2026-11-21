@@ -546,3 +546,26 @@ test('tokens: an aggregated unresolved / ambiguous word keeps every occurrence, 
     eq(nil, require('cartograph.validate').check(data).violations['call-field'], 'the field is declared')
     vim.fn.delete(root, 'rf')
 end)
+
+test('tokens: the token after a ticker, an eater or a definer is a word name, never a comment or a string (CART-2235)', function ()
+    local data, byid, edges = fixture({
+        ['a.fs'] = table.concat({
+            ': .( ;',                          -- 0: a word named .(
+            "variable xti ' .( xti !",         -- 1: ticks it; no comment opens
+            ': after ;',                       -- 2: still read
+            ': c"dup" 1 ;',                    -- 3: a name ending in a quote; no string opens
+            ': user postpone \\ after ;',       -- 4: postpone \ compiles \; the line goes on
+            ": paren [char] ( after ;",        -- 5: [char] ( is a char, not a comment
+            ': last ;',
+        }, '\n'),
+    })
+    ok(byid['a.fs::after@2'], 'the line after a ticked .( is code')
+    ok(byid['a.fs::c"dup"@3'], 'the quoted name is a def')
+    ok(byid['a.fs::last@6'], 'and the file reads to its end')
+    -- (a quoted name USED mid-line still opens a string: telling it from s" needs the dictionary, not a token)
+    ok(edges['a.fs::user@4>a.fs::after@2[ref]'], 'the rest of the line after postpone \\ is code')
+    ok(edges['a.fs::paren@5>a.fs::after@2[ref]'], '[char] ( opens no comment')
+    local tickref = edges['a.fs>a.fs::.(@0[ref]'] or edges['a.fs>a.fs::.(@0[reg]']
+    ok(tickref, 'the tick names .(: ' .. vim.inspect(vim.tbl_keys(edges)))
+    _ = data
+end)
