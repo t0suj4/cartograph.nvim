@@ -39,7 +39,8 @@ M.NODE_FIELDS = {
     clink = true,    -- C/C++: declared inside extern "C" (the C/C++ join bridge, CART-1079)
     retflow = true,  -- type-variable return: the return expressions as type terms (java_ret_flow, CART-1077)
     cpath = true,    -- the dotted NESTED-CLASS path of a java method's class (spec.def_path, CART-1077)
-    nsp = true,      -- a C++ def's enclosing NAMESPACE path, '' at global scope (spec.def_namespace, CART-2148; undeclared until CART-2219)
+    nsp = true,      -- a C++ def's enclosing NAMESPACE path, '' at global scope (spec.def_namespace, CART-2148; undeclared until CART-2219); a Forth def's WORDLIST (CART-2181)
+    immediate = true, -- a Forth def marked IMMEDIATE: it runs while a body compiles (the search-order walk, CART-2181)
     abody = true,    -- the innermost anonymous / enum-constant class body around a def: { sl, sc, el, ec } (CART-2124)
     incl = true,     -- an INCLUDER by its body (php): { i = parameter, pre | ptail } (spec.def_includes, CART-2126)
     entry = true, exported = true, effects = true, apertures = true, mtab = true, mlit = true, nsal = true, drk = true, -- (mtab: a module node's exported table; mlit: its `return { k = f }` export map, CART-2141; drk: a dotted def's root binder, CART-1715)
@@ -209,6 +210,11 @@ M.CALL_FIELDS = {
     indirect = true, traced = true, strarg = true, hedge = true,
     rt = true, n = true, tinf = true, -- type-inferred tier (graph-VM)
     occ = true, -- an AGGREGATED record's every occurrence, flat line, col, … (token provider, CART-2185)
+    why = true, -- (token provider, CART-2181) why the Forth search order bound nothing: not-visible / order-unknown;
+    -- and on a record the OLD rules made: unwalked / roots-disagree / order-unknown / forth-resident (Forth searched,
+    -- the order missed a corpus word that may be the host's)
+    vis = true, -- ...and where: { st = 'i' | 'c' (interpret / compile state), holders = wordlists holding it, order }
+    assume = true, -- the DEFAULT decision a verdict rests on: 'order-neutral' (D2) / 'forth-resident' (CART-2234 marker)
     rtfull = true, -- c.full was SYNTHESIZED by the return-type rounds (not
     -- lexical): the parallel audit nulls it with the resolution it rode
 

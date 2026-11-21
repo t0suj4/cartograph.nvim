@@ -574,3 +574,149 @@ test('tokens: the token after a ticker, an eater or a definer is a word name, ne
     ok(tickref, 'the tick names .(: ' .. vim.inspect(vim.tbl_keys(edges)))
     _ = data
 end)
+
+-- ── the Forth search order (CART-2181 P1) ──
+local function calls_of(data, callee)
+    local out = {}
+    for _, c in ipairs(data.calls) do if c.callee == callee then out[#out + 1] = c end end
+    return out
+end
+
+test('forth order: searchordertest.fs\'s four `w2` cases bind the def the search order finds (CART-2181)', function ()
+    -- the binding cases of gforth test/searchordertest.fs (Hayes/Jackson), lines 46-154: a wordlist kept in a
+    -- VARIABLE, `alsowid2` replacing the top through GET-ORDER/SET-ORDER, two `w2` in two wordlists
+    local data, byid, edges = fixture({ ['so.fs'] = table.concat({
+        'ONLY FORTH DEFINITIONS',                                   -- 0
+        'VARIABLE wid1  VARIABLE wid2',                             -- 1
+        'T{ FORTH-WORDLIST wid1 ! -> }T',                           -- 2
+        'T{ WORDLIST wid2 ! -> }T',                                 -- 3
+        ': alsowid2 ALSO GET-ORDER wid2 @ ROT DROP SWAP SET-ORDER ;', -- 4
+        'alsowid2',                                                 -- 5
+        ': w2 1234  ;',                                             -- 6
+        'DEFINITIONS',                                              -- 7
+        ': w2 -9876 ; IMMEDIATE',                                   -- 8
+        'ONLY FORTH',                                               -- 9
+        'T{ w2 -> 1234 }T',                                         -- 10
+        'DEFINITIONS',                                              -- 11
+        'T{ w2 -> 1234 }T',                                         -- 12
+        'alsowid2',                                                 -- 13
+        'T{ w2 -> -9876 }T',                                        -- 14
+        'DEFINITIONS',                                              -- 15
+        'T{ w2 -> -9876 }T',                                        -- 16
+    }, '\n') })
+    local function lines(id)
+        local e = edges['so.fs>' .. id .. '[reg]']
+        local t = {}
+        for _, a in ipairs(e and e.at or {}) do t[#t + 1] = a.start.line end
+        return t
+    end
+    eq({ 10, 12 }, lines('so.fs::w2@6'), 'ONLY FORTH: the Forth w2, and still after DEFINITIONS')
+    eq({ 14, 16 }, lines('so.fs::w2@8'), 'alsowid2 puts wid2 on top: its w2')
+    eq(true, edges['so.fs>so.fs::w2@6[reg]'].inferred, 'not the lexical answer (the nearest preceding is the other w2): ~')
+    eq(nil, edges['so.fs>so.fs::w2@8[reg]'].inferred, 'the lexical answer too: matched')
+    eq('Forth', byid['so.fs::w2@6'].nsp)
+    eq('wordlist@so.fs:4:3', byid['so.fs::w2@8'].nsp, 'made after DEFINITIONS: in the wordlist WORDLIST minted')
+    eq(true, byid['so.fs::w2@8'].immediate)
+    eq(nil, byid['so.fs::w2@6'].immediate)
+    eq(nil, require('cartograph.validate').check(data).violations['node-field'], 'nsp / immediate are declared')
+end)
+
+test('forth order: a corpus that mints no second wordlist is untouched; one `vocabulary` switches the model on (CART-2181)', function ()
+    local plain = { ['a.fs'] = 'also forth definitions previous\n: x ;\n: y x ;\nnowhere\n', ['b.fs'] = ': x ;\n' }
+    local data = fixture(plain)
+    for _, n in ipairs(data.nodes) do eq(nil, n.nsp, 'no wordlist field without a second wordlist: ' .. n.id) end
+    for _, c in ipairs(data.calls) do eq(nil, c.why, 'no verdict field: ' .. c.callee); eq(nil, c.assume) end
+    plain['c.fs'] = 'vocabulary v\n'
+    local data2, byid2 = fixture(plain)
+    eq('Forth', byid2['a.fs::x@1'].nsp, 'one vocabulary anywhere: every def records its wordlist')
+    local nw = calls_of(data2, 'nowhere')
+    eq('order-neutral', nw[1] and nw[1].assume, 'an external word carries the D2 marker')
+end)
+
+test('forth order: a def in a vocabulary outside the order is not-visible, with its holders; a derived switch makes it visible (CART-2181)', function ()
+    local data, _, edges = fixture({ ['v.fs'] = table.concat({
+        'vocabulary hidden',                                  -- 0
+        'vocabulary other',                                   -- 1
+        ': >hidden also hidden definitions previous ;',       -- 2: derived: current = hidden, order unchanged
+        '>hidden',                                            -- 3
+        ': secret ;',                                         -- 4: into hidden
+        'forth definitions',                                  -- 5
+        'only hidden secret',                                 -- 6: hidden on top: bound by the order
+        'only other secret',                                  -- 7: neither hidden nor Forth searched: not-visible
+        ': user secret ;',                                    -- 8: compile state, still out
+        'only forth secret',                                  -- 9: Forth searched: it may be the host's, no claim
+        's" x" evaluate secret',                              -- 10: an opaque effect: the order is unknown
+    }, '\n') })
+    local e = edges['v.fs>v.fs::secret@4[reg]']
+    local at = {}
+    for _, a in ipairs(e and e.at or {}) do at[#at + 1] = a.start.line end
+    eq({ 6, 9, 10 }, at, 'bound where the order finds it, and where the walk defers to the old rules')
+    local by = {}
+    for _, c in ipairs(calls_of(data, 'secret')) do by[(c.why or '?') .. '/' .. (c.vis and c.vis.st or '-')] = c end
+    local nv = by['not-visible/i']
+    ok(nv, 'not-visible in interpret state: ' .. vim.inspect(vim.tbl_keys(by)))
+    eq({ 7, 11 }, nv.occ)
+    eq({ 'hidden' }, nv.vis.holders, 'the wordlist that holds it')
+    eq({ 'other' }, nv.vis.order, 'and the order at the use')
+    eq({ 8, 7 }, by['not-visible/c'] and by['not-visible/c'].occ, 'the compile-state use too')
+    eq(2, vim.tbl_count(by), 'nothing else is claimed')
+    -- the agent reads it per site (S1 is a filter over `why`): sites carries why, the state, holders and order
+    local store = require 'cartograph.store'
+    data.root = vim.fn.tempname()
+    store.ingest(data)
+    local rows = require('cartograph.agent').answer(store, 'sites', { name = 'secret' }).result
+    local nvrow
+    for _, r in ipairs(rows) do if r.why == 'not-visible' and r.vis.st == 'i' then nvrow = r end end
+    ok(nvrow and nvrow.line == 8 and nvrow.vis.holders[1] == 'hidden', 'sites row: ' .. vim.inspect(rows))
+end)
+
+test('forth order: a later def binds a COMPILE-state use (a forward reference, ~), never an interpret-state one (CART-2181)', function ()
+    local data, _, edges = fixture({ ['f.fs'] = table.concat({
+        'vocabulary v',            -- 0
+        'only v definitions',      -- 1: order [v], current v; Forth not searched
+        'later',                   -- 2: interpret state: not yet defined
+        ': user later ;',          -- 3: compile state: forward
+        ': later ;',               -- 4
+        'vocabulary w',            -- 5: (minted; keeps the model on)
+    }, '\n') })
+    local e = edges['f.fs::user@3>f.fs::later@4[ref]']
+    ok(e and e.inferred, 'the compile-state use binds the later def, ~: ' .. vim.inspect(vim.tbl_keys(edges)))
+    local nv
+    for _, c in ipairs(calls_of(data, 'later')) do if c.why == 'not-visible' then nv = c end end
+    ok(nv and nv.vis.st == 'i' and nv.occ[1] == 2, 'the interpret-state use is not bound forward')
+end)
+
+test('forth order: :noname compiles, a known top survives an unknown order, [IF] arms that disagree leave it unknown (CART-2181)', function ()
+    local data, byid, edges = fixture({ ['k.fs'] = table.concat({
+        'vocabulary a  vocabulary b  vocabulary other', -- 0
+        'also a definitions previous  : ina ;',         -- 1: ina into a
+        'also b definitions previous  : inb ;',         -- 2: inb into b
+        'only other',                                   -- 3: order [other]
+        ':noname definitions ; drop  : d1 ;',           -- 4: compiled, not run: current stays b
+        'ina',                                          -- 5: not-visible
+        's" x" evaluate',                               -- 6: order and current unknown
+        'also a definitions previous  : ina2 ;',        -- 7: the top is known again: current a
+        'only a',                                       -- 8
+        '0 [if] forth [else] a [then]',                 -- 9: the arms disagree ([Forth] / [a]): unknown
+        'inb',                                          -- 10: no claim (the old rules bind it)
+    }, '\n') })
+    local nv = {}
+    for _, c in ipairs(data.calls) do if c.why == 'not-visible' then nv[c.callee] = c end end
+    eq('b', byid['k.fs::d1@4'].nsp, ':noname did not run its body')
+    ok(nv.ina and nv.ina.occ[1] == 5, 'a not-visible word: ' .. vim.inspect(vim.tbl_keys(nv)))
+    eq('a', byid['k.fs::ina2@7'].nsp, '`also a definitions` knows current from the known top of an unknown order')
+    eq(nil, nv.inb, 'after a disagreeing [IF] the walk claims nothing')
+    ok(edges['k.fs>k.fs::inb@2[reg]'], 'and the old rules bind it')
+end)
+
+test('forth order: in an unknown region the newest def still RUNS, so a derived reset ends it; a def made with current unknown runs too (CART-2181)', function ()
+    local _, byid = fixture({ ['u.fs'] = table.concat({
+        'vocabulary t',                          -- 0
+        ': reset  only t definitions ;',         -- 1: derived: sets the order completely
+        's" x" evaluate  reset  : int ;',        -- 2: unknown, then reset runs (flat rule): int into t
+        's" x" evaluate  vocabulary q',          -- 3: q made while current is unknown
+        'only forth also q definitions  : inq ;', -- 4: the order misses q; q's def runs anyway: current q
+    }, '\n') })
+    eq('t', byid['u.fs::int@2'].nsp, 'the reset ran inside the unknown region (cross.fs LOCK -> turnkey)')
+    eq('q', byid['u.fs::inq@4'].nsp, 'a vocabulary made while current was unknown still switches')
+end)
