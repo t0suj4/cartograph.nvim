@@ -109,6 +109,10 @@ M.DIALECT_OPTIONS = {
                 label = 'function', ['doer:'] = 'function' },
             enders = { [';cond'] = 'cond:' },
             opens = { ['cond:'] = true, ['code:'] = true },
+            -- `by X` / `buildby X` / `by: X` NAME the builder or doer X (cross.fs:3333 / 3495 / 3099, each `Ghost` /
+            -- `ghost` the next word): a definer there defines nothing. `buildby Variable` / `by Variable` defined
+            -- `by` and `Builder` and swallowed the real `Builder AUser` (CART-2238)
+            refparsers = { by = true, buildby = true, ['by:'] = true },
         },
     },
 }

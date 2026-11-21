@@ -587,3 +587,16 @@ test('tokens: gforth\'s char literal `\'"` opens no string; `\'x` is a number (C
     ok(edges['a.fs::last@2>a.fs::after@0[ref]'], 'the next def reads')
     for _, c in ipairs(data.calls) do ok(c.callee ~= "'a" and c.callee ~= [['"]], 'a char literal is not a mention: ' .. c.callee) end
 end)
+
+test('tokens: under the cross option `by X` / `buildby X` / `by: X` name a word; a definer there defines nothing (CART-2238)', function ()
+    local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
+    local fd = assert(io.open(root .. '/c.fs', 'w'))
+    fd:write(table.concat({ 'Builder AUser', 'buildby Variable', 'by Variable', 'Builder 2User', 'by: Constant ;DO' }, '\n'))
+    fd:close()
+    local data = tok.extract(root, { dialect_options = { forth = { cross = true } } })
+    vim.fn.delete(root, 'rf')
+    local names = {}
+    for _, n in ipairs(data.nodes) do if n.kind ~= 'module' then names[#names + 1] = n.name end end
+    table.sort(names)
+    eq({ '2User', 'AUser' }, names, 'only the two builders are defs')
+end)
