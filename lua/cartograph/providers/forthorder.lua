@@ -156,9 +156,11 @@ function M.walk(c)
         -- says entries below them are unknown. `>TARGET` (also Target definitions previous) from an unknown order
         -- still knows its top, so current is Target again; a lookup that misses the known top of an order with an
         -- unknown bottom is order-unknown.
+        local probing = false -- (an identity probe runs bodies on a sentinel state: its UNKNOWNs are no events)
         local function unknown(why)
             S.order, S.ounk, S.cunk = {}, true, true
             poison()
+            if probing then return end
             stats.unknown = stats.unknown + 1
             if c.on_unknown then c.on_unknown(c.site, why) end
         end
@@ -202,7 +204,7 @@ function M.walk(c)
 
         local run -- forward
         local function run_prog(p, depth)
-            if p.cls == 'neutral' then
+            if p.cls == 'neutral' or p.cls == 'ident' then
                 poison()
                 for d in pairs(p.writes) do mem[d] = nil; val[d] = nil; dfr[d] = nil end
                 return
@@ -328,9 +330,12 @@ function M.walk(c)
             if ADDR_DEF[dk] then return push({ k = 'addr', def = d }) end
             if VALUE_DEF[dk] then return push(val[d] or UNK) end
             if dk == 'defer' then
+                -- ★ A DEFERRED WORD MAY BE ITS OWN TARGET (CART-2181): openfirmware's `defer here  forth ' here
+                -- assembler is here` binds `' here` to the new defer when the walk cannot place it apart from Forth's
+                -- `here`. The hop is a TAIL call, so nothing overflows: without the depth cap the walk spins forever
                 local t = dfr[d]
-                if t then return run(t, keyof(t), depth + 1) end
-                return unknown('deferred ' .. key)
+                if t and depth <= 24 then return run(t, keyof(t), depth + 1) end
+                return unknown(t and 'recursion' or ('deferred ' .. key))
             end
             local p = prog[d]
             if p then return run_prog(p, depth) end
@@ -341,8 +346,62 @@ function M.walk(c)
         -- A body runs EXACTLY when it is straight-line and every op is modelled (it may return a wordlist: `: wl
         -- env-current @ ;`); a body with an order effect under control flow is UNKNOWN; anything else is neutral
         -- (it only poisons the stack when it runs, whatever control flow it has).
+        -- ★ AN ORDER EFFECT UNDER CONTROL FLOW IS UNKNOWN ONLY IF IT IS NOT THE IDENTITY (design §2.4). cross.fs's
+        -- Make-Ghost saves and restores current (`get-current >r current-ghosts set-current … r> set-current`) and Ghost
+        -- calls it under an IF: read as UNKNOWN, cross.fs lost current from line 3324 on. The probe runs each
+        -- STRAIGHT-LINE segment of the body (split at its control-flow points) from one sentinel order and current, with
+        -- memory writes kept in proxies; when every segment ends where it began, no path through the body changes the
+        -- order or current, whichever arms run. `IF also ELSE previous THEN` stays UNKNOWN: each arm alone is no
+        -- identity. A balanced pair that SPANS a control-flow point is not seen, and stays UNKNOWN.
+        local PROBE_ORDER, PROBE_CUR = { 'P:1', 'P:2' }, 'P:cur'
+        local function probe_identity(ops)
+            local saved = { S.order, S.ounk, S.cur, S.cunk, S.st, S.rs }
+            local smem, sval, sdfr = mem, val, dfr
+            mem = setmetatable({}, { __index = smem })
+            val = setmetatable({}, { __index = sval })
+            dfr = setmetatable({}, { __index = sdfr })
+            local function start() S.order, S.ounk, S.cur, S.cunk, S.st, S.rs = PROBE_ORDER, false, PROBE_CUR, false, {}, {} end
+            local function back()
+                if S.ounk or S.cunk or S.cur ~= PROBE_CUR or #S.order ~= #PROBE_ORDER then return false end
+                for i = 1, #PROBE_ORDER do if S.order[i] ~= PROBE_ORDER[i] then return false end end
+                return true
+            end
+            local was = probing
+            probing = true
+            start()
+            local ok = true
+            for _, op in ipairs(ops) do
+                local o = op[1]
+                if o == 'ctl' then
+                    if not back() then ok = false; break end
+                    start()
+                elseif o == 'call' then run(op[2], op[3], 1)
+                elseif o == 'word' then run(nil, op[3], 1)
+                elseif o == 'push' then push(op[2])
+                elseif o == 'xt' then push(op[2] and { k = 'xt', def = op[2] } or UNK)
+                elseif o == 'store' then val[op[2]] = pop()
+                elseif o == 'is' then local x = pop(); dfr[op[2]] = type(x) == 'table' and x.k == 'xt' and x.def or nil
+                end
+            end
+            ok = ok and back()
+            probing = was
+            mem, val, dfr = smem, sval, sdfr
+            S.order, S.ounk, S.cur, S.cunk, S.st, S.rs = saved[1], saved[2], saved[3], saved[4], saved[5], saved[6]
+            return ok
+        end
+
         local function finish(body)
-            local ops, has_ctl = body.ops, body.ctl
+            -- ★ A BODY'S OWN PROGRAM ENDS AT `does>`: what follows is the runtime of the words it CREATES, and does not
+            -- run when the body does. cross.fs's Make-Ghost restores current before its DOES>, after which sits the
+            -- children's `execute-exec`; read as one program, Make-Ghost — and Ghost, and everything calling it — was
+            -- an order effect under control flow
+            local ops = {}
+            for _, op in ipairs(body.ops) do
+                if op[1] == 'does' then break end
+                ops[#ops + 1] = op
+            end
+            local has_ctl = false
+            for _, op in ipairs(ops) do if op[1] == 'ctl' then has_ctl = true; break end end
             local eff, modelled = false, true
             local writes = {}
             for _, op in ipairs(ops) do
@@ -365,7 +424,7 @@ function M.walk(c)
             -- 'effect': changes the order or current (runs exactly); 'exact': no order effect but every op modelled, so
             -- it runs exactly too (it may return a wordlist); 'unknown': an order effect under control flow
             local cls
-            if eff then cls = has_ctl and 'unknown' or 'effect'
+            if eff then cls = not has_ctl and 'effect' or (probe_identity(ops) and 'ident' or 'unknown')
             elseif modelled and not has_ctl then cls = 'exact'
             else cls = 'neutral' end
             -- ★ A DERIVED DEFINING WORD (CART-2232): a body that runs a definer (`: const create , does> @ ;`) or
@@ -374,9 +433,16 @@ function M.walk(c)
             -- defines nothing where that redefinition is not visible
             -- Only a STRAIGHT-LINE body (no control flow but `does>`): then the definer runs exactly once per use and
             -- takes exactly the next name. A loop that parses (cross.fs's `]` -> tcom -> Ghost) or a branch is not one.
-            local defines = not body.branch and body.defines or nil
-            if not defines and not body.branch then
+            -- (the first definer it runs, or the first defining word it calls, before any `does>`)
+            -- (control flow ANYWHERE in the body blocks it, the DOES> part included, as CART-2232 shipped: letting the
+            -- children's control flow through makes 1049 gforth / 649 openfirmware defs and costs openfirmware 4873 `h#`
+            -- refs, a widening of its own, not part of the order walk)
+            local ctl_any = has_ctl
+            if not ctl_any then for _, op in ipairs(body.ops) do if op[1] == 'ctl' then ctl_any = true; break end end end
+            local defines
+            if not ctl_any then
                 for _, op in ipairs(ops) do
+                    if op.kind then defines = op.kind; break end
                     if op[1] == 'call' and makes[op[2]] then defines = makes[op[2]]; break end
                 end
             end
@@ -498,13 +564,15 @@ function M.walk(c)
                         if cond == 'if' or cond == 'def' then
                             if cond == 'if' then pop() end
                             frames[#frames + 1] = { snap = snapshot() }
-                            if compiling then body.ctl = true; body.branch = true end
+                            if compiling then body.ops[#body.ops + 1] = { 'ctl' } end
                         elseif cond == 'else' then
                             local f = frames[#frames]
                             if f then f.alt = snapshot(); restore(f.snap) end
+                            if compiling then body.ops[#body.ops + 1] = { 'ctl' } end -- (each arm its own segment)
                         else
                             local f = table.remove(frames)
                             if f then join(f.alt or f.snap) end
+                            if compiling then body.ops[#body.ops + 1] = { 'ctl' } end -- ([THEN] closes the arms)
                         end
                     elseif compiling then
                         local b = body.ops
@@ -519,8 +587,8 @@ function M.walk(c)
                         elseif d and imm[d] then
                             run(d, key)
                         elseif CONTROL[key] then
-                            body.ctl = true
-                            if key ~= 'does>' then body.branch = true end
+                            -- (`does>` ends the body's own program; any other control word splits it)
+                            b[#b + 1] = key == 'does>' and { 'does' } or { 'ctl' }
                         elseif d then b[#b + 1] = { 'call', d, key }
                         else b[#b + 1] = { 'word', nil, key } end
                     else
@@ -547,8 +615,7 @@ function M.walk(c)
                     local key = ci and node.name:lower() or node.name
                     if compiling and dk ~= ':' then
                         -- a definer INSIDE a colon body is compiled, it defines nothing now (`: vocabulary create … ;`)
-                        body.ops[#body.ops + 1] = { 'word', nil, dk }
-                        body.defines = body.defines or pf.dialect.definers[dk]
+                        body.ops[#body.ops + 1] = { 'word', nil, dk, kind = pf.dialect.definers[dk] }
                     elseif dk == ':' then
                         lastdef = node
                         close_body(); close_opener()
