@@ -3937,6 +3937,9 @@ nvim --headless -u NONE -l tools/portdeps.lua CircuitProcessing --cap 6
 nvim --headless -u NONE -l tools/gate.lua server
 # (re)establish the baseline on a known-good rev
 nvim --headless -u NONE -l tools/gate.lua server --save
+# the QUICK pinned gates (every pinned corpus of at most 1 MB of source, ~3 s), held to their pins, or a known-red
+# one to its recorded `red` counts: a pre-commit step, so a pin cannot go red unnoticed (CART-2240). --list names them
+nvim --headless -u NONE -l tools/quickgate.lua
 # A DIFF IS ONLY EVIDENCE IF THE CORPUS HELD STILL. A corpus is PINNED (repo +
 # rev + expected) or LIVING (no rev). A pinned checkout that moved or is dirty
 # answers no question at all — the gate exits "NOT APPLICABLE" rather than

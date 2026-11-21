@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # cartograph pre-commit fence ([[cartograph-shipping-checklist]] / bench:
-# "the seam fence only fences if it runs"). Five gates, CHEAPEST FIRST so a
-# failure costs 70ms rather than 22s (~23s total when all five pass):
+# "the seam fence only fences if it runs"). Six gates, CHEAPEST FIRST so a
+# failure costs 70ms rather than 22s (~26s total when all six pass, before the suite):
 #
 #   1. docaudit — the DOC FENCE: a :Cartograph name our own docs still claim
 #      but nothing registers, a language count that contradicts the spec
@@ -18,9 +18,12 @@
 #      leaves it green. 1.4s.
 #   4. dogfood — the BAND SEAM-GUARD (a raw wide-index read outside band.lua/
 #      store.lua fails the commit) + the self-serving / lint dashboard.
-#   5. the full spec suite (tests/run.sh).
+#   5. the QUICK PINNED GATES (tools/quickgate.lua, ~3 s): every pinned corpus of at most 1 MB of source, held to its
+#      corpora.lua pin (or to its recorded `red` counts). nio's pin went red at 50fc5815 and nothing noticed for two
+#      days (CART-2239 / CART-2240).
+#   6. the full spec suite (tests/run.sh).
 #
-# Gate 0 runs before all five and needs no nvim: the index must BE the tree they test (see below). The
+# Gate 0 runs before all six and needs no nvim: the index must BE the tree they test (see below). The
 # message is fenced separately by commit-msg (tools/refcheck.py), and an agent's --no-verify by the
 # Claude Code guard tools/claude-guard.py.
 #
@@ -74,6 +77,7 @@ step "doc audit" "$NVIM" --headless -u NONE -l tools/docaudit.lua
 step "nav audit" "$NVIM" --headless -u NONE -l tools/navaudit.lua
 step "language fence" "$NVIM" --headless -u NONE -l tools/langaudit.lua
 step "dogfood seam fence" "$NVIM" --headless -u NONE -l tools/dogfood.lua
+step "quick pinned gates" "$NVIM" --headless -u NONE -l tools/quickgate.lua
 step "spec suite" bash tests/run.sh
 
 if [ "$fail" -ne 0 ]; then
