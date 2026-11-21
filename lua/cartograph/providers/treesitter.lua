@@ -6048,7 +6048,10 @@ local RESOLVE_PASSES = {
             local rt = cget(i, 'rt')
             if rt and (rt.fld or rt.tv or rt.flow) and not cget(i, 'to') and not cget(i, 'refused') and not cget(i, 'ext') then
                 local file = cget(i, 'file')
-                local target, inferred, refused, ext = x.resolve(cget(i, 'full') or cget(i, 'callee'), file)
+                local rname = cget(i, 'full') or cget(i, 'callee')
+                M._RSELFNODE = rname and rname:sub(1, 5) == 'self.' and x.node_index and x.node_index[cget(i, 'fn') or ''] or nil -- (CART-2137)
+                local target, inferred, refused, ext = M._self_field_settle(x.resolve(rname, file))
+                M._RSELFNODE = nil
                 if target then
                     local hedged = inferred or cget(i, 'hedge') ~= nil
                     cset(i, 'to', target.id)
@@ -6115,6 +6118,38 @@ M.RESOLVE_PASSES = RESOLVE_PASSES -- exposed for ablation/attribution + the gate
 --- the mechanisms of qualify_call's 6th value that are RECEIVER TYPING (CART-0695): the key's class was inferred for
 --- the receiver, not written at the call. `written` (a class the source names) and any other value are not
 M.RECV_HOW = { binder = true, self = true, super = true, ctor = true, field = true, global = true }
+--- ★ THROUGH A FIELD OF SELF, NOT SELF (CART-2137). `self.F….X(...)` calls what is STORED in self's field F, never a
+--- method of self: AceHook keeps the ORIGINAL hooked function in `self.hooks[name]` and the module defines its
+--- replacement handler under the same name, so Prat's `addon:ChatFrame_MessageEventHandler` calling
+--- `self.hooks.ChatFrame_MessageEventHandler(...)` (the original) was tail-matched to ITSELF. A candidate that is a method
+--- of the caller's own object (same file, same owner as the calling method) is therefore no candidate; another object's
+--- method still is. M._RSELFNODE carries the calling function (the resolver is at the 60-upvalue limit).
+function M._self_field_veto(name, n, fnnode)
+    if not fnnode or not name:match('^self%.[%w_]+[%.%[:]') then return false end
+    -- (Lua only, the ticket's population: python's `self.child.walk()` from Node.walk may well be Node.walk)
+    if not (fnnode.file or ''):match('%.lua$') then return false end
+    -- a DOT call on the stored value (`self.hooks.X(this, …)`, the object passed by hand) never reaches a COLON method
+    -- (`function Owner:X`): with the caller's own handler gone, every other module's same-named hook handler was
+    -- still a candidate and the ambiguous set collapsed onto one of them (Prat Timestamps.lua -> addon:AddMessage)
+    if name:match('%.[%w_]+$') and (n.name or ''):match(':[%w_]+$') then return true end
+    if n.file ~= fnnode.file then return false end
+    local own = (fnnode.name or ''):match('^(.+)[:%.][%w_]+$')
+    return own ~= nil and own == (n.name or ''):match('^(.+)[:%.][%w_]+$')
+end
+--- A VETO IS EVIDENCE, NOT A FILTER: a method that calls `self.F:X` / `self.hooks.X` under its OWN name X is a
+--- delegation or a hook, and the callee is the wrapped object's member, usually outside the graph (a WoW frame's
+--- SetPoint, the original hooked global). Letting the veto merely drop the caller's own candidate collapsed an ambiguous
+--- set onto whatever remained (AceGUI `self.frame:SetPoint` -> a dropdown item's SetPoint). So once a candidate was
+--- vetoed the call is REFUSED `blocked` with its candidates (the vetoed ones too), never bound by what is left.
+function M._self_field_settle(target, inferred, refused, ext)
+    local vetoed = M._RSELFVETOED
+    M._RSELFVETOED = nil
+    if not vetoed then return target, inferred, refused, ext end
+    if target then vetoed[#vetoed + 1] = target end
+    if refused and refused.cands then return nil, nil, refused, ext end
+    return nil, nil, require('cartograph.spec.tsutil').refusal('blocked', vetoed), ext
+end
+
 --- 'recv' when the call's typed key itself matched its target exactly, else 'base'
 function M._base_prov(how, full, to, exact, rkey, node_index)
     -- (rkey: the receiver-class key a spec recorded as a side fact — cpp's rcls::callee, CART-2111 — counts the same,
@@ -12455,6 +12490,11 @@ local MATCH_OPTS = { match_limit = 65536 }
                 -- Where it cannot (the bound module does not declare the member,
                 -- nor re-export it) the call stays REFUSED WITH CANDIDATES, which
                 -- is the honest end of CART-0628.
+                if fits and dotted and M._RSELFNODE and M._self_field_veto(name, n, M._RSELFNODE) then -- (extract's copy)
+                    fits = false
+                    M._RSELFVETOED = M._RSELFVETOED or {}
+                    M._RSELFVETOED[#M._RSELFVETOED + 1] = n
+                end
                 if fits and dotted then
                     local recv = name:match('^([%w_]+)[%.:]')
                     local tgt = recv and M._bound_at(bind_of, file, recv, M._RCRK)
@@ -12791,8 +12831,10 @@ local MATCH_OPTS = { match_limit = 65536 }
             local fdef = p.call.rt and (p.call.rt.fld or p.call.rt.tv or p.call.rt.flow) -- (a receiver flow: CART-2122)
             if not shadowed and not fdef then
                 M._RCRK = p.call.crk -- (the receiver root's binder: the bound-receiver gate reads the alias it binds, CART-2163)
-                target, inferred, refused, ext = resolve(p.full or p.call.callee, p.file)
-                M._RCRK = nil
+                local rname = p.full or p.call.callee
+                M._RSELFNODE = rname and rname:sub(1, 5) == 'self.' and node_index[fn_at(p.file, p.at.start.line, p.at.start.char) or ''] or nil -- (CART-2137)
+                target, inferred, refused, ext = M._self_field_settle(resolve(rname, p.file))
+                M._RCRK, M._RSELFNODE = nil, nil
                 if refused and refused.rule == 'samefile' then
                     local pick = M._lexical_pick(M._samefile_all(refused), p.file, from and node_index[from], p.at, parent_fn, node_index) -- (via M: this function is at the 60-upvalue limit)
                         or M._path_pick(M._samefile_all(refused), p.call.cpath, p.file, node_index) -- (the nested-class path, CART-1077)
@@ -13571,6 +13613,11 @@ function M._relink(data, touched, opts)
                 -- Where it cannot (the bound module does not declare the member,
                 -- nor re-export it) the call stays REFUSED WITH CANDIDATES, which
                 -- is the honest end of CART-0628.
+                if fits and dotted and M._RSELFNODE and M._self_field_veto(name, n, M._RSELFNODE) then -- (relink's copy)
+                    fits = false
+                    M._RSELFVETOED = M._RSELFVETOED or {}
+                    M._RSELFVETOED[#M._RSELFVETOED + 1] = n
+                end
                 if fits and dotted then
                     local recv = name:match('^([%w_]+)[%.:]')
                     local tgt = recv and M._bound_at(bind_of, file, recv, M._RCRK)
@@ -13727,8 +13774,9 @@ function M._relink(data, touched, opts)
             elseif not (cget(i, 'rt') and (cget(i, 'rt').fld or cget(i, 'rt').tv or cget(i, 'rt').flow)) then -- a field, type-variable or receiver-flow
                 -- deferral waits for the rounds (see extract)
                 M._RCRK = cget(i, 'crk') -- (as extract's: CART-2163)
-                target, inferred, refused, ext = resolve(cfull or ccallee, cfile)
-                M._RCRK = nil
+                M._RSELFNODE = cfull and cfull:sub(1, 5) == 'self.' and cfn and node_index[cfn] or nil -- (CART-2137)
+                target, inferred, refused, ext = M._self_field_settle(resolve(cfull or ccallee, cfile))
+                M._RCRK, M._RSELFNODE = nil, nil
                 if refused and refused.rule == 'samefile' and not cfull then
                     local pick = M._lexical_pick(M._samefile_all(refused), cfile, cfn and node_index[cfn], cget(i, 'at'), parent_fn, node_index) -- (via M: this function is at the 60-upvalue limit)
                     if pick then target, inferred, refused = pick, false, nil end
