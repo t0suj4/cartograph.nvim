@@ -156,7 +156,8 @@ M._nearest, M._first_key = nearest, first_key -- (for the spec: both are canonic
 
 -- logical arg positions where most sites carry a nonempty literal;
 -- first return = the most-covered one, second = all candidates
-local function key_positions(calls)
+local function key_positions(calls, coverage)
+    coverage = coverage or 0.6
     local counts, total = {}, 0
     for _, c in ipairs(calls) do
         total = total + 1
@@ -168,7 +169,7 @@ local function key_positions(calls)
     end
     local best, bestn, all = nil, nil, {}
     for i, n in pairs(counts) do
-        if n >= total * 0.6 then
+        if n >= total * coverage then
             all[#all + 1] = i
             if not bestn or n > bestn then best, bestn = i, n end
         end
@@ -246,12 +247,61 @@ local function keys_at(calls, pos)
     return keys
 end
 
---- Discover registry/dispatch verb pairs. Returns (bindings, report):
---- bindings in xlang shape, report entries for the lint.
-function M.registries(data, opts)
-    local min_sites = opts and opts.min_sites or 2
-    local known = fn_names(data)
-    local reaches = local_reach(data)
+-- ★ THE REGISTRY IDIOM AS DATA (CART-0727). Every gate discovery applies was a constant inside registries(); here
+-- they are one declared pattern, and match_pattern() is the only code that reads it. A new idiom of the same family
+-- (group the calls by a verb, a role per argument position, ratios, a pairing) is a new table, not a new function.
+-- The vocabulary, field by field (each one is read below, and the spec moves each one and sees the answer move):
+--   group    which calls form a candidate: by = 'callee' (non-dynamic calls grouped by their callee name);
+--            min_sites = the fewest calls a candidate verb needs (opts.min_sites overrides it)
+--   roles.key   the KEY argument: a logical position holding a nonempty literal at >= `coverage` of the sites (the
+--               most covered such position is the key)
+--   roles.fn    the CALLABLE argument: any other position whose argument is one of `args` (ARG_KINDS below);
+--               `deep` adds the source-shape tier (opts.deep) for sites the argument classifier cannot decide
+--   export   a verb is the export side when callables sit at >= `fn_ratio` of its sites (and at least min_sites),
+--            its keys number >= `distinct_keys`, and >= `name_like` of them look like names, not prose
+--   pair     another verb is the import side when one of its literal positions shares >= `shared` keys with the
+--            export and those are >= `ratio` of its own keys; `not_exports`: an export is never another's import
+--   report   which findings the lint reports: linked ones with >= `linked_keys` keys, unlinked ones with >=
+--            `unlinked_sites` sites and >= `unlinked_keys` keys (micro-registries still LINK)
+M.PATTERNS = {
+    registry = {
+        name = 'registry',
+        group = { by = 'callee', min_sites = 2 },
+        roles = {
+            key = { coverage = 0.6 },
+            fn = { args = { 'func', 'callable', 'known-fn', 'reachable-local' }, deep = true },
+        },
+        export = { fn_ratio = 0.5, distinct_keys = 2, name_like = 0.6 },
+        pair = { shared = 1, ratio = 0.5, not_exports = true },
+        report = { linked_keys = 3, unlinked_sites = 3, unlinked_keys = 3 },
+    },
+}
+
+-- the argument kinds a role may name: one predicate each over (argument, call, context)
+local ARG_KINDS = {
+    func = function (a) return a.k == 'func' end,
+    callable = function (a) return a.k == 'callable' end,
+    ['known-fn'] = function (a, _, cx) return a.k == 'lit' and cx.known[a.v] or false end, -- a literal naming a function
+    ['reachable-local'] = function (a, c, cx) return a.k == 'local' and cx.reaches(callrec.file(c), a.name) end,
+}
+M.ARG_KINDS = ARG_KINDS
+
+local function arg_is(kinds, a, c, cx)
+    for _, k in ipairs(kinds) do
+        local f = ARG_KINDS[k]
+        if not f then error('greenspun pattern: unknown argument kind ' .. tostring(k)) end
+        if f(a, c, cx) then return true end
+    end
+    return false
+end
+M._arg_is = arg_is
+
+--- Evaluate a declared registry-family pattern (M.PATTERNS.*). Returns (bindings, report): bindings in xlang shape,
+--- report entries for the lint.
+function M.match_pattern(P, data, opts)
+    if P.group.by ~= 'callee' then error('greenspun pattern: group.by ' .. tostring(P.group.by) .. ' is not in the vocabulary') end
+    local min_sites = opts and opts.min_sites or P.group.min_sites
+    local cx = { known = fn_names(data), reaches = local_reach(data) }
     local coop = require 'cartograph.coop' -- tick() chunks this off the main
     local by_verb = {}                     -- loop when run under coop.run; else no-op
     -- INDEX FORM (brick 3 step c): the discovery scan reads callee/dynamic off
@@ -280,7 +330,7 @@ function M.registries(data, opts)
     for verb, calls in pairs(by_verb) do
         coop.tick()
         if #calls >= min_sites then
-            local kpos = key_positions(calls)
+            local kpos = key_positions(calls, P.roles.key.coverage)
             if kpos then
                 local callable, fnpos, deep_hits = 0, nil, 0
                 local cache = opts and opts.deep and (opts._cache or {}) or nil
@@ -289,27 +339,24 @@ function M.registries(data, opts)
                     for i = 1, argv.n(c) do
                         local a = argv.at(c, i)
                         local li = i - (c.method and 1 or 0)
-                        if li >= 1 and li ~= kpos
-                            and (a.k == 'func' or a.k == 'callable'
-                                or (a.k == 'lit' and known[a.v])
-                                or (a.k == 'local' and reaches(callrec.file(c), a.name))) then
+                        if li >= 1 and li ~= kpos and arg_is(P.roles.fn.args, a, c, cx) then
                             hit = true
                             fnpos = fnpos or li
                             break
                         end
                     end
-                    if not hit and cache and deep_callable(data.root, c, cache) then
+                    if not hit and cache and P.roles.fn.deep and deep_callable(data.root, c, cache) then
                         hit = true
                         deep_hits = deep_hits + 1
                     end
                     if hit then callable = callable + 1 end
                 end
-                if callable >= math.max(min_sites, #calls * 0.5) then
+                if callable >= math.max(min_sites, #calls * P.export.fn_ratio) then
                     local keys = keys_at(calls, kpos)
                     local nkeys = 0
                     for _ in pairs(keys) do nkeys = nkeys + 1 end
                     -- a registry with one key is not a registry
-                    if nkeys >= 2 and name_like_ratio(keys) >= 0.6 then
+                    if nkeys >= P.export.distinct_keys and name_like_ratio(keys) >= P.export.name_like then
                         exports[verb] = { verb = verb, name = kpos, fn = fnpos,
                             sites = #calls, keys = keys,
                             deep = deep_hits > 0 and deep_hits or nil }
@@ -362,7 +409,7 @@ function M.registries(data, opts)
     local function shape(verb, calls)
         local m = memo[verb]
         if not m then
-            local best, all = key_positions(calls)
+            local best, all = key_positions(calls, P.roles.key.coverage)
             m = { best = best, all = all, keys = {} }
             memo[verb] = m
         end
@@ -386,7 +433,7 @@ function M.registries(data, opts)
         local imports = {}
         for iverb, calls in pairs(by_verb) do
             coop.tick()
-            if iverb ~= verb and not exports[iverb] and #calls >= min_sites then
+            if iverb ~= verb and not (P.pair.not_exports and exports[iverb]) and #calls >= min_sites then
                 local positions = shape(iverb, calls).all
                 local bestpos, bestshared, besttotal
                 for _, pos in ipairs(positions) do
@@ -395,7 +442,7 @@ function M.registries(data, opts)
                         totalk = totalk + 1
                         if ex.keys[k] then shared = shared + 1 end
                     end
-                    if shared >= 1 and totalk > 0 and shared / totalk >= 0.5
+                    if shared >= P.pair.shared and totalk > 0 and shared / totalk >= P.pair.ratio
                         and (not bestshared or shared > bestshared) then
                         bestpos, bestshared, besttotal = pos, shared, totalk
                     end
@@ -447,13 +494,13 @@ function M.registries(data, opts)
             }
             -- micro-registries still LINK, but the report tier needs
             -- vocabulary: parametrized helper pairs are not findings
-            if nkeys >= 3 then
-                report[#report + 1] = { kind = 'registry', verb = verb,
+            if nkeys >= P.report.linked_keys then
+                report[#report + 1] = { kind = P.name, verb = verb,
                     imports = iverbs, sites = ex.sites, keys = nkeys,
                     example = first_key(ex.keys) }
             end
-        elseif ex.sites >= 3 and nkeys >= 3 then
-            report[#report + 1] = { kind = 'registry', verb = verb,
+        elseif ex.sites >= P.report.unlinked_sites and nkeys >= P.report.unlinked_keys then
+            report[#report + 1] = { kind = P.name, verb = verb,
                 imports = {}, sites = ex.sites, keys = nkeys,
                 example = first_key(ex.keys) }
         end
@@ -469,13 +516,17 @@ function M.registries(data, opts)
     return bindings, report
 end
 
+--- Discover registry/dispatch verb pairs: the declared registry pattern. Returns (bindings, report).
+function M.registries(data, opts) return M.match_pattern(M.PATTERNS.registry, data, opts) end
+
 --- Why did discovery (not) find a registry? Re-runs the analysis with
 --- every gate's verdict spelled out, numbers included. verb = nil gives
 --- the one-line verdict for every candidate. Returns display lines.
 function M.explain(data, verb, opts)
-    local min_sites = opts and opts.min_sites or 2
-    local known = fn_names(data)
-    local reaches = local_reach(data)
+    local P = M.PATTERNS.registry -- (the same declared gates discovery applies, CART-0727)
+    local min_sites = opts and opts.min_sites or P.group.min_sites
+    local cx = { known = fn_names(data), reaches = local_reach(data) }
+    local cov = ('%d%%'):format(math.floor(P.roles.key.coverage * 100 + 0.5))
     local by_verb = {}
     for _, c in callrec.each(data) do
         if not c.dynamic then
@@ -505,9 +556,9 @@ function M.explain(data, verb, opts)
         if #calls < min_sites then
             return ('rejected: %d site(s), %d required'):format(#calls, min_sites)
         end
-        local kpos, positions = key_positions(calls)
+        local kpos, positions = key_positions(calls, P.roles.key.coverage)
         if not kpos then
-            return 'rejected: no argument position is a literal at 60% of sites'
+            return 'rejected: no argument position is a literal at ' .. cov .. ' of sites'
         end
         local callable, by_k = 0, {}
         for _, c in ipairs(calls) do
@@ -516,9 +567,7 @@ function M.explain(data, verb, opts)
                 local a = argv.at(c, i)
                 local li = i - (c.method and 1 or 0)
                 if li >= 1 and li ~= kpos then
-                    if a.k == 'func' or a.k == 'callable'
-                        or (a.k == 'lit' and known[a.v])
-                        or (a.k == 'local' and reaches(callrec.file(c), a.name)) then
+                    if arg_is(P.roles.fn.args, a, c, cx) then
                         hit = true
                     elseif not hit then
                         by_k[a.k] = (by_k[a.k] or 0) + 1
@@ -527,14 +576,14 @@ function M.explain(data, verb, opts)
             end
             if hit then callable = callable + 1 end
         end
-        local need = math.max(min_sites, math.ceil(#calls * 0.5))
+        local need = math.max(min_sites, math.ceil(#calls * P.export.fn_ratio))
         if callable < need then
             local ks = {}
             for k, n in pairs(by_k) do ks[#ks + 1] = ('%s ×%d'):format(k, n) end
             table.sort(ks)
             local msg = ('rejected as export: callables at %d/%d sites, %d needed — other args classify as %s')
                 :format(callable, #calls, need, table.concat(ks, ', '))
-            if not (opts and opts.deep) then
+            if not (opts and opts.deep) and P.roles.fn.deep then
                 local cache, deep_ok = {}, 0
                 for _, c in ipairs(calls) do
                     if deep_callable(data.root, c, cache) then deep_ok = deep_ok + 1 end
@@ -549,7 +598,7 @@ function M.explain(data, verb, opts)
             return ('EXPORT (key = arg %d, %d sites)'):format(kpos, #calls)
         end
         local ratio = name_like_ratio(keys_at(calls, kpos))
-        if ratio < 0.6 then
+        if ratio < P.export.name_like then
             return ('rejected: keys are prose, not names (%d%% name-like — test titles / format strings?)')
                 :format(math.floor(ratio * 100))
         end
@@ -594,7 +643,7 @@ function M.explain(data, verb, opts)
     end
     lines[#lines + 1] = ('  sites: %d (%d required) %s')
         :format(#calls, min_sites, #calls >= min_sites and '✓' or '✗')
-    local kpos, positions = key_positions(calls)
+    local kpos, positions = key_positions(calls, P.roles.key.coverage)
     if kpos then
         for _, pos in ipairs(positions) do
             local n = 0
@@ -603,7 +652,7 @@ function M.explain(data, verb, opts)
                 :format(pos, n, pos == kpos and ' ✓ (chosen)' or '')
         end
     else
-        lines[#lines + 1] = '  key position: none — no argument is a literal at 60% of sites ✗'
+        lines[#lines + 1] = '  key position: none — no argument is a literal at ' .. cov .. ' of sites ✗'
         return lines
     end
     lines[#lines + 1] = '  ' .. (verdict(verb) or '?')
@@ -631,11 +680,11 @@ function M.explain(data, verb, opts)
         end
         if best then
             any = true
-            local okp = bestshared >= 1 and bestshared / besttotal >= 0.5
+            local okp = bestshared >= P.pair.shared and bestshared / besttotal >= P.pair.ratio
             lines[#lines + 1] = ('    vs %-24s arg %d shares %d/%d keys (%d%%) %s')
                 :format(b.export.verb, best, bestshared, besttotal,
                     besttotal > 0 and math.floor(bestshared / besttotal * 100) or 0,
-                    okp and '✓' or '✗ (need ≥50% and ≥1)')
+                    okp and '✓' or ('✗ (need ≥%d%% and ≥%d)'):format(math.floor(P.pair.ratio * 100 + 0.5), P.pair.shared))
         end
       end
     end
