@@ -435,8 +435,8 @@ function M.walk(c)
             -- takes exactly the next name. A loop that parses (cross.fs's `]` -> tcom -> Ghost) or a branch is not one.
             -- (the first definer it runs, or the first defining word it calls, before any `does>`)
             -- (control flow ANYWHERE in the body blocks it, the DOES> part included, as CART-2232 shipped: letting the
-            -- children's control flow through makes 1049 gforth / 649 openfirmware defs and costs openfirmware 4873 `h#`
-            -- refs, a widening of its own, not part of the order walk)
+            -- children's control flow through makes 130 more gforth / 63 more openfirmware defs and costs openfirmware
+            -- 4873 `h#` refs, a widening of its own, not part of the order walk: CART-2246)
             local ctl_any = has_ctl
             if not ctl_any then for _, op in ipairs(body.ops) do if op[1] == 'ctl' then ctl_any = true; break end end end
             local defines
