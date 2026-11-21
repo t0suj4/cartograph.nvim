@@ -2204,10 +2204,11 @@ local function v_sites(store, args)
                     if callrec.to(c) then status = 'resolved'
                     elseif c.refused then status, detail = 'refused', c.refused.rule
                     elseif c.ext then status, detail = 'external', c.ext.why
-                    else status = 'unresolved' end
+                    else status, detail = 'unresolved', c.why end -- (a Forth search-order verdict, CART-2181)
                     local function row()
                         return { kind = 'call', callee = callee, qualified = nn(callrec.full(c)),
-                            target = nn(callrec.to(c)), status = status, why = nn(detail), fn = nn(callrec.fn(c)) }
+                            target = nn(callrec.to(c)), status = status, why = nn(detail), fn = nn(callrec.fn(c)),
+                            vis = c.vis, assume = c.assume }
                     end
                     if c.occ then
                         -- (an AGGREGATED record — the token provider's one per (file, name) — carries EVERY occurrence:

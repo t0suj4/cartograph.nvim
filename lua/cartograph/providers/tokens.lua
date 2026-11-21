@@ -597,6 +597,10 @@ function M.extract(root, opts)
     local perfile = {}      -- file -> { defs = {..}, mentions = {..} }
 
     local idseen = {}
+    -- (CART-2181: the search-order walk's inputs — the definer word behind each def, the xt-form aliases, and whether
+    -- the corpus mints a second wordlist at all; side tables, never on a node, so a corpus that mints none is unchanged)
+    local defkey, xtalias, mints = {}, {}, false
+    local order = require 'cartograph.providers.forthorder'
     local function add_def(file, name, kind, l, c, el, dialect)
         local id = ('%s::%s@%d'):format(file, name, l)
         -- same-name defs on one line must not alias (validator: dup-id)
@@ -775,6 +779,16 @@ function M.extract(root, opts)
                 local toks, parens = forth_tokens(src, dialect)
                 local open -- the current : … ; definition
                 local i = 1
+                -- the walk's op stream, in token order (flat: code, arg): 1 mention (index), 2 def (index),
+                -- 3 ender, 4 import (index), 5 number (its text), 6 a string word (its key)
+                local ops = {}
+                pf.ops = ops
+                local function mention(rec)
+                    local ms = pf.mentions
+                    ms[#ms + 1] = rec
+                    ops[#ops + 1] = 1; ops[#ops + 1] = #ms
+                    if order.mints(dialect.ci and rec.name:lower() or rec.name) then mints = true end
+                end
                 while i <= #toks do
                     local tk = toks[i]
                     local key = tk.t:lower()
@@ -791,6 +805,9 @@ function M.extract(root, opts)
                         local nm = toks[i + 1].t
                         local node = add_def(file, nm, kind, toks[i + 1].l,
                             toks[i + 1].c, nil, dialect)
+                        defkey[node] = key
+                        if order.mints(key) then mints = true end
+                        ops[#ops + 1] = 2; ops[#ops + 1] = #pf.defs
                         -- declared stack effect: the ( … ) right after
                         -- the name; ins double as params (arity for free)
                         local pc = parens[toks[i + 1].l]
@@ -822,18 +839,19 @@ function M.extract(root, opts)
                         local x, tick = toks[i - 1], toks[i - 2]
                         local xt_form = key == 'alias' and x and tick and dialect.tickers[tick.t:lower()]
                         if xt_form then
-                            pf.mentions[#pf.mentions + 1] = { name = x.t, l = x.l, c = x.c, from = node.id }
+                            xtalias[node] = true
+                            mention({ name = x.t, l = x.l, c = x.c, from = node.id, ref = true })
                         elseif key == 'synonym' or key == 'alias' then
                             -- SYNONYM new old / alias new old: old is a mention
                             if toks[i + 2] then
-                                pf.mentions[#pf.mentions + 1] =
-                                    { name = toks[i + 2].t, l = toks[i + 2].l,
-                                        c = toks[i + 2].c, from = node.id }
+                                mention({ name = toks[i + 2].t, l = toks[i + 2].l,
+                                        c = toks[i + 2].c, from = node.id, ref = true })
                                 i = i + 1
                             end
                         end
                         i = i + 2
                     elseif dialect.enders[key] then
+                        ops[#ops + 1] = 3; ops[#ops + 1] = false
                         if open then
                             open.node.range['end'].line = tk.l
                             if open.sidx then
@@ -848,29 +866,33 @@ function M.extract(root, opts)
                         -- includes with defs and mentions in source order
                         pf.imports[#pf.imports + 1] =
                             { path = toks[i + 1].t, l = tk.l, c = tk.c }
+                        ops[#ops + 1] = 4; ops[#ops + 1] = #pf.imports
                         i = i + 2
                     elseif dialect.eaters[key] and toks[i + 1] then
+                        ops[#ops + 1] = 5; ops[#ops + 1] = false
                         i = i + 2 -- char X / [char] X: X is data
                     elseif dialect.tickers[key] and toks[i + 1] then
                         local nx = toks[i + 1]
-                        pf.mentions[#pf.mentions + 1] =
-                            { name = nx.t, l = nx.l, c = nx.c,
-                                from = open and open.node.id }
+                        mention({ name = nx.t, l = nx.l, c = nx.c,
+                                from = open and open.node.id, tk = key })
                         i = i + 2
                     elseif dialect.writers[key] and toks[i + 1] then
                         local nx = toks[i + 1]
-                        pf.mentions[#pf.mentions + 1] =
-                            { name = nx.t, l = nx.l, c = nx.c,
-                                from = open and open.node.id, write = true }
+                        mention({ name = nx.t, l = nx.l, c = nx.c,
+                                from = open and open.node.id, write = true, wr = key })
                         i = i + 2
                     else
                         -- punctuation IS identity in Forth (+! @ , are
                         -- words) — only numbers and string openers skip
-                        if not is_forth_number(tk.t)
-                            and tk.t:sub(-1) ~= '"' then
-                            pf.mentions[#pf.mentions + 1] =
-                                { name = tk.t, l = tk.l, c = tk.c,
-                                    from = open and open.node.id }
+                        if is_forth_number(tk.t) then
+                            ops[#ops + 1] = 5; ops[#ops + 1] = tk.t
+                        elseif tk.t:sub(-1) == '"' then
+                            ops[#ops + 1] = 6; ops[#ops + 1] = key
+                        else
+                            -- (a refparser's argument is NAMED, not run: `[IFDEF] x`)
+                            local named = rp and rp.l == tk.l and dialect.refparsers and dialect.refparsers[rp.t:lower()]
+                            mention({ name = tk.t, l = tk.l, c = tk.c,
+                                    from = open and open.node.id, ref = named or nil })
                         end
                         i = i + 1
                     end
@@ -1023,6 +1045,37 @@ function M.extract(root, opts)
         end
     end
 
+    -- ── the search-order walk (CART-2181) ──
+    -- Only in a corpus that mints a second wordlist (forthorder.mints): there, every mention a root reaches gets a
+    -- VERDICT — the def its search order finds, an external word, or why nothing was found. The flat walk above stays:
+    -- it still decides the mentions the order walk leaves open (unreached, roots disagreeing, order unknown).
+    local ow
+    if mints then
+        local roots = {}
+        for _, file in ipairs(files) do
+            if perfile[file].ops and not imported[file] then roots[#roots + 1] = file end
+        end
+        -- (CART-2232) a def the walk finds a derived defining word making: minted once per site, whichever roots
+        -- reach it; the name's mention is retired (it is the def's site, not a use)
+        local made = {}
+        local function mkdef(file, mi, kind)
+            local k = file .. '\31' .. mi
+            if made[k] then return made[k] end
+            local pf = perfile[file]
+            local m = pf.mentions[mi]
+            local node = add_def(file, m.name, kind, m.l, m.c, nil, pf.dialect)
+            defkey[node] = 'derived'
+            m.made = node
+            made[k] = node
+            return node
+        end
+        ow = order.walk({ perfile = perfile, roster = roster, defkey = defkey, xtalias = xtalias, roots = roots,
+            mkdef = mkdef })
+        for d, n in pairs(ow.nsp) do d.nsp = n end
+        for d in pairs(ow.immediate) do d.immediate = true end
+    end
+    for _, file in ipairs(files) do perfile[file].ops = nil end
+
     -- ── resolution: literal names against the roster ──
     -- same-file nearest-preceding def = Forth's actual redefinition
     -- semantics (matched); same-file following def = forward use (~);
@@ -1055,13 +1108,70 @@ function M.extract(root, opts)
         end
         return e
     end
+    -- an unresolved word, aggregated per (file, name) — and, under the order walk, per (why, state) too
+    local function unresolved(file, key, m, v)
+        local uk = file .. '\31' .. key
+        if v then uk = uk .. '\31' .. (v.why or '') .. '\31' .. (v.st or '') .. '\31' .. (v.assume or '') end
+        local u = unres[uk]
+        if not u then
+            -- ★ EVERY OCCURRENCE, not a first line and a count (CART-2185): "where is this undefined word
+            -- used" needs each file:line:col (loop-research S1 / S2 hand-scanned for them). `occ` is FLAT,
+            -- line, col, line, col, … (graph positions), two numbers an occurrence — 80k on openfirmware. No
+            -- `at` range table per record: on openfirmware's ~100k records it cost more than the occurrences
+            u = { file = file, callee = m.name, n = 0, line = m.l, occ = {} }
+            if v then
+                -- (CART-2181) why the search order found nothing, and in which STATE (i interpret / c compile);
+                -- a not-visible word names the wordlists that hold it and the order at its first occurrence.
+                -- `assume`: the default decision the verdict rests on (D2 order-neutral; an external word placed
+                -- in Forth), a marker for CART-2234
+                u.why = v.why
+                if v.st or v.holders then u.vis = { st = v.st, holders = v.holders, order = v.order } end
+                u.assume = v.assume
+            end
+            unres[uk] = u
+            calls[#calls + 1] = u
+        end
+        u.n = u.n + 1
+        u.occ[#u.occ + 1] = m.l; u.occ[#u.occ + 1] = m.c
+    end
+    local EXT_V = { assume = 'order-neutral' }
     for _, file in ipairs(files) do
         local pf = perfile[file]
         local dialect = pf.dialect
-        for _, m in ipairs(pf.mentions) do
+        local fverd = ow and ow.verdict[file]
+        for mi, m in ipairs(pf.mentions) do
             local key = (dialect and dialect.ci) and m.name:lower() or m.name
             local cands = roster[key]
-            if cands then
+            local v, fb
+            if ow and dialect and dialect.definers then
+                v = fverd and fverd[mi]
+                if v == nil then fb = 'unwalked' elseif v == false then fb = 'roots-disagree'
+                elseif v == 'host' then fb = 'forth-resident'
+                elseif type(v) == 'table' and v.why == 'order-unknown' then fb = 'order-unknown' end
+            end
+            if fb then v = nil end
+            if m.made then
+                -- the site of a def a derived defining word made (CART-2232): not a use
+            elseif v == 'ext' then
+                unresolved(file, key, m, EXT_V)
+            elseif type(v) == 'table' and v.why then
+                if v.ext then
+                    unresolved(file, key, m, { why = v.why, st = v.st, holders = v.holders, order = v.order,
+                        assume = 'forth-resident' })
+                else
+                    unresolved(file, key, m, v)
+                end
+            elseif v then
+                -- the search order's def; `matched` exactly when it is the lexical answer too (same file, nearest
+                -- preceding), else ~
+                if v.id ~= m.from then
+                    local same
+                    for _, n in ipairs(cands) do
+                        if n.file == file and n.order <= m.l and (not same or n.order > same.order) then same = n end
+                    end
+                    emit(m.from, v, m, v ~= same, file)
+                end
+            elseif cands then
                 -- same-file: nearest def at-or-before the mention line
                 local same, fwd
                 for _, n in ipairs(cands) do
@@ -1100,7 +1210,7 @@ function M.extract(root, opts)
                             walkbind[file .. '\31' .. key .. '\31' .. m.l],
                             m, true, file)
                     else
-                        local ak = file .. '\31' .. key
+                        local ak = file .. '\31' .. key .. (fb and ('\31' .. fb) or '')
                         local a = ambig[ak]
                         if not a then
                             -- (THE SHARED REFUSAL RECORD, CART-0689: `cands` ids capped at 8, `n` the true count — it
@@ -1109,6 +1219,7 @@ function M.extract(root, opts)
                             a = { file = file, callee = m.name, n = 0,
                                 line = m.l, occ = {},
                                 refused = require('cartograph.spec.tsutil').refusal('ambiguous', cands) }
+                            if fb then a.why = fb end
                             ambig[ak] = a
                             calls[#calls + 1] = a
                         end
@@ -1119,19 +1230,7 @@ function M.extract(root, opts)
             else
                 -- not in the corpus at all: stdlib/primitive/external —
                 -- outside the graph, aggregated per (file, name)
-                local uk = file .. '\31' .. key
-                local u = unres[uk]
-                if not u then
-                    -- ★ EVERY OCCURRENCE, not a first line and a count (CART-2185): "where is this undefined word
-                    -- used" needs each file:line:col (loop-research S1 / S2 hand-scanned for them). `occ` is FLAT,
-                    -- line, col, line, col, … (graph positions), two numbers an occurrence — 80k on openfirmware. No
-                    -- `at` range table per record: on openfirmware's ~100k records it cost more than the occurrences
-                    u = { file = file, callee = m.name, n = 0, line = m.l, occ = {} }
-                    unres[uk] = u
-                    calls[#calls + 1] = u
-                end
-                u.n = u.n + 1
-                u.occ[#u.occ + 1] = m.l; u.occ[#u.occ + 1] = m.c
+                unresolved(file, key, m, fb and { why = fb } or nil)
             end
         end
     end
