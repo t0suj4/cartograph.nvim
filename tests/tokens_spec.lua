@@ -821,3 +821,16 @@ test('forth order: a locals declaration runs nothing, and its names make no clai
             'a local name is not claimed: ' .. c.callee)
     end
 end)
+
+test('tokens: gforth\'s char literal `\'"` opens no string; `\'x` is a number (CART-2237)', function ()
+    local data, byid, edges = fixture({ ['a.fs'] = table.concat({
+        ': after ;',                                -- 0
+        [[: t,  '" parse after ;]],                 -- 1: the `;` is code
+        ': last  after ;',                          -- 2
+        ": quote  'a after ;",                      -- 3: 'a is a char
+    }, '\n') })
+    ok(edges['a.fs::t,@1>a.fs::after@0[ref]'], 'the rest of the line after `\'"` is code')
+    eq(1, byid['a.fs::t,@1'].range['end'].line, 't, ends on its own line')
+    ok(edges['a.fs::last@2>a.fs::after@0[ref]'], 'the next def reads')
+    for _, c in ipairs(data.calls) do ok(c.callee ~= "'a" and c.callee ~= [['"]], 'a char literal is not a mention: ' .. c.callee) end
+end)

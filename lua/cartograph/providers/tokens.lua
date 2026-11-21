@@ -238,7 +238,8 @@ local function forth_tokens(src, dialect)
                     break
                 end
                 c = close + 1
-            elseif #t > 1 and t:sub(-1) == '"' then
+            elseif #t > 1 and t:sub(-1) == '"' and not t:match("^'.$") then
+                -- (not gforth's char literal `'"`, the `'x` form: CART-2237)
                 -- s" ." c" abort" s\" …: string runs to the next "
                 local close = line:find('"', e + 1, true)
                 out[#out + 1] = { t = t, l = l, c = s - 1 }
@@ -393,7 +394,7 @@ end
 local function is_forth_number(t)
     return t:match('^%-?%d[%d%.,]*$') or t:match('^%$%-?%x+$')
         or t:match('^#%-?%d+$') or t:match('^%%[01]+$')
-        or t:match("^'.'$")
+        or t:match("^'.'$") or t:match("^'.$") -- (`'x` without the closing quote is a char too, gforth; CART-2237)
 end
 
 local function is_ps_number(t)
