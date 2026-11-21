@@ -215,8 +215,10 @@ local function forth_tokens(src, dialect)
             local t = line:sub(s, e)
             local prev = out[#out]
             local pk = prev and prev.l == l and prev.t:lower()
-            if pk and (tk[pk] or ea[pk] or pk == ':') then
-                out[#out + 1] = { t = t, l = l, c = s - 1 }
+            -- (a raw token never makes the next one raw: in `: '    ( "name" -- xt )` the name is the tick word and
+            -- what follows it is a comment again)
+            if pk and not prev.raw and (tk[pk] or ea[pk] or pk == ':') then
+                out[#out + 1] = { t = t, l = l, c = s - 1, raw = true }
                 c = e + 1
                 goto continue
             end

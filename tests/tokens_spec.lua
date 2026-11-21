@@ -556,12 +556,17 @@ test('tokens: the token after a ticker, an eater or a definer is a word name, ne
             ': c"dup" 1 ;',                    -- 3: a name ending in a quote; no string opens
             ': user postpone \\ after ;',       -- 4: postpone \ compiles \; the line goes on
             ": paren [char] ( after ;",        -- 5: [char] ( is a char, not a comment
+            ": '    ( \"name\" -- xt ) after ;", -- 6: the tick word defined; what follows the raw name is a comment
             ': last ;',
         }, '\n'),
     })
     ok(byid['a.fs::after@2'], 'the line after a ticked .( is code')
     ok(byid['a.fs::c"dup"@3'], 'the quoted name is a def')
-    ok(byid['a.fs::last@6'], 'and the file reads to its end')
+    ok(byid['a.fs::last@7'], 'and the file reads to its end')
+    ok(byid["a.fs::'@6"], 'a def named by the tick')
+    ok(edges["a.fs::'@6>a.fs::after@2[ref]"], 'its body after the comment is code')
+    for k in pairs(edges) do ok(not k:find("^a%.fs::'@6>.*xt"), 'the comment after a raw name is not code: ' .. k) end
+    for _, c in ipairs(data.calls) do ok(not (c.file == 'a.fs' and c.callee == '--'), 'no mention of the comment text') end
     -- (a quoted name USED mid-line still opens a string: telling it from s" needs the dictionary, not a token)
     ok(edges['a.fs::user@4>a.fs::after@2[ref]'], 'the rest of the line after postpone \\ is code')
     ok(edges['a.fs::paren@5>a.fs::after@2[ref]'], '[char] ( opens no comment')
