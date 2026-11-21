@@ -51,6 +51,10 @@ local STACK_WORDS = {
 local OPAQUE = { evaluate = true, perform = true }
 -- words that open an ANONYMOUS body, compiled up to its `;` (`:noname … ;`): nothing in it runs now
 local ANON = { [':noname'] = true }
+-- SPEC: a LOCALS declaration inside a body (Forth-2012 `{: … :}`, gforth `{ … }`): its words are local NAMES, nothing
+-- in it runs (gforth's `{` is an immediate word that switches current to `locals` until its `}`, which the walk
+-- would never reach); a later use of a local name in the body makes no claim
+local LOCALS = { ['{:'] = ':}', ['{'] = '}' }
 -- run-time control flow inside a body: an order effect under it is UNKNOWN (§2.4: arms of different effect)
 local CONTROL = {
     ['if'] = true, ['else'] = true, ['then'] = true, endif = true, begin = true, ['while'] = true, ['repeat'] = true,
@@ -122,12 +126,16 @@ function M.walk(c)
         stats.roots = stats.roots + 1
         -- ── per-root machine ──
         local S = {
-            order = { FORTH }, ounk = false, cur = FORTH, cunk = false,
+            -- the order a root STARTS with is the system's startup order, gforth's `Forth Forth Root` with Root folded
+            -- into Forth: so `disassembler also definitions` (replacing the top, no `only` first) still searches Forth.
+            -- `only` gives the one-entry minimum.
+            order = { FORTH, FORTH, FORTH }, ounk = false, cur = FORTH, cunk = false,
             st = {}, rs = {},
         }
         local wl = { [FORTH] = {} }  -- wordlist id -> { key -> newest def }
         local placed = {}            -- key -> { def, wl, seq, ... } (flat triples)
         local flat = {}              -- key -> the newest def placed in ANY wordlist: what runs in an unknown region
+        local seqof = {}             -- def -> its placement sequence number
         local mem, val, dfr, imm, prog = {}, {}, {}, {}, {}
         local seq = 0
         local lastdef
@@ -166,6 +174,7 @@ function M.walk(c)
             w[key] = def
             flat[key] = def
             seq = seq + 1
+            seqof[def] = seq
             local p = placed[key]
             if not p then p = {}; placed[key] = p end
             p[#p + 1] = def; p[#p + 1] = id; p[#p + 1] = seq
@@ -175,10 +184,15 @@ function M.walk(c)
 
         local function lookup(key)
             local o = S.order
+            local q = wl[QWL] and wl[QWL][key]
             for i = #o, 1, -1 do
                 local w = wl[o[i]]
                 local d = w and w[key]
-                if d then return d end
+                if d then
+                    -- a NEWER def made while current was unknown may sit in this very wordlist and shadow it
+                    if q and seqof[q] > seqof[d] then return nil, 'order-unknown' end
+                    return d
+                end
             end
             if S.ounk then return nil, 'order-unknown' end
             return nil, 'nf'
@@ -418,6 +432,19 @@ function M.walk(c)
                     c.site = file .. ':' .. (m.l + 1) .. ':' .. m.c
                     local cond = CONDS[key]
                     -- the verdict: what the search order finds here
+                    if body and not body.susp and (body.lclose or (body.lnames and body.lnames[key])) then
+                        -- inside a locals declaration, or a local's use: no verdict, nothing runs
+                        if body.lclose then
+                            if key == body.lclose or key == '--' or key == '|' then
+                                if key == body.lclose then body.lclose = nil else body.lskip = key ~= '|' end
+                            elseif not body.lskip then
+                                body.lnames = body.lnames or {}
+                                body.lnames[key] = true
+                            end
+                        end
+                        goto next_op
+                    end
+                    if compiling and LOCALS[key] then body.lclose = LOCALS[key]; body.lskip = false; goto next_op end
                     local d, why = lookup(key)
                     stats.mentions = stats.mentions + 1
                     if c.trace then c.trace(file, m, key, S, d, why) end
@@ -529,6 +556,7 @@ function M.walk(c)
                         for _ = 1, n do push(UNK) end
                     end
                 end
+                ::next_op::
             end
             -- a file that ends inside an open definition closes it (the old reader's range rule)
             close_body(); close_opener()

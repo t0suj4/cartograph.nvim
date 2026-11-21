@@ -720,3 +720,104 @@ test('forth order: in an unknown region the newest def still RUNS, so a derived 
     eq('t', byid['u.fs::int@2'].nsp, 'the reset ran inside the unknown region (cross.fs LOCK -> turnkey)')
     eq('q', byid['u.fs::inq@4'].nsp, 'a vocabulary made while current was unknown still switches')
 end)
+
+test('forth order: an IMMEDIATE order word runs while a body compiles (cross.fs T / H), a plain one is compiled (CART-2181)', function ()
+    local _, byid, edges = fixture({ ['i.fs'] = table.concat({
+        'vocabulary cross  vocabulary target',          -- 0
+        'only forth also target definitions  : tw ;',   -- 1: tw into target
+        ': H  previous cross also ; immediate',         -- 2: H into target, as in cross.fs (found once T ran)
+        'only forth also cross definitions',            -- 3: order [forth cross], current cross
+        ': T  previous target also ; immediate',        -- 4
+        ': plain  previous target also ;',              -- 5: not immediate (all three compiled with Forth searched)
+        'only cross definitions',                       -- 6: order [cross]: Forth no longer searched
+        ': user  T tw H ;',                             -- 7: T runs now: tw is visible inside the body
+        ': user2  plain tw ;',                          -- 8: plain is compiled: tw stays invisible
+        ': after ;',                                    -- 9: H ran: current/order back to cross
+    }, '\n') })
+    ok(edges['i.fs::user@7>i.fs::tw@1[ref]'], 'T switched the order at compile time')
+    eq(true, byid['i.fs::T@4'].immediate)
+    eq(nil, edges['i.fs::user2@8>i.fs::tw@1[ref]'] and 'bound' or nil, 'a non-immediate word does not run in a body')
+    eq('cross', byid['i.fs::after@9'].nsp, 'the body did not change current; H restored the order')
+end)
+
+test('forth order: cross.fs\'s turnkey is DERIVED — a Constant holding a wordlist, `n set-order`, an xt executed, literal, value, defer (CART-2181)', function ()
+    local data, byid = fixture({ ['t.fs'] = table.concat({
+        'vocabulary target  vocabulary ghosts  vocabulary minimal  : fw ;', -- 0: fw in Forth
+        "' ghosts >wordlist Constant ghosts-wordlist",                 -- 1: a Constant holding a wordlist
+        ': turnkey  ghosts-wordlist 1 set-order also target definitions also minimal also ;', -- 2
+        "' turnkey execute  : t1 ;  fw",                               -- 3: execute of a known xt: current target; fw unseen
+        "only forth definitions  : wl-min [ ' minimal >wordlist ] literal ;", -- 4: literal folds a wordlist into a body
+        'wl-min set-current  : m1 ;',                                  -- 5: current minimal
+        "forth definitions  0 value vwl  ' ghosts >wordlist to vwl  vwl set-current  : g1 ;", -- 6: a value holding a wordlist
+        "forth definitions  defer dd  ' turnkey is dd  only forth definitions  dd  : t2 ;", -- 7: a deferred word with a known `is`
+    }, '\n') })
+    eq('target', byid['t.fs::t1@3'].nsp, 'turnkey: Ghosts 1 set-order, also target definitions')
+    local fw
+    for _, c in ipairs(data.calls) do if c.callee == 'fw' and c.why == 'not-visible' then fw = c end end
+    eq({ 'minimal', 'minimal', 'target', 'ghosts' }, fw and fw.vis.order, 'the whole order is known (the Constant held Ghosts)')
+    eq('minimal', byid['t.fs::m1@5'].nsp)
+    eq('ghosts', byid['t.fs::g1@6'].nsp)
+    eq('target', byid['t.fs::t2@7'].nsp)
+end)
+
+test('forth order: roots that disagree about a shared file make no claim there; the old rules decide (CART-2181)', function ()
+    local data, _, edges = fixture({
+        ['defs.fs'] = ': fw ;\n',
+        ['common.fs'] = 'fw\n',
+        ['a.fs'] = 'include defs.fs\nvocabulary v  only v\ninclude common.fs\n', -- here fw is not visible
+        ['b.fs'] = 'include defs.fs\ninclude common.fs\n',                      -- here it is
+    })
+    for _, c in ipairs(data.calls) do
+        ok(not (c.file == 'common.fs' and c.why == 'not-visible'), 'one root alone does not decide: ' .. vim.inspect(c))
+    end
+    ok(edges['common.fs>defs.fs::fw@0[reg]'], 'the old rules bind it')
+    local only_a = fixture({ ['defs.fs'] = ': fw ;\n', ['common.fs'] = 'fw\n',
+        ['a.fs'] = 'include defs.fs\nvocabulary v  only v\ninclude common.fs\n' })
+    local nv
+    for _, c in ipairs(only_a.calls) do if c.file == 'common.fs' and c.why == 'not-visible' then nv = c end end
+    ok(nv, 'with that root alone the claim is made')
+end)
+
+test('forth order: a root starts with the startup order (Forth Forth Root): replacing its top still searches Forth (CART-2181)', function ()
+    local data, _, edges = fixture({ ['d.fs'] = table.concat({
+        ': base ;',                                   -- 0: in Forth
+        'vocabulary disassembler',                    -- 1
+        'disassembler also definitions',              -- 2: gforth's arch/amd64/disasm.fs, no `only` first
+        ': dis-word base ;',                          -- 3: Forth still searched below the replaced top
+        'only disassembler  base',                    -- 4: after `only` the minimum: Forth gone
+    }, '\n') })
+    ok(edges['d.fs::dis-word@3>d.fs::base@0[ref]'], 'bound through the Forth below the top')
+    local nv
+    for _, c in ipairs(data.calls) do if c.callee == 'base' and c.why == 'not-visible' then nv = c end end
+    ok(nv and nv.occ[1] == 4, 'and not-visible once `only` dropped it')
+end)
+
+test('forth order: a newer def made while current was unknown may shadow what the order finds: no claim (CART-2181)', function ()
+    local data, _, edges = fixture({ ['s.fs'] = table.concat({
+        'vocabulary v',            -- 0
+        ': colour 1 ;',            -- 1: in Forth
+        's" x" evaluate',          -- 2: current unknown
+        ': colour 2 ;',            -- 3: into the unknown wordlist
+        'only forth  colour',      -- 4: the order finds colour@1, but colour@3 may shadow it
+    }, '\n') })
+    local e = edges['s.fs>s.fs::colour@1[reg]']
+    eq(nil, e, 'the older def is not claimed')
+    ok(edges['s.fs>s.fs::colour@3[reg]'], 'the old rules decide (nearest preceding)')
+    _ = data
+end)
+
+test('forth order: a locals declaration runs nothing, and its names make no claim (gforth `{ }`, Forth-2012 `{: :}`) (CART-2181)', function ()
+    local data, byid = fixture({ ['l.fs'] = table.concat({
+        'vocabulary locals',                                  -- 0
+        ': {  also locals definitions ; immediate',           -- 1: gforth-like: `{` switches current
+        'only locals',                                        -- 2: Forth not searched (so a claim COULD be made)
+        ': user  { a b -- c }  a b ;',                        -- 3: a declaration: nothing runs, a / b are locals
+        ': user2  {: x :}  x ;',                              -- 4
+        ': after ;',                                          -- 5: current unchanged by the `{` above
+    }, '\n') })
+    eq(byid['l.fs::user@3'].nsp, byid['l.fs::after@5'].nsp, '`{` did not run')
+    for _, c in ipairs(data.calls) do
+        ok(not (c.why == 'not-visible' and (c.callee == 'a' or c.callee == 'b' or c.callee == 'x' or c.callee == 'c')),
+            'a local name is not claimed: ' .. c.callee)
+    end
+end)
