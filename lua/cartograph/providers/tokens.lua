@@ -1055,7 +1055,22 @@ function M.extract(root, opts)
         for _, file in ipairs(files) do
             if perfile[file].ops and not imported[file] then roots[#roots + 1] = file end
         end
-        ow = order.walk({ perfile = perfile, roster = roster, defkey = defkey, xtalias = xtalias, roots = roots })
+        -- (CART-2232) a def the walk finds a derived defining word making: minted once per site, whichever roots
+        -- reach it; the name's mention is retired (it is the def's site, not a use)
+        local made = {}
+        local function mkdef(file, mi, kind)
+            local k = file .. '\31' .. mi
+            if made[k] then return made[k] end
+            local pf = perfile[file]
+            local m = pf.mentions[mi]
+            local node = add_def(file, m.name, kind, m.l, m.c, nil, pf.dialect)
+            defkey[node] = 'derived'
+            m.made = node
+            made[k] = node
+            return node
+        end
+        ow = order.walk({ perfile = perfile, roster = roster, defkey = defkey, xtalias = xtalias, roots = roots,
+            mkdef = mkdef })
         for d, n in pairs(ow.nsp) do d.nsp = n end
         for d in pairs(ow.immediate) do d.immediate = true end
     end
@@ -1135,7 +1150,9 @@ function M.extract(root, opts)
                 elseif type(v) == 'table' and v.why == 'order-unknown' then fb = 'order-unknown' end
             end
             if fb then v = nil end
-            if v == 'ext' then
+            if m.made then
+                -- the site of a def a derived defining word made (CART-2232): not a use
+            elseif v == 'ext' then
                 unresolved(file, key, m, EXT_V)
             elseif type(v) == 'table' and v.why then
                 if v.ext then

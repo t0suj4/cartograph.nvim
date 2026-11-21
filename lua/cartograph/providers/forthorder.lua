@@ -136,6 +136,8 @@ function M.walk(c)
         local placed = {}            -- key -> { def, wl, seq, ... } (flat triples)
         local flat = {}              -- key -> the newest def placed in ANY wordlist: what runs in an unknown region
         local seqof = {}             -- def -> its placement sequence number
+        local makes = {}             -- def -> the kind of def it MAKES when it runs (a derived defining word, CART-2232)
+        local pending                -- a defining word just ran in interpret state: the next name is a def
         local mem, val, dfr, imm, prog = {}, {}, {}, {}, {}
         local seq = 0
         local lastdef
@@ -366,7 +368,19 @@ function M.walk(c)
             if eff then cls = has_ctl and 'unknown' or 'effect'
             elseif modelled and not has_ctl then cls = 'exact'
             else cls = 'neutral' end
-            return { ops = ops, cls = cls, writes = writes }
+            -- ★ A DERIVED DEFINING WORD (CART-2232): a body that runs a definer (`: const create , does> @ ;`) or
+            -- calls a defining word makes a def of the name that follows each interpret-state use. Decided for the
+            -- def the ORDER binds at the use, so a homonym (`c,` redefined inside a metacompiler vocabulary)
+            -- defines nothing where that redefinition is not visible
+            -- Only a STRAIGHT-LINE body (no control flow but `does>`): then the definer runs exactly once per use and
+            -- takes exactly the next name. A loop that parses (cross.fs's `]` -> tcom -> Ghost) or a branch is not one.
+            local defines = not body.branch and body.defines or nil
+            if not defines and not body.branch then
+                for _, op in ipairs(ops) do
+                    if op[1] == 'call' and makes[op[2]] then defines = makes[op[2]]; break end
+                end
+            end
+            return { ops = ops, cls = cls, writes = writes, defines = defines }
         end
 
         local body -- the colon def being compiled: { def, key, ops, ctl, susp }
@@ -403,6 +417,7 @@ function M.walk(c)
             if not body then return end
             if body.def then
                 prog[body.def] = finish(body)
+                makes[body.def] = prog[body.def].defines
                 place(body.def, body.key)
             end
             body = nil
@@ -426,11 +441,23 @@ function M.walk(c)
                 local code, arg = ops[k], ops[k + 1]
                 stats.events = stats.events + 1
                 local compiling = body and not body.susp
+                local made = pending
+                pending = nil
+                if code == 1 and made then
+                    -- the name a defining word just took: a def here, placed now (a CREATE-style def is findable
+                    -- from its name on)
+                    local m = mentions[arg]
+                    local node = c.mkdef(file, arg, made)
+                    place(node, ci and m.name:lower() or m.name)
+                    lastdef = node
+                    fv[arg] = 'def'
+                    goto next_op
+                end
                 if code == 1 then
                     local m = mentions[arg]
                     local key = ci and m.name:lower() or m.name
                     c.site = file .. ':' .. (m.l + 1) .. ':' .. m.c
-                    local cond = CONDS[key]
+                    local cond = not m.tk and CONDS[key] -- (`postpone [ELSE]` names it, compiled: not a conditional now)
                     -- the verdict: what the search order finds here
                     if body and not body.susp and (body.lclose or (body.lnames and body.lnames[key])) then
                         -- inside a locals declaration, or a local's use: no verdict, nothing runs
@@ -462,6 +489,7 @@ function M.walk(c)
                     -- turnkey) still ends the unknown region. The verdict above stays order-unknown.
                     -- A def made while current was unknown is what runs when the known order misses it (cross.fs's
                     -- `Vocabulary Target` after a host prelude left current unknown); the verdict is unchanged.
+                    local bound = d -- what the order itself found (no fallback): only it may make a def
                     if not d and why == 'order-unknown' then d = flat[key]
                     elseif not d and wl[QWL] then d = wl[QWL][key] end
                     if m.ref then
@@ -470,7 +498,7 @@ function M.walk(c)
                         if cond == 'if' or cond == 'def' then
                             if cond == 'if' then pop() end
                             frames[#frames + 1] = { snap = snapshot() }
-                            if compiling then body.ctl = true end
+                            if compiling then body.ctl = true; body.branch = true end
                         elseif cond == 'else' then
                             local f = frames[#frames]
                             if f then f.alt = snapshot(); restore(f.snap) end
@@ -492,6 +520,7 @@ function M.walk(c)
                             run(d, key)
                         elseif CONTROL[key] then
                             body.ctl = true
+                            if key ~= 'does>' then body.branch = true end
                         elseif d then b[#b + 1] = { 'call', d, key }
                         else b[#b + 1] = { 'word', nil, key } end
                     else
@@ -509,6 +538,7 @@ function M.walk(c)
                             end
                         else
                             run(d, key)
+                            if bound and makes[bound] and not m.tk and not m.wr then pending = makes[bound] end
                         end
                     end
                 elseif code == 2 then
@@ -518,6 +548,7 @@ function M.walk(c)
                     if compiling and dk ~= ':' then
                         -- a definer INSIDE a colon body is compiled, it defines nothing now (`: vocabulary create … ;`)
                         body.ops[#body.ops + 1] = { 'word', nil, dk }
+                        body.defines = body.defines or pf.dialect.definers[dk]
                     elseif dk == ':' then
                         lastdef = node
                         close_body(); close_opener()
@@ -528,6 +559,8 @@ function M.walk(c)
                         opener = { def = node, key = key }
                     else
                         lastdef = node
+                        -- cross.fs's `Builder X`: X is a defining word (its kind by the base definer of that name)
+                        if dk == 'builder' then makes[node] = pf.dialect.definers[key] or 'var' end
                         if VALUE_DEF[dk] then val[node] = pop()
                         elseif POP2_DEF[dk] then pop(); pop()
                         elseif c.xtalias[node] then pop() end

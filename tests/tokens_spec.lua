@@ -847,3 +847,84 @@ test('tokens: under the cross option `by X` / `buildby X` / `by: X` name a word;
     table.sort(names)
     eq({ '2User', 'AUser' }, names, 'only the two builders are defs')
 end)
+
+-- ── words made by a defining word (CART-2232) ──
+test('forth order: a word whose body runs a definer is a defining word; each interpret-state use defines the next name (CART-2232)', function ()
+    local data, byid, edges = fixture({ ['c.fs'] = table.concat({
+        'vocabulary v',                                -- 0 (the corpus mints a wordlist: the walk is on)
+        ': const  create , does> @ ;',                 -- 1: CREATE ... DOES>
+        ': konst  const ;',                            -- 2: calls a defining word: one too
+        '5 const five',                                -- 3: five is a def
+        '6 konst six',                                 -- 4
+        ': user  five six ;',                          -- 5: both bind to the made defs
+        ': inner  const seven ;',                      -- 6: compile state: `seven` is not defined
+        ': in-brackets  [ 8 const eight ] eight ;',    -- 7: interpret state inside a body: eight is a def
+        's" x" evaluate  9 const nine',                -- 8: order unknown: const runs (flat rule) but makes nothing
+    }, '\n') })
+    eq('var', byid['c.fs::five@3'] and byid['c.fs::five@3'].kind, 'five is made by const (CREATE: a var)')
+    ok(byid['c.fs::six@4'], 'six is made through konst')
+    ok(edges['c.fs::user@5>c.fs::five@3[use]'], 'a later use binds the made def')
+    ok(edges['c.fs>c.fs::const@1[reg]'], 'the defining word itself is still a call')
+    eq(nil, byid['c.fs::seven@6'], 'a defining word compiled in a body defines nothing now')
+    ok(byid['c.fs::eight@7'], 'between [ and ] it runs')
+    eq(nil, byid['c.fs::nine@8'], 'only a defining word the ORDER binds makes a def, never a fallback')
+    for _, c in ipairs(data.calls) do ok(c.callee ~= 'five' and c.callee ~= 'six', 'the made name is a def site, not a use: ' .. c.callee) end
+    eq(nil, edges['c.fs::in-brackets@7>c.fs::eight@7[use]'] and #edges['c.fs::in-brackets@7>c.fs::eight@7[use]'].at ~= 1 or nil, 'the def site is not a use')
+end)
+
+test('forth order: a homonym defines nothing where the order does not bind the defining one (CART-2232)', function ()
+    local data, byid = fixture({ ['h.fs'] = table.concat({
+        ': mark ;',                                    -- 0: Forth's plain `mark`
+        'vocabulary meta  also meta definitions',      -- 1
+        ': mark  create 0 , ;',                        -- 2: meta's `mark` is a defining word
+        'previous definitions',                        -- 3: meta out of the order
+        'mark plain',                                  -- 4: Forth's mark: `plain` is just a word
+        'also meta  mark made',                        -- 5: meta's mark: `made` is a def
+    }, '\n') })
+    eq(nil, byid['h.fs::plain@4'], 'Forth`s mark makes nothing')
+    ok(byid['h.fs::made@5'], 'meta`s mark makes `made`')
+    local pl
+    for _, c in ipairs(data.calls) do if c.callee == 'plain' then pl = c end end
+    ok(pl, 'plain stays a (unresolved) mention')
+end)
+
+test('forth order: a word made by cross.fs `Builder` is a defining word (dialect option cross, CART-2232)', function ()
+    local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
+    local fd = assert(io.open(root .. '/b.fs', 'w'))
+    fd:write(table.concat({ 'vocabulary target', 'Builder AConstant', '10 AConstant ten', ': use-it ten ;' }, '\n'))
+    fd:close()
+    local data = tok.extract(root, { dialect_options = { forth = { cross = true } } })
+    vim.fn.delete(root, 'rf')
+    local ten, edge
+    for _, n in ipairs(data.nodes) do if n.name == 'ten' then ten = n end end
+    for _, e in ipairs(data.edges) do if e.to == (ten and ten.id) then edge = e end end
+    ok(ten and ten.kind == 'var', 'AConstant makes ten: ' .. vim.inspect(ten))
+    ok(edge, 'and its use binds it')
+end)
+
+test('forth order: only a straight-line body is a defining word; a loop or a branch that parses is not (CART-2232)', function ()
+    local _, byid = fixture({ ['s.fs'] = table.concat({
+        'vocabulary v',                                -- 0
+        ': maker  create 0 , ;',                       -- 1: straight-line: a defining word
+        ': loopy  begin maker again ;',                -- 2: a loop around it: not one
+        ': iffy  0 if maker then ;',                   -- 3: a branch: not one
+        'loopy l1  iffy i1  maker m1',                 -- 4
+        ': iffy2  0 if create 0 , then ;',             -- 5: a definer directly under a branch: not one either
+        'iffy2 i3',                                    -- 6
+    }, '\n') })
+    ok(byid['s.fs::m1@4'], 'the straight-line maker makes m1')
+    eq(nil, byid['s.fs::l1@4'], 'a loop is not a defining word')
+    eq(nil, byid['s.fs::i1@4'], 'a branch is not a defining word')
+    eq(nil, byid['s.fs::i3@6'], 'nor a definer directly under a branch')
+end)
+
+test('forth order: a postponed [IF]-family word is compiled, not a conditional (cross.fs `: [IF] 0= IF postpone [ELSE] THEN ;`) (CART-2181)', function ()
+    local _, byid = fixture({ ['p.fs'] = table.concat({
+        'vocabulary v',                                   -- 0
+        '0 [IF]',                                         -- 1: a frame opens (snapshot: current Forth)
+        'only v definitions',                             -- 2: current v
+        ': x  0= IF postpone [ELSE] THEN ; immediate',    -- 3: a postponed [ELSE]: no arm switch here
+        '[THEN]',                                         -- 4
+    }, '\n') })
+    eq('v', byid['p.fs::x@3'].nsp, 'the postponed [ELSE] did not restore the [IF] snapshot')
+end)
