@@ -928,3 +928,24 @@ test('forth order: a postponed [IF]-family word is compiled, not a conditional (
     }, '\n') })
     eq('v', byid['p.fs::x@3'].nsp, 'the postponed [ELSE] did not restore the [IF] snapshot')
 end)
+
+test('forth order: a derived body that reaches itself again is cut at once, not after an exponential walk (CART-2181)', function ()
+    -- `r` calls the deferred `d2` twice and `d2` is `r`: without the re-entry guard every level runs both calls to the
+    -- depth cap (2^24 runs, one UNKNOWN event each); with it the second entry is UNKNOWN right away
+    local O = require 'cartograph.providers.forthorder'
+    local walk, events = O.walk, 0
+    O.walk = function (c)
+        c.on_unknown = function () events = events + 1; if events > 1000 then error('exponential re-entry') end end
+        return walk(c)
+    end
+    local ok_, err = pcall(fixture, { ['r.fs'] = table.concat({
+        'vocabulary v',                        -- 0
+        'defer d2',                            -- 1
+        ': r  d2 d2 also previous ;',          -- 2: an order effect, so the body runs exactly
+        "' r is d2",                           -- 3
+        'r',                                   -- 4
+    }, '\n') })
+    O.walk = walk
+    ok(ok_, 'the walk finished: ' .. tostring(err))
+    ok(events <= 4, 'one UNKNOWN per re-entry, not an exponential walk: ' .. events)
+end)
