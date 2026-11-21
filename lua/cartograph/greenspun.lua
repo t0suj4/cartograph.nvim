@@ -229,15 +229,6 @@ local function name_like(k)
     return spaces <= 2
 end
 
-local function name_like_ratio(keys)
-    local ok, total = 0, 0
-    for k in pairs(keys) do
-        total = total + 1
-        if name_like(k) then ok = ok + 1 end
-    end
-    return total > 0 and ok / total or 0
-end
-
 local function keys_at(calls, pos)
     local keys = {}
     for _, c in ipairs(calls) do
@@ -257,12 +248,19 @@ end
 --               most covered such position is the key)
 --   roles.fn    the CALLABLE argument: any other position whose argument is one of `args` (ARG_KINDS below);
 --               `deep` adds the source-shape tier (opts.deep) for sites the argument classifier cannot decide
---   export   a verb is the export side when callables sit at >= `fn_ratio` of its sites (and at least min_sites),
---            its keys number >= `distinct_keys`, and >= `name_like` of them look like names, not prose
+--   export   a verb is the export side when callables sit at >= `fn_ratio` of its sites (and at least min_sites; no
+--            `roles.fn`: no callable is asked for), its keys number >= `distinct_keys`, and >= `key_shape.ratio` of
+--            them have the shape `key_shape.pred` names (KEY_SHAPES below: 'name' = a name, not prose)
 --   pair     another verb is the import side when one of its literal positions shares >= `shared` keys with the
 --            export and those are >= `ratio` of its own keys; `not_exports`: an export is never another's import
 --   report   which findings the lint reports: linked ones with >= `linked_keys` keys, unlinked ones with >=
 --            `unlinked_sites` sites and >= `unlinked_keys` keys (micro-registries still LINK)
+--   emit     'bindings' (pair + report: xlang bindings and registry findings) or 'rows' (one summary row per export
+--            verb: verb, sites, keys, example — sorted by sites, most first)
+--   opts     the caller options the pattern accepts: min_sites -> group.min_sites, min_keys -> export.distinct_keys
+--   group.unresolved   only calls that resolved to no def (a factory's target is data, not a function)
+-- Two smaller families sit beside it: a single CALL predicate (PATTERNS.eval, match_calls) and a LITERAL walk over a
+-- var's distilled value (PATTERNS.dispatch_table, match_literals).
 M.PATTERNS = {
     registry = {
         name = 'registry',
@@ -271,11 +269,56 @@ M.PATTERNS = {
             key = { coverage = 0.6 },
             fn = { args = { 'func', 'callable', 'known-fn', 'reachable-local' }, deep = true },
         },
-        export = { fn_ratio = 0.5, distinct_keys = 2, name_like = 0.6 },
+        export = { fn_ratio = 0.5, distinct_keys = 2, key_shape = { pred = 'name', ratio = 0.6 } },
         pair = { shared = 1, ratio = 0.5, not_exports = true },
         report = { linked_keys = 3, unlinked_sites = 3, unlinked_keys = 3 },
+        emit = 'bindings',
+        opts = { min_sites = true },
+    },
+    -- string-keyed FACTORIES: the lookup half of the symbol table — verbs resolving many distinct literal keys to
+    -- objects (Mage::getModel, helper, getTable) with no callable in sight. Not linkable (the target is data), but the
+    -- vocabulary is real structure. Keys are PATHS / IDENTIFIERS, stricter than the registry gate: SQL fragments carry
+    -- operators
+    factory = {
+        name = 'factory',
+        group = { by = 'callee', min_sites = 30, unresolved = true },
+        roles = { key = { coverage = 0.6 } },
+        export = { distinct_keys = 10, key_shape = { pred = 'path-name', ratio = 0.8 } },
+        emit = 'rows',
+        opts = { min_sites = true, min_keys = true },
+    },
+    -- eval and friends: the interpreter itself. A BARE call only: the interpreter's verbs are globals. A module's
+    -- `load` — algebra.load, profile.load, pm.load — and a regex's `.exec` were 70 of 79 findings on lua/ (CART-1468)
+    eval = {
+        name = 'eval',
+        call = { callee_in = EVAL_VERBS, bare = true, unresolved = true },
+    },
+    -- literal data tables whose values name functions: funcall tables. Pair-shaped vtables ({ "name", fn }) run one
+    -- fn per 2-3 entries, so the share asked for is one in three, not half
+    dispatch_table = {
+        name = 'dispatch_table',
+        literal = { node_kind = 'var', depth = 4, values = { 'fn-ref', 'function-expr', 'fn-name' },
+            min_fns = 2, per = 3 },
     },
 }
+
+-- the key shapes an export's keys are held to (a ratio of them must have it)
+local KEY_SHAPES = {
+    name = function (k) return name_like(k) end,
+    ['path-name'] = function (k) return name_like(k) and not k:find('[=<>%(%)!?,]') end,
+}
+M.KEY_SHAPES = KEY_SHAPES
+
+local function shape_ratio(shape, keys)
+    local f = KEY_SHAPES[shape.pred]
+    if not f then error('greenspun pattern: unknown key shape ' .. tostring(shape.pred)) end
+    local ok, total = 0, 0
+    for k in pairs(keys) do
+        total = total + 1
+        if f(k) then ok = ok + 1 end
+    end
+    return total > 0 and ok / total or 0
+end
 
 -- the argument kinds a role may name: one predicate each over (argument, call, context)
 local ARG_KINDS = {
@@ -300,7 +343,9 @@ M._arg_is = arg_is
 --- report entries for the lint.
 function M.match_pattern(P, data, opts)
     if P.group.by ~= 'callee' then error('greenspun pattern: group.by ' .. tostring(P.group.by) .. ' is not in the vocabulary') end
-    local min_sites = opts and opts.min_sites or P.group.min_sites
+    local po = P.opts or {}
+    local min_sites = po.min_sites and opts and opts.min_sites or P.group.min_sites
+    local distinct_keys = po.min_keys and opts and opts.min_keys or P.export.distinct_keys
     local cx = { known = fn_names(data), reaches = local_reach(data) }
     local coop = require 'cartograph.coop' -- tick() chunks this off the main
     local by_verb = {}                     -- loop when run under coop.run; else no-op
@@ -308,6 +353,16 @@ function M.match_pattern(P, data, opts)
     -- the columns directly (was reading callee 3× per call through the proxy —
     -- the dominant greenspun proxy tax). by_verb keeps the call object for the
     -- downstream export/key analysis; only the scan read is columnarised.
+    if P.group.unresolved then
+        for _, c in callrec.each(data) do
+            local callee = callrec.callee(c)
+            if not c.dynamic and not callrec.to(c) and callee then
+                local bv = by_verb[callee]
+                if not bv then bv = {}; by_verb[callee] = bv end
+                bv[#bv + 1] = c
+            end
+        end
+    else
     local view = data._callcols
     local cc = view and view.cc
     local allcalls = data.calls or {}
@@ -324,9 +379,10 @@ function M.match_pattern(P, data, opts)
         end
         if i % 8192 == 0 then coop.tick() end
     end
+    end
 
     -- exports: literal key + a callable argument somewhere
-    local exports = {}
+    local exports, found = {}, {} -- (found: the export verbs in discovery order, which the rows keep)
     for verb, calls in pairs(by_verb) do
         coop.tick()
         if #calls >= min_sites then
@@ -334,7 +390,7 @@ function M.match_pattern(P, data, opts)
             if kpos then
                 local callable, fnpos, deep_hits = 0, nil, 0
                 local cache = opts and opts.deep and (opts._cache or {}) or nil
-                for _, c in ipairs(calls) do
+                for _, c in ipairs(P.roles.fn and calls or {}) do
                     local hit = false
                     for i = 1, argv.n(c) do
                         local a = argv.at(c, i)
@@ -351,19 +407,32 @@ function M.match_pattern(P, data, opts)
                     end
                     if hit then callable = callable + 1 end
                 end
-                if callable >= math.max(min_sites, #calls * P.export.fn_ratio) then
+                if not P.roles.fn or callable >= math.max(min_sites, #calls * P.export.fn_ratio) then
                     local keys = keys_at(calls, kpos)
                     local nkeys = 0
                     for _ in pairs(keys) do nkeys = nkeys + 1 end
                     -- a registry with one key is not a registry
-                    if nkeys >= P.export.distinct_keys and name_like_ratio(keys) >= P.export.name_like then
+                    if nkeys >= distinct_keys and shape_ratio(P.export.key_shape, keys) >= P.export.key_shape.ratio then
                         exports[verb] = { verb = verb, name = kpos, fn = fnpos,
-                            sites = #calls, keys = keys,
+                            sites = #calls, keys = keys, nkeys = nkeys,
                             deep = deep_hits > 0 and deep_hits or nil }
+                        found[#found + 1] = verb
                     end
                 end
             end
         end
+    end
+
+    if P.emit == 'rows' then
+        local out = {}
+        for _, verb in ipairs(found) do
+            local ex = exports[verb]
+            out[#out + 1] = { verb = verb, sites = ex.sites, keys = ex.nkeys, example = first_key(ex.keys) }
+        end
+        table.sort(out, function (a, b) return a.sites > b.sites end)
+        return out
+    elseif P.emit ~= 'bindings' then
+        error('greenspun pattern: emit ' .. tostring(P.emit) .. ' is not in the vocabulary')
     end
 
     -- ★★ MEMO, AND IT IS NOT A MICRO-OPTIMISATION. `key_positions` and `keys_at`
@@ -597,8 +666,8 @@ function M.explain(data, verb, opts)
         if exports[v] then
             return ('EXPORT (key = arg %d, %d sites)'):format(kpos, #calls)
         end
-        local ratio = name_like_ratio(keys_at(calls, kpos))
-        if ratio < P.export.name_like then
+        local ratio = shape_ratio(P.export.key_shape, keys_at(calls, kpos))
+        if ratio < P.export.key_shape.ratio then
             return ('rejected: keys are prose, not names (%d%% name-like — test titles / format strings?)')
                 :format(math.floor(ratio * 100))
         end
@@ -694,40 +763,53 @@ function M.explain(data, verb, opts)
     return lines
 end
 
---- Literal data tables whose values name functions: funcall tables.
-function M.dispatch_tables(data)
+-- the value kinds a literal pattern counts as a function
+local LITERAL_VALUES = { ['fn-ref'] = true, ['function-expr'] = true, ['fn-name'] = true }
+
+--- Evaluate a declared LITERAL pattern (PATTERNS.dispatch_table): var nodes whose distilled value (`n.data`) holds
+--- functions — a `{ref=}` to a known function ('fn-ref'), a function expression ('function-expr'), a string naming
+--- one ('fn-name'); any other nested table is descended, to `depth`. A node qualifies with >= `min_fns` of them, at
+--- least one per `per` entries.
+function M.match_literals(P, data)
+    local L = P.literal
+    local kinds = {}
+    for _, k in ipairs(L.values) do
+        if not LITERAL_VALUES[k] then error('greenspun pattern: unknown literal value kind ' .. tostring(k)) end
+        kinds[k] = true
+    end
     local known = fn_names(data)
     local out = {}
     for _, n in ipairs(data.nodes) do
-        if n.kind == 'var' and type(n.data) == 'table' then
+        if n.kind == L.node_kind and type(n.data) == 'table' then
             local fns, total = 0, 0
             local function walk(t, depth)
-                if depth > 4 then return end
+                if depth > L.depth then return end
                 for _, v in pairs(t) do
                     total = total + 1
                     if type(v) == 'table' then
                         if v.ref and known[v.ref] then
-                            fns = fns + 1
+                            if kinds['fn-ref'] then fns = fns + 1 end
                         elseif v.expr == 'function' then
-                            fns = fns + 1
+                            if kinds['function-expr'] then fns = fns + 1 end
                         elseif not v.ref and not v.expr then
                             walk(v, depth + 1)
                         end
                     elseif type(v) == 'string' and known[v] then
-                        fns = fns + 1
+                        if kinds['fn-name'] then fns = fns + 1 end
                     end
                 end
             end
             walk(n.data, 0)
-            -- pair-shaped vtables ({ "name", fn }) run one fn per 2-3
-            -- entries; require a third, not half
-            if fns >= 2 and fns * 3 >= total then
+            if fns >= L.min_fns and fns * L.per >= total then
                 out[#out + 1] = { var = n, fns = fns, entries = total }
             end
         end
     end
     return out
 end
+
+--- Literal data tables whose values name functions: funcall tables (the declared dispatch_table pattern).
+function M.dispatch_tables(data) return M.match_literals(M.PATTERNS.dispatch_table, data) end
 
 
 -- callee/full → sorted call indices, memoized per data table (weak: dies with
@@ -1348,59 +1430,29 @@ function M.layering(data, opts)
     return out
 end
 
---- String-keyed FACTORIES: the lookup half of the symbol table — verbs
---- resolving many distinct literal keys to objects (Mage::getModel,
---- helper, getTable) with no callable in sight. Not linkable (the target
---- is data), but the vocabulary is real structure.
-function M.factories(data, opts)
-    local min_sites = opts and opts.min_sites or 30
-    local min_keys = opts and opts.min_keys or 10
-    local by_verb = {}
-    for _, c in callrec.each(data) do
-        if not c.dynamic and not callrec.to(c) then
-            by_verb[callrec.callee(c)] = by_verb[callrec.callee(c)] or {}
-            table.insert(by_verb[callrec.callee(c)], c)
-        end
-    end
+--- String-keyed FACTORIES (the declared factory pattern): verbs resolving many distinct literal keys to objects.
+--- opts.min_sites / opts.min_keys override the pattern's 30 / 10.
+function M.factories(data, opts) return M.match_pattern(M.PATTERNS.factory, data, opts) end
+
+--- Evaluate a declared CALL pattern (PATTERNS.eval): every call whose callee is in `callee_in`; `bare`: not a method
+--- and not qualified (its full name is its callee); `unresolved`: it resolved to no def.
+function M.match_calls(P, data)
+    local q = P.call
     local out = {}
-    for verb, calls in pairs(by_verb) do
-        if #calls >= min_sites then
-            local kpos = key_positions(calls)
-            if kpos then
-                local keys = keys_at(calls, kpos)
-                -- factory keys are PATHS/IDENTIFIERS, stricter than the
-                -- registry gate: SQL fragments carry operators
-                local n, strict = 0, 0
-                for k in pairs(keys) do
-                    n = n + 1
-                    if name_like(k) and not k:find('[=<>%(%)!?,]') then
-                        strict = strict + 1
-                    end
-                end
-                if n >= min_keys and strict / n >= 0.8 then
-                    out[#out + 1] = { verb = verb, sites = #calls, keys = n,
-                        example = first_key(keys) }
-                end
-            end
+    for _, c in callrec.each(data) do
+        local callee = callrec.callee(c)
+        local hit = q.callee_in[callee] and true or false
+        if hit and q.bare then
+            local full = callrec.full(c)
+            hit = not callrec.method(c) and (full == nil or full == callee)
         end
+        if hit and q.unresolved then hit = not callrec.to(c) end
+        if hit then out[#out + 1] = c end
     end
-    table.sort(out, function (a, b) return a.sites > b.sites end)
     return out
 end
 
---- eval and friends: the interpreter itself.
-function M.evals(data)
-    local out = {}
-    for _, c in callrec.each(data) do
-        -- (a BARE call only: the interpreter's verbs are globals. A module's `load` — algebra.load, profile.load,
-        -- pm.load — and a regex's `.exec` were 70 of 79 findings on lua/, CART-1468)
-        local full = callrec.full(c)
-        local bare = not callrec.method(c) and (full == nil or full == callrec.callee(c))
-        if EVAL_VERBS[callrec.callee(c)] and bare and not callrec.to(c) then
-            out[#out + 1] = c
-        end
-    end
-    return out
-end
+--- eval and friends: the interpreter itself (the declared eval pattern).
+function M.evals(data) return M.match_calls(M.PATTERNS.eval, data) end
 
 return M

@@ -35,6 +35,15 @@ local function moved(path, value)
     return P
 end
 
+--- any declared pattern with one field moved
+local function moved_in(which, path, value)
+    local P = vim.deepcopy(g.PATTERNS[which])
+    local t = P
+    for i = 1, #path - 1 do t = t[path[i]] end
+    t[path[#path]] = value
+    return P
+end
+
 local function verbs(bindings)
     local v = {}
     for _, b in ipairs(bindings) do v[b.export.verb] = b end
@@ -65,7 +74,7 @@ test('greenspun pattern: each group / role / export field gates the export side 
     ok(found(moved({ 'roles', 'fn', 'args' }, { 'func' })), 'roles.fn.args: `func` alone suffices here')
     ok(not found(moved({ 'export', 'fn_ratio' }, 1.01)), 'export.fn_ratio: callables at 3 of 3 sites < 101%')
     ok(not found(moved({ 'export', 'distinct_keys' }, 4)), 'export.distinct_keys: 3 keys < 4')
-    ok(not found(moved({ 'export', 'name_like' }, 1.01)), 'export.name_like: 100% name-like < 101%')
+    ok(not found(moved({ 'export', 'key_shape', 'ratio' }, 1.01)), 'export.key_shape.ratio: 100% name-like < 101%')
     eq(1, #select(2, g.match_pattern(g.PATTERNS.registry, data, { min_sites = 3 })), 'opts.min_sites = 3: the export (3 sites) is still found')
     eq(0, #select(2, g.match_pattern(g.PATTERNS.registry, data, { min_sites = 4 })), 'opts.min_sites = 4 drops it')
     vim.fn.delete(root, 'rf')
@@ -168,9 +177,9 @@ test('greenspun pattern: explain() reports the declared gates, not copies of the
         P.export.fn_ratio = 1.01
         ok(text('register_listener'):find('callables at 3/3 sites, 4 needed', 1, true), 'export.fn_ratio: ' .. text('register_listener'))
         P.export.fn_ratio = 0.5
-        P.export.name_like = 1.01
-        ok(text('register_listener'):find('keys are prose', 1, true), 'export.name_like: ' .. text('register_listener'))
-        P.export.name_like = 0.6
+        P.export.key_shape.ratio = 1.01
+        ok(text('register_listener'):find('keys are prose', 1, true), 'export.key_shape.ratio: ' .. text('register_listener'))
+        P.export.key_shape.ratio = 0.6
         P.roles.key.coverage = 1.01
         ok(text('subscribe'):find('literal at 101% of sites', 1, true), 'roles.key.coverage: ' .. text('subscribe'))
         local all = table.concat(g.explain(data, nil), '\n')
@@ -205,4 +214,123 @@ test('greenspun pattern: explain()\'s pairing line and deep-tier hint read the p
     g.PATTERNS.registry = saved
     vim.fn.delete(root, 'rf'); vim.fn.delete(rroot, 'rf')
     ok(okr, tostring(err))
+end)
+
+-- ── slice 2: factory (the same verb-group evaluator, emitting rows), eval (a call predicate), dispatch_table (a
+-- literal walk). Synthetic call records and nodes: these families read argv / callee / to / n.data only.
+local function call(callee, key, extra)
+    local c = { callee = callee, args = { key }, argv = { { k = 'lit', v = key } }, file = 'a.php', line = 1, method = false }
+    for k, v in pairs(extra or {}) do c[k] = v end
+    return c
+end
+local function factory_data()
+    local calls = {}
+    for i = 1, 40 do calls[#calls + 1] = call('getModel', 'mod/key' .. i) end
+    for i = 1, 35 do calls[#calls + 1] = call('helper', 'help/k' .. i) end
+    for i = 1, 38 do calls[#calls + 1] = call('resolvedGet', 'res/k' .. i, { to = 'some::def' }) end -- resolved: not a factory
+    for i = 1, 37 do calls[#calls + 1] = call('sqlish', 'a=b' .. i) end -- name-like, but an operator: no path
+    -- (distinct site counts: factories() orders by sites alone, so a tie comes out in hash order — CART-2254)
+    return { nodes = {}, calls = calls, root = '/x' }
+end
+local function fverbs(rows) local v = {} for _, r in ipairs(rows) do v[#v + 1] = r.verb end return table.concat(v, ',') end
+
+test('greenspun pattern: factories() IS match_pattern(PATTERNS.factory), rows sorted by sites (CART-0727)', function ()
+    local d = factory_data()
+    local rows = g.factories(d)
+    eq(vim.inspect(rows), vim.inspect(g.match_pattern(g.PATTERNS.factory, d)))
+    eq('getModel,helper', fverbs(rows), 'most sites first; resolved and operator-keyed verbs are out')
+    eq({ verb = 'getModel', sites = 40, keys = 40, example = 'mod/key1' }, rows[1])
+end)
+
+test('greenspun pattern: each factory field gates it (CART-0727)', function ()
+    local d = factory_data()
+    local function run(path, value, opts) return fverbs(g.match_pattern(moved_in('factory', path, value), d, opts)) end
+    eq('getModel', run({ 'group', 'min_sites' }, 36), 'group.min_sites: helper has 35 sites')
+    eq('getModel,resolvedGet,helper', run({ 'group', 'unresolved' }, false), 'group.unresolved = false: resolved calls count')
+    eq('', run({ 'roles', 'key', 'coverage' }, 1.01), 'roles.key.coverage')
+    eq('getModel', run({ 'export', 'distinct_keys' }, 36), 'export.distinct_keys: helper has 35 keys')
+    eq('getModel,sqlish,helper', run({ 'export', 'key_shape', 'pred' }, 'name'), 'key_shape.pred = name: operators allowed')
+    eq('', run({ 'export', 'key_shape', 'ratio' }, 1.01), 'key_shape.ratio')
+    -- the declared opts: a factory takes min_sites and min_keys, a registry min_sites only
+    eq('getModel', fverbs(g.factories(d, { min_sites = 36 })), 'opts.min_sites')
+    eq('getModel', fverbs(g.factories(d, { min_keys = 36 })), 'opts.min_keys')
+    eq('getModel,helper', run({ 'opts' }, {}, { min_sites = 36, min_keys = 36 }), 'opts not declared: ignored')
+end)
+
+test('greenspun pattern: a registry does not take min_keys; emit and key shapes outside the vocabulary are errors (CART-0727)', function ()
+    if not parser('lua') then return skip 'no lua parser' end
+    local data, root = extract({ ['m.lua'] = LISTENER })
+    eq(1, #g.registries(data, { min_keys = 50 }), 'min_keys is a factory option only')
+    vim.fn.delete(root, 'rf')
+    local oke, ee = pcall(g.match_pattern, moved_in('factory', { 'emit' }, 'table'), factory_data())
+    ok(not oke and tostring(ee):find('emit table', 1, true), tostring(ee))
+    local oks, es = pcall(g.match_pattern, moved_in('factory', { 'export', 'key_shape', 'pred' }, 'url'), factory_data())
+    ok(not oks and tostring(es):find('unknown key shape url', 1, true), tostring(es))
+end)
+
+local function eval_data()
+    return { nodes = {}, calls = {
+        { callee = 'eval', args = { '' }, argv = {}, file = 'a.lua', line = 1 },                              -- the one
+        { callee = 'eval', args = { '' }, argv = {}, file = 'a.lua', line = 2, to = 'a.lua::eval@9' },        -- resolved
+        { callee = 'exec', full = '/^T/.exec', args = { '' }, argv = {}, file = 'a.lua', line = 3 },          -- qualified
+        { callee = 'load', method = true, full = 'cfg:load', args = { '' }, argv = {}, file = 'a.lua', line = 4 }, -- method
+        { callee = 'run', args = { '' }, argv = {}, file = 'a.lua', line = 5 },                               -- not a verb
+        { callee = 'eval', method = true, args = { '' }, argv = {}, file = 'a.lua', line = 6 },               -- a method, unqualified
+    } }
+end
+local function lines(cs) local l = {} for _, c in ipairs(cs) do l[#l + 1] = c.line end return table.concat(l, ',') end
+
+test('greenspun pattern: evals() IS match_calls(PATTERNS.eval), each call field gates it (CART-0727)', function ()
+    local d = eval_data()
+    eq('1', lines(g.evals(d)), 'bare, unresolved, an interpreter verb')
+    eq(lines(g.evals(d)), lines(g.match_calls(g.PATTERNS.eval, d)))
+    eq('5', lines(g.match_calls(moved_in('eval', { 'call', 'callee_in' }, { run = true }), d)), 'call.callee_in')
+    eq('1,3,4,6', lines(g.match_calls(moved_in('eval', { 'call', 'bare' }, false), d)), 'call.bare = false: qualified and methods too')
+    eq('1,2', lines(g.match_calls(moved_in('eval', { 'call', 'unresolved' }, false), d)), 'call.unresolved = false: resolved too')
+end)
+
+local function lit_data()
+    local function fn(id, name) return { id = id, name = name, kind = 'function', file = 'a.lua' } end
+    return { calls = {}, nodes = {
+        fn('f1', 'on_tick'), fn('f2', 'on_build'),
+        { id = 'v1', name = 'handlers', kind = 'var', file = 'a.lua', data = { tick = { ref = 'on_tick' }, build = 'on_build', misc = 42 } },
+        { id = 'v2', name = 'nested', kind = 'var', file = 'a.lua', data = { a = { b = { ref = 'on_tick' }, c = 'on_build' } } },
+        { id = 'v3', name = 'closures', kind = 'var', file = 'a.lua', data = { x = { expr = 'function' }, y = { expr = 'function' } } },
+        { id = 'v4', name = 'config', kind = 'var', file = 'a.lua', data = { a = 1, b = 'x', c = 'on_tick' } },
+    } }
+end
+local function names(rows) local v = {} for _, r in ipairs(rows) do v[#v + 1] = r.var.name end return table.concat(v, ',') end
+
+test('greenspun pattern: dispatch_tables() IS match_literals(PATTERNS.dispatch_table), each literal field gates it (CART-0727)', function ()
+    local d = lit_data()
+    local function run(path, value) return names(g.match_literals(moved_in('dispatch_table', path, value), d)) end
+    eq('handlers,nested,closures', names(g.dispatch_tables(d)), 'config: one function in three entries, fewer than 2')
+    eq(vim.inspect(g.dispatch_tables(d)), vim.inspect(g.match_literals(g.PATTERNS.dispatch_table, d)))
+    eq(2, g.dispatch_tables(d)[1].fns); eq(3, g.dispatch_tables(d)[1].entries)
+    eq('', run({ 'literal', 'node_kind' }, 'function'), 'literal.node_kind')
+    eq('handlers,closures', run({ 'literal', 'depth' }, 0), 'literal.depth: nested is two levels down')
+    eq('closures', run({ 'literal', 'values' }, { 'function-expr' }), 'literal.values: refs and names no longer count')
+    eq('handlers,nested', run({ 'literal', 'values' }, { 'fn-ref', 'fn-name' }), 'literal.values: function expressions no longer count')
+    eq('closures', run({ 'literal', 'values' }, { 'fn-name', 'function-expr' }), 'literal.values: without fn-ref, handlers and nested keep one function each')
+    eq('closures', run({ 'literal', 'values' }, { 'fn-ref', 'function-expr' }), 'literal.values: without fn-name, handlers and nested keep one function each')
+    eq('', run({ 'literal', 'min_fns' }, 3), 'literal.min_fns')
+    eq('closures', run({ 'literal', 'per' }, 1), 'literal.per = 1: every entry must be a function')
+    local okv, ev = pcall(g.match_literals, moved_in('dispatch_table', { 'literal', 'values' }, { 'lambda' }), d)
+    ok(not okv and tostring(ev):find('unknown literal value kind lambda', 1, true), tostring(ev))
+end)
+
+test('greenspun pattern: the registry key shape `name` keeps prose keys out (test titles are not registrations) (CART-0727)', function ()
+    if not parser('lua') then return skip 'no lua parser' end
+    local data, root = extract({ ['m.lua'] = table.concat({
+        'it("handles multibyte characters in a macro", function () end)',
+        'it("keeps the cursor where it was before the edit", function () end)',
+        'it("refuses a write when the buffer is read only", function () end)',
+    }, '\n') })
+    local b, r = g.registries(data)
+    local lb, lr = g.match_pattern(moved({ 'export', 'key_shape', 'pred' }, 'path-name'), data)
+    vim.fn.delete(root, 'rf')
+    eq(0, #b + #r, 'three callables keyed by prose: no registry, no finding')
+    eq(0, #lb + #lr, 'path-name is stricter still')
+    eq(false, g.KEY_SHAPES.name('handles multibyte characters in a macro'))
+    eq(true, g.KEY_SHAPES.name('on_tick'))
 end)
