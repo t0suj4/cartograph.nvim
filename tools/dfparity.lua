@@ -158,7 +158,9 @@ M.EXPECTED = {
     -- cpp/go line-skew = the control-transfer LABEL unwrap (v33): a labeled loop /
     -- C label target now heads its own coarse row at the LOOP's line rather than
     -- the label's line — a 1-line cosmetic label difference, def/use unchanged.
-    cpp = { ['line-skew'] = 8, ['partition-mismatch'] = 995 },
+    -- recalib 2026-11-22 (CART-2263, bisected): partition-mismatch 995 -> 996 at b8aa614c (CART-2222 part 2), the one new
+    -- instance in src/OUNITA.cpp, the file it un-tore (counted per file at the commit and its parent). Intended.
+    cpp = { ['line-skew'] = 8, ['partition-mismatch'] = 996 },
     -- ★ MODERN C++ (CART-0385), calibrated ON ARRIVAL because it is PINNED and a pinned
     -- corpus can hold a baseline -- an uncalibrated row is a note forever and gates nothing
     -- (nio's rule). It exists because 7kaa has ZERO for_range_loop / try_statement /

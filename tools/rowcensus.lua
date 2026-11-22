@@ -132,19 +132,23 @@ M.EXPECTED = {
     -- for_range_loop=257 (CART-0363 + CART-0385), and synjava/synjs carry the control
     -- bestiary (CART-0377). Before this column, every one of those could have gone to zero
     -- with the whole matrix green.
-    bash = { rows = 9439, opened = 1430, opaque = 0, case_statement = 82, catch = 1,
-        elif_clause = 273, for_statement = 66, if_statement = 977, try_statement = 1,
-        while_statement = 30 },
-    cpp = { rows = 81377, opened = 20038, opaque = 261, case_statement = 1753,
-        ['case_statement:opaque'] = 241, ['cond:opaque'] = 12, do_statement = 12,
-        for_statement = 2224, if_statement = 14871, ['if_statement:opaque'] = 3,
-        preproc_elif = 22, preproc_else = 86, preproc_if = 118, ['preproc_if:opaque'] = 1,
-        preproc_ifdef = 457, ['preproc_ifdef:opaque'] = 4, switch_statement = 318,
-        while_statement = 177 },
-    cppmodern = { rows = 63383, opened = 12999, opaque = 364, case_statement = 651,
-        ['case_statement:opaque'] = 355, catch = 42, ['cond:opaque'] = 5, do_statement = 5,
-        for_range_loop = 259, for_statement = 623, if_statement = 11193,
-        ['if_statement:opaque'] = 4, preproc_else = 3, preproc_if = 3, preproc_ifdef = 2,
+    -- recalib 2026-11-22 (CART-2263, bisected; the old 9439 reads 9422 under today's parsers at its own commit): 9422 -> 11144 at
+    -- 9300970d (CART-0667: bash's case / elif / for become control and open) and -> 11320 at 69139be0 (CART-0668: the
+    -- arithmetic for is a control loop — c_style_for_statement 88). Intended.
+    bash = { rows = 11320, opened = 2294, opaque = 23, c_style_for_statement = 88, case_item = 646,
+        ['case_item:opaque'] = 23, case_statement = 110, catch = 1, elif_clause = 290, for_statement = 69,
+        if_statement = 1057, try_statement = 1, while_statement = 32 },
+    -- recalib 2026-11-22 (CART-2263, bisected): rows 81377 -> 81473 at 817962b3 (CART-2220: src/OUNITAT.cpp no longer tears) and
+    -- -> 81537 at b8aa614c (CART-2222 part 2: src/OUNITA.cpp) — the un-torn files' rows. Intended.
+    cpp = { rows = 81537, opened = 20090, opaque = 260, case_statement = 1755, ['case_statement:opaque'] = 241,
+        ['cond:opaque'] = 12, do_statement = 12, for_statement = 2225, if_statement = 14922,
+        ['if_statement:opaque'] = 3, preproc_elif = 22, preproc_else = 86, preproc_if = 117, preproc_ifdef = 456,
+        ['preproc_ifdef:opaque'] = 4, switch_statement = 319, while_statement = 176 },
+    -- recalib 2026-11-22 (CART-2263, bisected): rows 63383 -> 63386 in ONE step, 6c0d7ad0 (CART-1092: the parse view recovers a
+    -- defaulted member with a return type; its rows appear). Intended.
+    cppmodern = { rows = 63386, opened = 12999, opaque = 364, case_statement = 651, ['case_statement:opaque'] = 355,
+        catch = 42, ['cond:opaque'] = 5, do_statement = 5, for_range_loop = 259, for_statement = 623,
+        if_statement = 11193, ['if_statement:opaque'] = 4, preproc_else = 3, preproc_if = 3, preproc_ifdef = 2,
         switch_statement = 86, try_statement = 41, while_statement = 91 },
     -- go / mootools / synjs recalib @ CART-0390: js/ts SWITCH BODIES now open (they were
     -- one opaque `switch_body` row). switch_case/switch_default are NEW keys; if_statement
@@ -171,15 +175,15 @@ M.EXPECTED = {
     -- has rows at all. Every form rose and none fell — the shape of the delta IS the review
     -- question's answer. `opaque` UNMOVED at 102, which is the sharper signal: 1579 new function
     -- bodies arrived and not one of them opened a control form it then failed to region.
-    libs = { rows = 55182, opened = 7555, opaque = 102, catch = 446, ['catch:opaque'] = 49,
-        ['cond:opaque'] = 21, do_statement = 21, enhanced_for_statement = 441,
-        for_statement = 1476, if_expression = 2, if_statement = 3482, match_block = 2,
-        match_expression = 2, preproc_elif = 3, preproc_else = 3, preproc_if = 2,
-        preproc_ifdef = 1, switch_block_statement_group = 88,
-        ['switch_block_statement_group:opaque'] = 10, switch_expression = 50,
-        switch_rule = 162, synchronized_statement = 1, try_statement = 490,
-        try_with_resources_statement = 649, ['try_with_resources_statement:opaque'] = 21,
-        while_statement = 234, ['while_statement:opaque'] = 1 },
+    -- recalib 2026-11-22 (CART-2263, bisected): rows 55182 -> 55211 in ONE step, e28da676 (CART-0379: a java record's compact
+    -- constructor is a minted constructor — a function, so its body's rows appear). Intended.
+    libs = { rows = 55211, opened = 7557, opaque = 102, catch = 446, ['catch:opaque'] = 49, ['cond:opaque'] = 21,
+        do_statement = 21, enhanced_for_statement = 442, for_statement = 1476, if_expression = 2,
+        if_statement = 3483, match_block = 2, match_expression = 2, preproc_elif = 3, preproc_else = 3,
+        preproc_if = 2, preproc_ifdef = 1, switch_block_statement_group = 88,
+        ['switch_block_statement_group:opaque'] = 10, switch_expression = 50, switch_rule = 162,
+        synchronized_statement = 1, try_statement = 490, try_with_resources_statement = 649,
+        ['try_with_resources_statement:opaque'] = 21, while_statement = 234, ['while_statement:opaque'] = 1 },
     mootools = { rows = 2100, opened = 513, opaque = 4, catch = 6, ['catch:opaque'] = 3,
         for_in_statement = 30, for_statement = 43, if_statement = 370, switch_case = 31,
         ['switch_case:opaque'] = 1, switch_default = 5, switch_statement = 11,
@@ -232,9 +236,11 @@ M.EXPECTED = {
         ['block:opaque'] = 1, case = 70, catch = 65, ['catch:opaque'] = 7, do_block = 309,
         elsif = 78, ['if'] = 465, if_modifier = 298, unless = 67, unless_modifier = 138,
         ['until'] = 4, when = 163, ['when:opaque'] = 3, ['while'] = 14, while_modifier = 1 },
-    rust = { rows = 10986, opened = 1263, opaque = 1, case_statement = 9, for_expression = 146,
-        if_expression = 685, if_statement = 1, loop_expression = 9, match_block = 190,
-        match_expression = 190, while_expression = 33, ['while_expression:opaque'] = 1 },
+    -- recalib 2026-11-22 (CART-2263, bisected): rows 10986 -> 11015 in ONE step, 9300970d (CART-0667: the base class sets had
+    -- bash backwards) — the corpus's bash files gain case_item 20 and the rows inside them. Intended.
+    rust = { rows = 11015, opened = 1283, opaque = 1, case_item = 20, case_statement = 9, for_expression = 146,
+        if_expression = 685, if_statement = 1, loop_expression = 9, match_block = 190, match_expression = 190,
+        while_expression = 33, ['while_expression:opaque'] = 1 },
     synjava = { rows = 312, opened = 58, opaque = 1, catch = 2, ['cond:opaque'] = 1,
         do_statement = 1, enhanced_for_statement = 3, for_statement = 9, if_statement = 31,
         switch_block_statement_group = 3, switch_expression = 2, switch_rule = 3,
