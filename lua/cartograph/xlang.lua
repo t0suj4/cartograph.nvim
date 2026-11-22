@@ -612,6 +612,9 @@ function M.link(data, bindings, opts)
                 if match then
                     callrec.set(c, 'to', target.id)
                     callrec.set(c, 'dynamic', nil)
+                    -- (the SITE says it was supplied: the edge's `decl` flag is shared with every other site of the
+                    -- same caller -> target, so only the record can tell `why` which one a person typed, CART-2270)
+                    callrec.set(c, 'pin', true)
                     if callrec.fn(c) then addpin(callrec.fn(c), target.id,
                         key_range(c, pin.to)) end
                     hit = hit + 1

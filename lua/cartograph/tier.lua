@@ -55,17 +55,17 @@ local M = {}
 --   · convention ([[cartograph-modular-specs]], `e.conv`) a pack-declared DSL
 --     match — just above 'matched'.
 M.LADDER = {
-    { name = 'confirmed', flag = 'conf' },     -- runtime-observed (sound top)
-    { name = 'proven',    flag = 'proven' },   -- static proof / oracle
-    { name = 'xlang',     flag = 'xlang' },    -- cross-language key
-    { name = 'typed',     flag = 'tinf' },     -- graph-VM return-type summary
-    { name = 'stdlib',    flag = 'stdlib' },   -- external stdlib resolution: an
+    { name = 'confirmed', flag = 'conf',     origin = 'observed' }, -- runtime-observed (sound top)
+    { name = 'proven',    flag = 'proven',   origin = 'derived' },  -- static proof / oracle
+    { name = 'xlang',     flag = 'xlang',    origin = 'derived' },  -- cross-language key
+    { name = 'typed',     flag = 'tinf',     origin = 'derived' },  -- graph-VM return-type summary
+    { name = 'stdlib',    flag = 'stdlib',   origin = 'derived' },  -- external stdlib resolution: an
                                                -- explicit `const X = std....` alias
                                                -- (or an active env profile) names
                                                -- the symbol — authoritative (above
                                                -- name-match) but no local def
                                                -- (below the static tiers)
-    { name = 'declared',  flag = 'decl' },     -- a fact a PERSON SUPPLIED
+    { name = 'declared',  flag = 'decl',     origin = 'supplied' }, -- a fact a PERSON SUPPLIED
                                                -- (CART-0610): a config pin names
                                                -- the target of a call the code
                                                -- cannot resolve. Below stdlib —
@@ -76,11 +76,11 @@ M.LADDER = {
                                                -- `xlang` (the key-match path made
                                                -- the edge), which the call report
                                                -- then read as PROVEN.
-    { name = 'inferred',  flag = 'inferred' }, -- ~ unique-name hypothesis: the
+    { name = 'inferred',  flag = 'inferred', origin = 'supplied' }, -- ~ unique-name hypothesis: the
                                                -- workspace-unique CROSS-FILE
                                                -- guess (~10% wrong,
                                                -- [[cartograph-linker]])
-    { name = 'matched' },                      -- no flag at all: resolved
+    { name = 'matched',                      origin = 'derived' },  -- no flag at all: resolved
                                                -- WITHOUT a hedge (same-file
                                                -- exact binder).
                                                -- Last because M.of needs the
@@ -246,6 +246,36 @@ end
 -- re-typed order.
 M.RANK = {}
 for i, rung in ipairs(M.LADDER) do M.RANK[rung.name] = i end
+
+-- ══ WHERE A RUNG'S FACT CAME FROM: observed / derived / supplied (CART-2270) ════════════════════════════════
+-- CHARTER.md: "A reified fact must say how it came to be. Observed, derived, or supplied — read from source, computed by
+-- a total function, or chosen by a rule or a human from a set the analyzer could not narrow." Each rung's mechanism
+-- answers it once, on its LADDER row (validate.ORIGINS is the vocabulary):
+--   confirmed  observed  a run saw the call reach the target
+--   proven / xlang / typed / stdlib / matched   derived   computed from the code or a distilled artifact: an oracle's
+--              proof, a string key both sides spell, a return-type summary, a profile that names the symbol, the
+--              same-file binder the parse shows
+--   declared   supplied  a person typed it (config.pins, CART-0610)
+--   inferred   supplied  a RULE chose it: the workspace-unique name is a hypothesis (~10% wrong), not a computation
+-- A HEDGED site is supplied whatever its rung: its hedge names the rule that picked the target from a set.
+M.ORIGIN = {}
+for _, rung in ipairs(M.LADDER) do M.ORIGIN[rung.name] = rung.origin end
+
+--- THE RUNG OF ONE CALL SITE, not of its edge (CART-2270). An edge's tier is the HIGHEST flag over every site from its
+--- caller to its target, so one pinned site put `decl` on its unpinned sibling, and a pinned site beside a key-matched one
+--- read `xlang`. What the RECORD says decides first; otherwise the edge's rung stands and `basis` says so.
+---   c.pin        -> declared                  (site: a person supplied this one)
+---   c.conf       -> confirmed                 (site: a run saw this one)
+---   edge = declared, site not pinned -> the decl flag is a SIBLING's: the edge's other flags can only be `inferred`
+---                  or none, so the site is `inferred` if its record says so, else `matched` (site)
+---   otherwise    -> the edge's rung           (edge: the strongest mechanism over its sites; this site's own is `prov`)
+---@return string rung, string basis  'site' | 'edge'
+function M.site(c, edge_tier)
+    if c.pin then return 'declared', 'site' end
+    if c.conf then return 'confirmed', 'site' end
+    if edge_tier == 'declared' then return c.inferred and 'inferred' or 'matched', 'site' end
+    return edge_tier or 'matched', 'edge'
+end
 
 --- The tier name of a resolved ref edge. Early-exits at the highest set flag.
 function M.of(e)

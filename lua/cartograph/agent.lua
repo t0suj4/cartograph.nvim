@@ -5433,7 +5433,7 @@ M.VERBS = {
     why = {
         answers = 'graph-right',
         refuses = { 'ambiguous-file', 'unknown-file' },
-        summary = 'the honesty record for what is at file:line — how a call resolved, or which rule refused it',
+        summary = 'the honesty record for what is at file:line — how a call resolved (the SITE\'s rung, where the fact came from: observed / derived / supplied, and the rule that put the target there), or which rule refused it',
         subject = 'position',
         -- with `col`, `why` answers about ONE position: one row, floor and peak
         -- coincide. Without it, every call on the line (CART-0684), and the

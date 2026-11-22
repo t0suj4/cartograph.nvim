@@ -2,6 +2,17 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-22 — `why` says where a call site's fact came from, per site (agent surface, LSP `cartograph/why`)
+
+- A call row's `tier` is the SITE's rung now, not its edge's: a config-pinned site is `declared` even where another site
+  of the same caller -> target put a stronger flag on the shared edge (it had read `proven` / `xlang`), and an unpinned
+  sibling of a pinned site is no longer `declared`. `edge_tier` names the edge's rung where the two differ; `basis` is
+  `site` (the record decided) or `edge` (the edge's strongest flag stands).
+- New on every call row: `origin` (observed / derived / supplied — `unknown` for a refused or frontier site), `rule` (what
+  put the target there: config.pins, the hedge's rule, or the resolution stage) and `reasons`, the list of
+  { kind, rule, … } records the rest is read from. Existing fields (`status`, `hedge`, `prov`, refusal fields) keep
+  their meaning.
+
 ## 2026-11-17 — PHP: a require wrapper is recognised by its body, not its name (graph; cache v336)
 
 - A function whose body includes a path ending in one of its parameters (mantis's `require_api`) includes, at each

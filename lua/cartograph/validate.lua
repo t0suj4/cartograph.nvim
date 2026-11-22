@@ -243,6 +243,7 @@ M.CALL_FIELDS = {
     chainfield = true, -- ...and the field name — resolve_field_chain looks the
                        -- field's type up in data.fieldtypes (zig v85)
     conf = true, -- runtime-confirmed tier (session-live overlay)
+    pin = true, -- a config pin named this call's target (xlang's pin loop): the SITE is supplied, whatever its edge's rung (CART-2270)
     prov = true, -- resolution PROVENANCE: which stage landed c.to ('base' /
                  -- <pass name> / 'stdlib') — the by_prov axis ([[cartograph-
                  -- provenance-surfacing]]); stamped by run_resolve_passes
