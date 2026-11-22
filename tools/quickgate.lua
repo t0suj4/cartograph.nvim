@@ -21,6 +21,7 @@ local REPO = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h')
 local M = {}
 
 M.QUICK_BYTES = 1024 * 1024
+M.TIMEOUT_S = 600 -- the wall-clock budget of one whole run (measured 2026-11-21: about 4 s)
 
 --- total size of the files under root (dot-dirs such as .git skipped), stopping once past `limit`; nil = no root
 function M.source_bytes(root, limit)
@@ -112,6 +113,8 @@ if not pcall(debug.getlocal, 4, 1) then
         print(table.concat(M.select(dofile(REPO .. '/tools/corpora.lua'), M.QUICK_BYTES), ' '))
         os.exit(0)
     end
+    -- (the whole quick run takes seconds; a hang here would block every commit, CART-2248)
+    dofile(REPO .. '/tools/bench.lua').watchdog(M.TIMEOUT_S, 'quickgate')
     os.exit(M.run())
 end
 return M

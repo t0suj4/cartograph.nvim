@@ -10,6 +10,10 @@
 --   gate <corpus> --save  extract and (re)write the baseline snapshot. Do
 --                         this on a KNOWN-GOOD rev; the next plain run diffs
 --                         against it.
+--   gate <corpus> --timeout N   the wall-clock budget in seconds (0 = none); default
+--                         the corpus' `gate_timeout_s`, else 3600. Past it the gate is
+--                         KILLED from outside (bench.watchdog: a spinning extract
+--                         ignores SIGTERM, CART-2248) and exits 137.
 --
 -- "graphdiff empty on server" (scope-model step 1) is literally:
 --   nvim -l tools/gate.lua server
@@ -18,16 +22,19 @@ local here = debug.getinfo(1, 'S').source:sub(2):match('^(.*)/gate%.lua$')
 local bench = dofile(here .. '/bench.lua')
 local snapshot = dofile(here .. '/snapshot.lua')
 
+-- a gate that has not finished in an hour is hung, not slow: the slowest pinned gate (v8) extracts in ~3 min
+local GATE_TIMEOUT_S = 3600
 local name = arg and arg[1]
-local save, parallel, kinds = false, false, false
+local save, parallel, kinds, timeout = false, false, false, nil
 for i = 2, #(arg or {}) do
     if arg[i] == '--save' then save = true end
     if arg[i] == '--parallel' then parallel = true end
     if arg[i] == '--kinds' then kinds = true end
+    if arg[i] == '--timeout' then timeout = tonumber(arg[i + 1]) end
 end
 if not name then
     print('usage: nvim --headless -u NONE -l tools/gate.lua <corpus>'
-        .. ' [--save] [--parallel] [--kinds]')
+        .. ' [--save] [--parallel] [--kinds] [--timeout N]')
     os.exit(2)
 end
 
@@ -40,6 +47,8 @@ local census = require 'cartograph.census'
 -- — any diff would be corpus drift misread as extractor drift
 local corpus = bench.corpus(name)
 local now = corpus.git and corpus.git.rev
+-- (the WALL-CLOCK budget, armed before anything slow: CART-2248's openfirmware gate spun 9 h)
+bench.watchdog(timeout or corpus.gate_timeout_s or GATE_TIMEOUT_S, 'gate ' .. name)
 if corpus.rev then
     if not bench.same_rev(corpus.rev, now) then
         print(('GATE NOT APPLICABLE: corpus %s is pinned @ %s but the checkout'
