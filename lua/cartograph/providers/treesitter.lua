@@ -8152,6 +8152,36 @@ local function collect_mentions(buf, tsroot, src, spec, dfreg, dfrec, esc)
                         l[#l + 1] = fidx
                     end
                 end
+                -- A COMMAND'S ARGUMENT WORD (CART-2264): which command receives it, by name — the reduce decides whether
+                -- that command can take a function. Only a command named by a plain word: a dynamic one is not judged.
+                -- Ships as (ordinal, name-id) pairs, buf.fld's shape.
+                -- (read through `spec`, not a local: the walk is at LuaJIT's 60-upvalue limit)
+                local cmdargs = spec.command_args
+                if cmdargs and nt == cmdargs.command then
+                    local cn = n:field(cmdargs.name)[1]
+                    local w = cn and cn:named_child(0)
+                    local cname = w and w:type() == cmdargs.word and w:id() ~= c:id() and node_text(w, src) or nil
+                    if cname and cmdargs.reserved and cmdargs.reserved[cname] then cname = nil end -- (a misparse: not judged)
+                    if cname then
+                        -- (a FORWARDER — `builtin X …` — is judged by X, for the words after X; X itself stays `builtin`'s)
+                        if cmdargs.forward and cmdargs.forward[cname] then
+                            local x = n:field(cmdargs.arg)[1]
+                            if x and x:type() == cmdargs.word and x:id() ~= c:id() then cname = node_text(x, src) end
+                        end
+                        local cidx = nidx[cname]
+                        if not cidx then
+                            cidx = buf.n + 1
+                            buf.n = cidx
+                            nidx[cname] = cidx
+                            names[cidx] = cname
+                            nok[cidx] = (#cname >= 3 and not stdlib[cname]) or nil
+                        end
+                        local l = buf.cmda
+                        if not l then l = {}; buf.cmda = l end
+                        l[#l + 1] = nm
+                        l[#l + 1] = cidx
+                    end
+                end
                 -- MEMBER NAME (CART-0529): this mention is reached through a
                 -- receiver, so the unique-function index must not claim it.
                 -- Ships as bare ordinals, the cheap half of buf.fld's shape.
@@ -8492,6 +8522,11 @@ local function reduce_mentions(file, buf, L)
         fldmap = {}
         for i = 1, #buf.fld, 2 do fldmap[buf.fld[i]] = buf.fld[i + 1] end
     end
+    local cmdamap -- ordinal -> the name-id of the command an argument word is passed to (CART-2264)
+    if buf.cmda then
+        cmdamap = {}
+        for i = 1, #buf.cmda, 2 do cmdamap[buf.cmda[i]] = buf.cmda[i + 1] end
+    end
     local vocset -- the vocabulary-word VALUE mentions (by ordinal): eligible for a SAME-FILE function only (CART-2135)
     if buf.voc then
         vocset = {}
@@ -8622,6 +8657,18 @@ local function reduce_mentions(file, buf, L)
             -- (a mention in a NON-READ position — lua's table-constructor key, CART-2164's mark — names no function either:
             -- `{ value = v }` had linked the key to a function called value)
             if u and nrdset and nrdset[ord] then u = nil end
+            -- ★ AN EXTERNAL COMMAND'S ARGUMENT NAMES NO FUNCTION (CART-2264): `make clean` inside clean() is a word handed
+            -- to make, which cannot call a shell function. The command is EXTERNAL exactly where the call resolver presumes
+            -- so: a PLAIN name (no `ns/` / `ns#` prefix — the aperture rule's pattern, which REFUSES a namespaced name
+            -- because eval may define it: ble.sh's `ble/util/idle.push f` is no external) that no corpus function has
+            -- (L.fn_any) and that is no builtin taking a function (spec.command_args.takes_fn). Without the index nothing
+            -- is vetoed
+            if u and cmdamap and cmdamap[ord] and L.fn_any then
+                local cmd = names[cmdamap[ord]]
+                local _, csp = elang_for(file)
+                local tf = csp and csp.command_args and csp.command_args.takes_fn
+                if not L.fn_any[cmd] and not (tf and tf[cmd]) and not cmd:match('^[^/#]+[/#]') then u = nil end
+            end
             -- ★ ANOTHER FILE'S CONFINED LOCAL IS NO TARGET BY NAME (CART-2142) — the call resolver's rule (CART-0230 /
             -- CART-1081, `confined`), which this walk never asked: nvim-nio's `tasks.wrap(...)` sites, and its own
             -- `function nio.tasks.wrap`, linked (hedged) to scripts/gendocs.lua's never-escaping `local function wrap`
@@ -9048,6 +9095,7 @@ function M.lookups(nodes, root, narrow, edges)
     -- (confined rides here too: refresh builds its id pass's L from this table, and without it a refreshed file's
     -- mentions reached another file's confined local, which extract and the parallel workers refuse — CART-2142's rule)
     return { fn_unique = fn_unique, fn_infile = fn_infile, var_named = var_named, confined = confined,
+        fn_any = count, -- (CART-2264: a command's argument word names a function only if the command is one)
         scope_names = tsutil.scopenames(nodes), -- (CART-2150)
         scopes = any and scopes or nil, bind_of = edges and (M._binding_index(edges)) or nil }
 end
@@ -13016,6 +13064,7 @@ local MATCH_OPTS = { match_limit = 65536 }
         local L = {
             fn_unique = fn_unique,
             fn_infile = fn_infile, -- (CART-2144)
+            fn_any = exact, -- (is a name any function's at all — a command's argument word, CART-2264)
             confined = confined, -- (CART-2142)
             scope_names = tsutil.scopenames(data.nodes), -- (what a scope path's qualifier can be checked against, CART-2150)
             var_named = var_named,
