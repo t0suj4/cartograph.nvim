@@ -1617,7 +1617,7 @@ local function v_edges_callers(store, args)
     end
     if npassed > 0 then
         pnotes[#pnotes + 1] = { kind = 'passed-by-value', premise = 'higher-order-builtin',
-            why = ('%d call site(s) hand this function BY VALUE to a builtin that calls it (the effect registry\'s `calls`): no call record names it there, so those rows (prov passed-by-value, tier inferred) were decided from the import binding of the receiver and the definition being its file\'s only one of that name'):format(npassed),
+            why = ('%d call site(s) hand this function BY VALUE to a builtin that calls it (the effect registry\'s `calls`): no call record names it there, so those rows (prov passed-by-value, tier inferred) were decided from the import binding of the receiver and the definition being the one the resolver fits for that name in its file (qualified defs first)'):format(npassed),
             evidence = { sites = passed_rows(all) } }
     end
     if #undecided > 0 then
