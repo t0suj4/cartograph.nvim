@@ -795,6 +795,19 @@ end
 
 -- `named_child(N)` onto the comment and drop the real operand ([[self-gate found
 -- this]]). Filtering comments makes operand extraction position-stable.
+-- ★ A COMPUTED MEMBER NAME (CART-1895). php's `$o->{$k}`, `$o->$k` and `$o->{'a' . $b}` name the member by an
+-- EXPRESSION: the grammar puts a `variable_name` (or any expression, braced) where a static member has a plain `name`.
+-- Read as a selector, its variable vanished: du reads `k` there, the IR read only `o` — grocy's census rose by exactly
+-- these (`->{$args['entity']}()`, `->{$propertyName} +=`). It is an INDEX by that expression, and is built as one.
+-- `variable_name` is the same discriminator the variable arm below uses.
+local function dyn_sel(seln)
+    if not seln then return false end
+    -- @langs-ok variable_name is php's and bash's; this runs only on a MEMBER selector, which bash has none of
+    if seln:type() == 'variable_name' then return true end
+    local prev = seln:prev_sibling()
+    return prev ~= nil and not prev:named() and prev:type() == '{'
+end
+
 local function operands(node)
     local out = {}
     for _, c in tsutil.inext, node, -1 do
@@ -1023,6 +1036,7 @@ function build_core(node, src, lang)
     if FIELD[t] and not VETO(lang, t) then
         local o = operands(node)
         if o[1] and o[2] then
+            if dyn_sel(o[2]) then return { k = 'index', b = build(o[1], src, lang), i = build(o[2], src, lang) } end
             return { k = 'field', b = build(o[1], src, lang), n = txt(o[2], src),
                 method = false, selid = sel_is_id(o[2], lang) }
         end
@@ -1170,7 +1184,13 @@ function build_core(node, src, lang)
             -- outright); a WRONG one would silently rewrite the wrong text, so the
             -- extent is asserted by test rather than assumed from the node types.
             local f
-            if objn then
+            if objn and dyn_sel(namen) then
+                -- (a computed method name: the callee is an index by that expression, CART-1895)
+                f = { k = 'index', b = build(objn, src, lang), i = build(namen, src, lang) }
+                local osr, osc = objn:range()
+                local _, _, ner, nec = namen:range()
+                f.at = { start = { line = osr, char = osc }, ['end'] = { line = ner, char = nec } }
+            elseif objn then
                 f = { k = 'field', b = build(objn, src, lang), n = txt(namen, src),
                       method = true, selid = sel_is_id(namen, lang) }
                 local osr, osc = objn:range()

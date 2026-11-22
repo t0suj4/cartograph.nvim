@@ -1926,6 +1926,25 @@ test('expr: a php inclusion KEYWORD is no read — reads() and names() see only 
     ok(#reads > 0, 'the path expressions are still read: ' .. vim.inspect(reads))
 end)
 
+test('expr: a php COMPUTED member name is read — `$o->{$k}`, `$o->$k`, `$o->{$k}()`, a compound target; a static `->name` is a selector (CART-1895)', function ()
+    if not ready('php') then skip 'no php parser' end
+    local function rd(body)
+        local eo = expr.of_text('<?php function f($o, $k, $j) { ' .. body .. ' }', 'php')
+        local out = {}
+        for _, r in ipairs((eo and eo.fl.stmts) or {}) do
+            if r.expr then for _, n in ipairs(expr.reads(r.expr)) do out[n] = true end end
+        end
+        return out
+    end
+    ok(rd('$a = $o->{$k};').k, 'braced variable member name is read')
+    ok(rd('$a = $o->$k;').k, 'bare variable member name is read')
+    ok(rd('$a = $o->{$k}();').k, 'a computed METHOD name is read')
+    ok(rd("$a = $o->{'p' . $j};").j, 'a braced EXPRESSION member name is read')
+    ok(rd('$o->{$k} += 1;').k, 'in a compound target too')
+    local st = rd('$a = $o->name;')
+    ok(st.name and st.o, 'a static member stays a selector, as du counts it')
+end)
+
 test('expr: a STATIC-path inclusion keyword stays opaque', function ()
     if not ready('python') then skip 'no python parser' end
     -- python's `import a.b` names a literal path: there is nothing to model, the

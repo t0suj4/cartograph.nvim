@@ -423,16 +423,20 @@ M.EXPECTED = {
     -- and an expression-level assign splits a target LIST (`if s, ok := v.(T); ok` — 484 binder:if_statement).
     -- binder:for_statement 8 and missing:declaration 2 are the corpus's bundled JS / C files; missing:type_case 68 -> 0
     -- rode along (CART-0416's first leak). 17 other pinned corpora re-run: byte-identical.
-    -- ⚠ NOT BLESSED: extra:type_switch_statement 37 -> 113 and extra:select_statement 0 -> 5 are CART-1895's unattributed
-    -- RISES (red at HEAD before this change, unchanged by it). They stay at their old values so the census keeps
-    -- reading red on exactly them until someone reads them; `total` is what the run would be with them at the pin.
-    go = { total = 137, ['extra:type_switch_statement'] = 37, ['missing:for_clause'] = 58,
+    -- ⚠ RED BY DESIGN on extra:type_switch_statement (113) and extra:select_statement (5), ATTRIBUTED 2026-11-22
+    -- (CART-1895): both first appear at b1b87404 (CART-1088, tree-sitter-go's statement_list), where a type switch's /
+    -- select's case bodies became rows while flow's CLAUSE / CASE sets still lack go's type_case / communication_case,
+    -- so the header's expression harvests the case bodies (CART-2261). Pinned at 0 — what the tree reads without them
+    -- (the old 37 is not reproducible under today's parsers) — so the census names exactly those until CART-2261 lands.
+    go = { total = 100, ['missing:for_clause'] = 58,
         ['extra:if_statement'] = 21, ['missing:send_statement'] = 9, ['binder:for_statement'] = 8,
         ['extra:for_statement'] = 2, ['missing:declaration'] = 2 },
-    grocy = { total = 239, ['missing:return_statement'] = 100, ['missing:expression_statement'] = 91,
-        ['binder:expression_statement'] = 31, ['missing:foreach_statement'] = 6,
-        ['missing:pair'] = 6, ['missing:if_statement'] = 4,
-        ['both:expression_statement'] = 1 },
+    -- recalib 2026-11-22 (CART-1895, bisected): 239 -> 212. missing:expression_statement 91 -> 93 at 4fa051bd (CART-0224:
+    -- the callee is not the first child) and -> 94 at c0f09283 (CART-0433) exposed php COMPUTED member names
+    -- (`->{$args['entity']}()`, `->{$propertyName} +=`), now read as an index: back to 91. binder 31 -> 9 at c0f09283;
+    -- the inclusion keyword's 2 extras are gone with CART-1895's `kw` mark.
+    grocy = { total = 212, ['missing:return_statement'] = 100, ['missing:expression_statement'] = 91,
+        ['binder:expression_statement'] = 9, ['missing:foreach_statement'] = 6, ['missing:pair'] = 6 },
     -- (UNCHECKED since CART-0430: the census covers 3 of 1696 subjects, 0.2% — two C fixtures and a python one;
     -- every .hs subject is refused, no haskell expression spec — so the matrix reads `--` below COVERAGE_FLOOR and
     -- this zero is never compared. Kept as the recorded number, not as a gate)
@@ -489,10 +493,13 @@ M.EXPECTED = {
         ['binder:for_statement'] = 1, ['both:else_if_clause'] = 1,
         ['missing:case_item'] = 1, ['missing:declaration_command'] = 1,
         ['missing:range_expression'] = 1, ['missing:var_declaration'] = 1 },
-    php = { total = 857, ['binder:expression_statement'] = 437, ['missing:pair'] = 140,
-        ['missing:foreach_statement'] = 139, ['missing:expression_statement'] = 103,
-        ['missing:return_statement'] = 31, ['missing:if_statement'] = 5,
-        ['missing:echo_statement'] = 2 },
+    -- recalib 2026-11-22 (CART-1895, every move bisected): 857 -> 406. binder:expression_statement 437 -> 5 at c0f09283
+    -- (CART-0433: `$i += 1` defs and reads its target); extra:expression_statement 0 -> 11 at e9316704 (CART-0947 made the
+    -- inclusion KEYWORD a callee and the read walkers counted it) and back to 0 by marking it `kw` (CART-1895); the rest
+    -- falls by reading a COMPUTED member name, `->{$k}` / `->$k`, as an index (CART-1895).
+    php = { total = 406, ['missing:pair'] = 140, ['missing:foreach_statement'] = 139,
+        ['missing:expression_statement'] = 99, ['missing:return_statement'] = 22, ['binder:expression_statement'] = 5,
+        ['missing:echo_statement'] = 1 },
     -- recalib 2026-09-01 (AN INTERPOLATED STRING IS NOT A LITERAL, CART-0665): the change
     -- was made for bash and every interpolating language gained from it, which is the tell
     -- that it is a rule and not a bash shim.
@@ -517,15 +524,14 @@ M.EXPECTED = {
     -- (2026-11-04: missing:while_modifier GONE, as rails)
     ruby = { total = 66, ['missing:conditional'] = 61, ['missing:assignment'] = 4,
         ['missing:hash'] = 1 },
-    rust = { total = 828, ['missing:match_arm'] = 479, ['missing:let_declaration'] = 123,
-        ['extra:match_block'] = 73, ['extra:match_expression'] = 72,
-        ['missing:attribute_item'] = 35, ['missing:const_item'] = 16,
-        ['missing:static_item'] = 9, ['missing:case_statement'] = 5,
-        ['binder:let_declaration'] = 3, ['missing:inner_attribute_item'] = 2,
-        ['missing:match_block'] = 2, ['missing:match_expression'] = 2,
-        ['both:match_arm'] = 1, ['both:match_block'] = 1, ['both:match_expression'] = 1,
-        ['missing:case_item'] = 1, ['missing:pipeline'] = 1,
-        ['missing:struct_expression'] = 1, ['missing:variable_assignment'] = 1 },
+    -- recalib 2026-11-22 (CART-1895, bisected): 828 -> 820, falls only: missing:case_statement / case_item / pipeline /
+    -- variable_assignment, the corpus's few bash files, all gone at 750f12c9 (CART-0665: an interpolated string is not a
+    -- literal) — the bash corpus was re-pinned there, this one was not.
+    rust = { total = 820, ['missing:match_arm'] = 479, ['missing:let_declaration'] = 123, ['extra:match_block'] = 73,
+        ['extra:match_expression'] = 72, ['missing:attribute_item'] = 35, ['missing:const_item'] = 16,
+        ['missing:static_item'] = 9, ['binder:let_declaration'] = 3, ['missing:inner_attribute_item'] = 2,
+        ['missing:match_block'] = 2, ['missing:match_expression'] = 2, ['both:match_arm'] = 1,
+        ['both:match_block'] = 1, ['both:match_expression'] = 1, ['missing:struct_expression'] = 1 },
     synjava = { total = 0 },
     synjs = { total = 10, ['binder:statement_block'] = 10 },
     -- recalib 2026-11-17 (CART-0403, spec.nonread_fields): 49 -> 0. EVERY ONE of the 49 was a table constructor's bare
@@ -655,9 +661,12 @@ M.EXPECTED = {
         ['binder:local_variable_declaration'] = 21, ['binder:class_declaration'] = 6, ['binder:class_body'] = 3,
         ['binder:cond'] = 3, ['binder:argument_list'] = 1, ['binder:explicit_constructor_invocation'] = 1,
         ['missing:ternary_expression'] = 1 },
-    sylius = { total = 2513, ['missing:expression_statement'] = 1745, ['binder:expression_statement'] = 245,
-        ['missing:return_statement'] = 189, ['missing:foreach_statement'] = 155, ['missing:pair'] = 152,
-        ['missing:if_statement'] = 16, ['missing:member_call_expression'] = 4, ['extra:expression_statement'] = 2,
+    -- recalib 2026-11-22 (CART-1895): 2513 -> 2271, every move a fall: binder:expression_statement 245 -> 17 (CART-0433's
+    -- compound assignment, c0f09283, never re-pinned here), extra:expression_statement 2 -> 0 (the inclusion keyword,
+    -- CART-1895) and missing 1745 -> 1736 / return 189 -> 188 / if 16 -> 15 / member_call 4 -> 3 (computed member names).
+    sylius = { total = 2271, ['missing:expression_statement'] = 1736, ['missing:return_statement'] = 188,
+        ['missing:foreach_statement'] = 155, ['missing:pair'] = 152, ['binder:expression_statement'] = 17,
+        ['missing:if_statement'] = 15, ['missing:member_call_expression'] = 3,
         ['missing:match_conditional_expression'] = 2, ['missing:cond'] = 1, ['missing:match_block'] = 1,
         ['missing:match_expression'] = 1 },
 }
