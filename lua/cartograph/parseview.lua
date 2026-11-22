@@ -1,5 +1,5 @@
 -- THE PARSE VIEW: the bytes a grammar is handed for a source, when the grammar misreads valid code in that language.
--- @langs lua scheme cpp
+-- @langs lua scheme cpp bash
 --
 -- One lever, TSGAP's lever 1 (a pre-lex normalization): a LENGTH-PRESERVING rewrite that the grammar parses correctly,
 -- while every consumer keeps reading node TEXT from the original bytes, so names and ranges are the file's own. It is
@@ -19,6 +19,13 @@
 --           turns `X& operator=(const X&) = delete;` into a brace-initialised FIELD: the first cut was a regex and lost 16
 --           methods on colobot. So the file is parsed once, the misread shapes are found at namespace scope, and only
 --           their bytes change, to `{;}` (see cpp_mask). `= 0;` (pure virtual) is never touched.
+--   bash    a LITERAL brace pair inside a word — ble.sh's `function ble/prompt/unit:{section}/update {` and its calls
+--           `ble/prompt/unit:{section}/update "$p"` — is cut by tree-sitter-bash at the `{`: the name became
+--           `ble/prompt/unit:`, the rest a garbage body, and every such function one def that every such call named
+--           (CART-2267). Bash expands only `{a,b}` and `{x..y}`; a `{word}` with neither is the literal characters, so
+--           `{` / `}` -> `_` keeps the word's meaning and makes it one word. Never touched: `${…}` (a `$` before it), an
+--           escaped `\{`, a brace that opens a token (`{ list; }`, `{fd}>file`: whitespace or an operator before it),
+--           anything with whitespace, a comma, quotes or `..` inside.
 -- Every parse site routes through M.view: providers/treesitter.lua M.parse_view, and the analysis re-parses (expr,
 -- lens, write verbs, lints) that used to call luadialect.view directly.
 local tsutil = require 'cartograph.spec.tsutil' -- (tsutil.inext: indexed child iteration, CART-1453)
@@ -145,8 +152,20 @@ local function cpp_view(src)
     return v
 end
 
+-- the character before the `{` must be a WORD character of the same token: not whitespace, `$`, `\`, a brace, a quote or
+-- an operator; the inside a run of word characters with no comma (and no `..`, checked below)
+local BASH_LITERAL = "([^%s%$\\{}'\"`()<>;|&])%{([^%s{},%$\\'\"`()<>;|&]+)%}"
+local function bash_view(src)
+    if not src:find('[^%s%$\\]%{') then return src end
+    return (src:gsub(BASH_LITERAL, function (pre, inner)
+        if inner:find('..', 1, true) then return nil end -- (a sequence expression `{1..3}`: bash expands it)
+        return pre .. '_' .. inner .. '_'
+    end))
+end
+
 local VIEWS = {
     lua = function (src, v) return require('cartograph.luadialect').view(src, 'lua', v) end,
+    bash = bash_view,
     scheme = scheme_view,
     cpp = cpp_view,
 }
