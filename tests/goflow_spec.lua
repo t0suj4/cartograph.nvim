@@ -87,3 +87,116 @@ test('go flow: a MULTI-target `:=` in an if initializer writes both names — th
     eq({}, bad, 'the IR reads v and ok, never str')
 end)
 
+
+-- ── CART-2261: go's TYPE SWITCH and SELECT are switches ───────────────────────────────────────────────────────────
+-- tree-sitter-go's statement_list (CART-1088) made case bodies rows of their own, while flow's CLAUSE / CASE sets
+-- still lacked type_case / communication_case: the header harvested the bodies (the expr census's 113 + 5, CART-1895),
+-- the type-switch alias was a READ of a name nothing defined (and a body row of its own), a select arm's receive
+-- defined nothing, and a select with no default could be skipped.
+local SW = table.concat({
+    'package m',
+    'func f(v any, ch chan int, out chan int, n int, call *C) {',
+    '\tswitch x := v.(type) {',     -- 3
+    '\tcase int, string:',          -- 4
+    '\t\tg(x)',                     -- 5
+    '\tdefault:',                   -- 6
+    '\t\tk(x)',                     -- 7
+    '\t}',
+    '\tselect {',                   -- 9
+    '\tcase m := <-ch:',            -- 10
+    '\t\tuse(m)',                   -- 11
+    '\tcase v2, ok := <-ch:',       -- 12
+    '\t\tboth(v2, ok)',             -- 13
+    '\tcase <-ch:',                 -- 14
+    '\t\tbare()',                   -- 15
+    '\tcase out <- n:',             -- 16
+    '\t\tsent()',                   -- 17
+    '\tcase call = <-call.donec:',  -- 18
+    '\t}',
+    '\tafter()',                    -- 20
+    '\tout <- n',                   -- 21
+    '}', '' }, '\n')
+
+local function swrows()
+    local e = assert(expr.of_text(SW, 'go'))
+    local out = {}
+    for _, s in ipairs(e.fl.stmts) do
+        local function j(t) local c = vim.deepcopy(t or {}); table.sort(c); return table.concat(c, ',') end
+        out[#out + 1] = ('%d %s %s def={%s} use={%s} rmw={%s}'):format(s.l, s.t, s.pol or '-', j(s.def), j(s.use), j(s.rmw))
+    end
+    return out, e
+end
+
+test('go flow: a type switch BINDS its alias and its cases are cases; a select arm receive WRITES its target (CART-2261)', function ()
+    if not parser_available('go') then skip 'no go parser' end
+    eq({
+        '3 type_switch_statement - def={x} use={v} rmw={}',  -- the alias is bound, never read, and no row of its own
+        '4 type_case case def={} use={} rmw={}',              -- types are labels, not reads — and not the DEFAULT arm
+        '5 expression_statement body def={} use={g,x} rmw={}',
+        '6 default_case default def={} use={} rmw={}',
+        '7 expression_statement body def={} use={k,x} rmw={}',
+        '9 select_statement - def={} use={} rmw={}',          -- a select evaluates nothing itself
+        '10 communication_case case def={m} use={ch} rmw={}',
+        '11 expression_statement body def={} use={m,use} rmw={}',
+        '12 communication_case case def={ok,v2} use={ch} rmw={}',
+        '13 expression_statement body def={} use={both,ok,v2} rmw={}',
+        '14 communication_case case def={} use={ch} rmw={}',  -- a bare receive writes nothing
+        '15 expression_statement body def={} use={bare} rmw={}',
+        '16 communication_case case def={} use={n,out} rmw={}',
+        '17 expression_statement body def={} use={sent} rmw={}',
+        '18 communication_case case def={call} use={} rmw={call}', -- writes call AND reads it (call.donec)
+        '20 expression_statement - def={} use={after} rmw={}',
+        '21 send_statement - def={} use={n,out} rmw={}',
+    }, (swrows()))
+end)
+
+test('go flow: on the type switch and select the expression IR reads exactly what du reads (CART-2261)', function ()
+    if not parser_available('go') then skip 'no go parser' end
+    local _, e = swrows()
+    local bad = {}
+    for _, d in ipairs(expr.gate(e.fl, 'go')) do
+        bad[#bad + 1] = ('L%d missing={%s} extra={%s}'):format(d.line, table.concat(d.missing, ','), table.concat(d.extra, ','))
+    end
+    eq({}, bad)
+end)
+
+test('go flow: a select with no default cannot be skipped; a switch with no default still can (CART-2261)', function ()
+    if not parser_available('go') then skip 'no go parser' end
+    local flow = require 'cartograph.flow'
+    local e = assert(expr.of_text(table.concat({
+        'package m',
+        'func f(ch chan int, n int) {',
+        '\tselect {',          -- 3
+        '\tcase <-ch:',
+        '\t\ta()',
+        '\t}',
+        '\tswitch n {',        -- 7
+        '\tcase 1:',
+        '\t\tb()',
+        '\t}',
+        '\tc()',               -- 11
+        '}', '' }, '\n'), 'go'))
+    local fl = e.fl
+    local cfg = flow.succ and flow.succ(fl) or flow.successors(fl)
+    local function at(l, t) for i, s in ipairs(fl.stmts) do if s.l == l and s.t == t then return i end end end
+    local sel, sw, after = at(3, 'select_statement'), at(7, 'expression_switch_statement'), at(11, 'expression_statement')
+    local function succ(i, j) for _, x in ipairs(cfg.succ[i] or {}) do if x == j then return true end end return false end
+    ok(sel and sw and after, 'rows found')
+    ok(not succ(sel, sw), 'the select blocks until an arm runs: no edge past it')
+    ok(succ(sw, after), 'a switch with no default may match nothing: the head reaches what follows')
+end)
+
+test('go df: the independent collector agrees with flow on the type switch and select — dfparity finds nothing (CART-2261)', function ()
+    if not parser_available('go') then skip 'no go parser' end
+    -- (tools/dfparity.lua: coarse(flow) against df's own collect_mentions, the oracle the df gate runs. Without the
+    -- collector's two go rows — the type-switch alias, a receive's target — it reads these as df / flow over-collects)
+    local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
+    local fd = assert(io.open(root .. '/m.go', 'w')); fd:write(SW); fd:close()
+    -- (legacy_df: the extraction the df gate runs, where df IS collect_mentions — the default one derives df otherwise)
+    local data = require('cartograph.providers.treesitter').extract(root, { legacy_df = true })
+    data.root = root
+    local r = dofile(vim.fn.getcwd() .. '/tools/dfparity.lua').check(data)
+    vim.fn.delete(root, 'rf')
+    ok(r.nstmt > 0, 'statements were compared: ' .. tostring(r.nstmt))
+    eq({}, r.cats, 'no divergence class')
+end)

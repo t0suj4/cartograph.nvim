@@ -150,13 +150,15 @@ M.EXPECTED = {
     -- one opaque `switch_body` row). switch_case/switch_default are NEW keys; if_statement
     -- also rises, which is control NESTED INSIDE the bodies that were folded. go moves
     -- because its corpus carries js files too.
-    go = { rows = 59034, opened = 12758, opaque = 52, catch = 18, ['catch:opaque'] = 6,
-        default_case = 260, ['default_case:opaque'] = 8, expression_case = 970,
-        ['expression_case:opaque'] = 33, expression_switch_statement = 320,
-        for_in_statement = 7, for_statement = 2146, if_statement = 8816,
-        ['if_statement:opaque'] = 1, select_statement = 11, switch_case = 23,
-        ['switch_case:opaque'] = 4, switch_default = 4, switch_statement = 8,
-        try_statement = 29, type_switch_statement = 130, while_statement = 16 },
+    -- recalib 2026-11-22 (CART-2261): go's type switch and select are SWITCHES now — type_case 366 and communication_case
+    -- 15 are case rows with their bodies opened (rows 59034 -> 59956, opened 12758 -> 13344; if_statement / for_statement
+    -- rise by the control nested in bodies that used to fold into the case row); dfparity and the expr census agree.
+    go = { rows = 59956, opened = 13344, opaque = 73, catch = 18, ['catch:opaque'] = 6, communication_case = 15,
+        ['communication_case:opaque'] = 9, default_case = 269, ['default_case:opaque'] = 8, expression_case = 974,
+        ['expression_case:opaque'] = 33, expression_switch_statement = 322, for_in_statement = 7,
+        for_statement = 2196, if_statement = 8945, ['if_statement:opaque'] = 1, select_statement = 12,
+        switch_case = 23, ['switch_case:opaque'] = 4, switch_default = 4, switch_statement = 8, try_statement = 29,
+        type_case = 366, ['type_case:opaque'] = 12, type_switch_statement = 140, while_statement = 16 },
     grocy = { rows = 8844, opened = 1872, opaque = 3, case_statement = 15, catch = 83,
         ['catch:opaque'] = 2, else_if_clause = 39, ['else_if_clause:opaque'] = 1,
         for_statement = 5, foreach_statement = 73, if_statement = 1572, switch_statement = 3,

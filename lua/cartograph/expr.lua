@@ -747,7 +747,10 @@ local ASSIGN = { assignment_statement = true, assignment = true,
 -- today, and widening that here would be a separate change with its own measurement
 -- (CART-0316).
 local PLAIN_ASSIGN = { assignment_statement = true, assignment = true,
-    assignment_expression = true, variable_assignment = true, short_var_declaration = true }
+    assignment_expression = true, variable_assignment = true, short_var_declaration = true,
+    -- go's select-arm receive `v, ok := <-ch` / `w = <-ch` (CART-2261): its label is BUILT as an assignment — the
+    -- target written, the channel read — which is all a case label needs (flow's du defines the same targets)
+    receive_statement = true }
 local compound_tok -- (defined beside assign_sides below; forward-declared because build() reads it first, CART-0433)
 -- erlang (CART-0957), tabled because this module's @langs does not include it:
 --   PATMATCH  `Pat = Expr`: the pattern side BINDS (flow.pattern_names, the rule du uses), the value side reads
@@ -1993,7 +1996,9 @@ function M.harvest_row(node, src, hint, lang)
         return { lhs = lhs, rhs = rhs }
     end
     -- control heads carry a condition (the switched value for go switch)
-    local cond = node:field('condition')[1] or node:field('value')[1]
+    -- (a go SEND `ch <- v` is no head: its `value` is only half of it, and taking it as the condition dropped the
+    -- channel, which du reads — missing:send_statement on every send, CART-2261. The default below builds both)
+    local cond = t ~= 'send_statement' and (node:field('condition')[1] or node:field('value')[1]) or nil
     if cond then return { lhs = {}, rhs = {}, cond = build(cond, src, lang) } end
     if RET[t] then
         local rhs = {}

@@ -7849,6 +7849,9 @@ local function collect_mentions(buf, tsroot, src, spec, dfreg, dfrec, esc)
                 -- go `x := …` and `i++` / `i--` write their target (CART-1896, mirrored from flow's du for the same
                 -- reason as CART-0433's line above)
                 or nt == 'short_var_declaration' or nt == 'inc_statement' or nt == 'dec_statement'
+                -- go's select-arm receive WITH a target, `case v, ok := <-ch:` (CART-2261, mirrored from flow's du; a bare
+                -- `case <-ch:` has no left and stays a read)
+                or (nt == 'receive_statement' and n:field('left')[1] ~= nil)
                 or nt == 'update_expression' then -- c / c++ / js / ts / java / php `i++` (CART-2099, mirrored from flow)
                 asgleft = n:field('left')[1] or n:field('name')[1] or n:field('argument')[1]
                     or (nt == 'update_expression' and n:named_child(0)) or n:child(0)
@@ -7858,6 +7861,9 @@ local function collect_mentions(buf, tsroot, src, spec, dfreg, dfrec, esc)
                 dfk = 7
             elseif nt == 'range_clause' then -- go `for k, v := range m`: the left list binds (CART-1896)
                 decld = n:field('left')[1]
+                dfk = 3
+            elseif nt == 'type_switch_statement' then -- go `switch x := v.(type)`: the alias binds (CART-2261, as flow)
+                decld = n:field('alias')[1]
                 dfk = 3
             elseif nt == 'declaration_command' then -- bash local/declare
                 dfk = 2

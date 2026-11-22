@@ -423,13 +423,11 @@ M.EXPECTED = {
     -- and an expression-level assign splits a target LIST (`if s, ok := v.(T); ok` — 484 binder:if_statement).
     -- binder:for_statement 8 and missing:declaration 2 are the corpus's bundled JS / C files; missing:type_case 68 -> 0
     -- rode along (CART-0416's first leak). 17 other pinned corpora re-run: byte-identical.
-    -- ⚠ RED BY DESIGN on extra:type_switch_statement (113) and extra:select_statement (5), ATTRIBUTED 2026-11-22
-    -- (CART-1895): both first appear at b1b87404 (CART-1088, tree-sitter-go's statement_list), where a type switch's /
-    -- select's case bodies became rows while flow's CLAUSE / CASE sets still lack go's type_case / communication_case,
-    -- so the header's expression harvests the case bodies (CART-2261). Pinned at 0 — what the tree reads without them
-    -- (the old 37 is not reproducible under today's parsers) — so the census names exactly those until CART-2261 lands.
-    go = { total = 100, ['missing:for_clause'] = 58,
-        ['extra:if_statement'] = 21, ['missing:send_statement'] = 9, ['binder:for_statement'] = 8,
+    -- recalib 2026-11-22 (CART-2261): 218 -> 91. extra:type_switch_statement 113 and extra:select_statement 5 (b1b87404's
+    -- statement_list, CART-1895) are gone now that go's type_case / communication_case are cases and the alias a head
+    -- binder; missing:send_statement 9 -> 0 (a send's channel is read, no longer dropped as a `value` condition).
+    go = { total = 91, ['missing:for_clause'] = 58,
+        ['extra:if_statement'] = 21, ['binder:for_statement'] = 8,
         ['extra:for_statement'] = 2, ['missing:declaration'] = 2 },
     -- recalib 2026-11-22 (CART-1895, bisected): 239 -> 212. missing:expression_statement 91 -> 93 at 4fa051bd (CART-0224:
     -- the callee is not the first child) and -> 94 at c0f09283 (CART-0433) exposed php COMPUTED member names

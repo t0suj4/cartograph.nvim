@@ -130,6 +130,8 @@ local CLAUSE = { else_statement = true, elseif_statement = true,
     elif_clause = true, -- python elif
     case_statement = true, default_statement = true,
     expression_case = true, default_case = true,
+    -- go's type switch and select arms (CART-2261): cases like expression_case; go-only node types
+    type_case = true, communication_case = true,
     -- java: the classic `case 1: … break;` group and the arrow form `case 1 -> …`
     switch_block_statement_group = true, switch_rule = true,
     catch_clause = true, except_clause = true, finally_clause = true,
@@ -154,7 +156,7 @@ local CATCH = { catch_clause = true, except_clause = true }
 -- above M.classes, because a local declared after a function body is invisible inside it.
 local IF_T = { if_statement = true, if_expression = true }
 local CASE = { case_statement = true, default_statement = true,
-    expression_case = true, default_case = true,
+    expression_case = true, default_case = true, type_case = true, communication_case = true, -- (go, CART-2261)
     switch_block_statement_group = true, switch_rule = true } -- java, both switch forms
 -- switch-like heads (the switched expr is under `value` for go, `condition`
 -- elsewhere; a `break` inside a case exits the switch, its join)
@@ -303,6 +305,9 @@ local ASSIGN = { assignment_statement = true, assignment = true,
     -- and `i++` / `i--` (inc_statement / dec_statement: the operand is child 0, and the statement reads it too —
     -- see INCDEC). Neither was in this set, so go's `:=` defined NOTHING and a loop counter's `i++` was a bare read.
     short_var_declaration = true, inc_statement = true, dec_statement = true,
+    -- ★ AND A SELECT ARM'S RECEIVE (CART-2261): `case m := <-ch:` / `case v, ok := <-ch:` / `case w = <-ch:` write their
+    -- `left` exactly as `:=` / `=` do. A bare `case <-ch:` has no left: its only operand is read (measured, a test row).
+    receive_statement = true,
     -- ★ C / C++ / JS / TS / Java / PHP `i++` / `--i` (CART-2099): the same write as go's inc_statement, spelled as an
     -- EXPRESSION. Absent here, a loop counter's step was a bare read (`i++;` def={} use={i}) and reaching definitions
     -- saw no kill at it. Its operand is the `argument` field (java's grammar names none: the one named child).
@@ -448,7 +453,10 @@ local DECLWRAP = { pointer_declarator = true, array_declarator = true }
 -- def={} use={x,xs}: CART-0377)
 local LOOPVAR = { enhanced_for_statement = 'name', for_in_statement = 'left',
     for_range_loop = false, ['for'] = 'pattern',
-    range_clause = 'left' } -- go `for k, v := range m`: an expression_list, passed through like `=`'s (CART-1896)
+    range_clause = 'left', -- go `for k, v := range m`: an expression_list, passed through like `=`'s (CART-1896)
+    -- go `switch x := v.(type)`: the alias is BOUND (each case sees x at its type), never read — it was a use of the
+    -- head AND a body row of its own, a read of a name nothing defines (CART-2261). Not a loop: the binder route only
+    type_switch_statement = 'alias' }
 -- cpp for_range_loop's non-binder fields; every other named child is the declarator
 local RANGE_HEAD = { 'type', 'right', 'body' }
 
@@ -984,7 +992,9 @@ end
 --- the bestiary, a name du counts and the IR does not. One reader, two callers.
 function M.case_labels(node)
     local labels = {}
-    for _, f in ipairs({ 'value', 'pattern' }) do
+    -- (go, CART-2261: a type case's labels are its `type`s — no reads, but a label, so the arm is not the DEFAULT one;
+    -- a select arm's label is its `communication`, a receive / send statement: `m := <-ch` defs m and reads ch)
+    for _, f in ipairs({ 'value', 'pattern', 'type', 'communication' }) do
         for _, x in ipairs(node:field(f)) do labels[#labels + 1] = x end
     end
     if #labels == 0 then
@@ -1394,8 +1404,11 @@ function M.build(fnnode, src, cfg)
             -- a HEAD-ONLY form has no `body` field at all: every named child that is not
             -- the head and not a clause IS a body statement, which is what the generic
             -- loop below already does once body_field stays nil.
+            -- (a head BINDER is a header part, never a body row: go's type-switch alias, CART-2261)
+            local hbind = LOOPVAR[t] and node:field(LOOPVAR[t])[1] or nil
             for _, gc in tsutil.inext, node, -1 do
                 if gc:named() and gc ~= cond and not (finit and gc:id() == finit:id())
+                    and not (hbind and gc:id() == hbind:id())
                     and not (body_field and gc:id() ~= body_field:id()
                              and not CLAUSE_[gc:type()]) then
                     local gt = gc:type()
@@ -1480,13 +1493,16 @@ function M.build(fnnode, src, cfg)
             local labels = M.case_labels(node) -- ONE reader; the expr harvest calls it too
             local islabel = {}
             for _, x in ipairs(labels) do islabel[x:id()] = true end
-            local d, u, lblk = {}, {}, {}
+            local d, u, lblk, rmw = {}, {}, {}, {}
             do -- def/use over EVERY label, deduped
-                local ds, us = {}, {}
+                local ds, us, rs = {}, {}, {}
                 for _, x in ipairs(labels) do
-                    local xd, xu, _, _, xb = du(x, src, false, lang, FN, DUSTOP)
+                    local xd, xu, _, xr, xb = du(x, src, false, lang, FN, DUSTOP)
                     for _, nm in ipairs(xd) do if not ds[nm] then ds[nm] = true; d[#d + 1] = nm end end
                     for _, nm in ipairs(xu) do if not us[nm] then us[nm] = true; u[#u + 1] = nm end end
+                    -- (a label that WRITES — go's `case call = <-call.donec:` — reads a name it also writes: du files
+                    -- that read as rmw, and dropping it lost the read, CART-2261)
+                    for _, nm in ipairs(xr or {}) do if not rs[nm] then rs[nm] = true; rmw[#rmw + 1] = nm end end
                     for _, b in ipairs(xb or {}) do lblk[#lblk + 1] = b end
                 end
             end
@@ -1498,7 +1514,8 @@ function M.build(fnnode, src, cfg)
             -- exhaustiveness rule could not fire for those languages at all (CART-0390).
             local idx = #stmts + 1
             stmts[idx] = { l = line(node), c = startcol(node), kind = 'case', parent = parent,
-                pol = (#labels == 0) and 'default' or 'case', def = d, use = u, t = node:type() }
+                pol = (#labels == 0) and 'default' or 'case', def = d, use = u, t = node:type(),
+                rmw = rmw[1] and rmw or nil }
             if cfg.expr then stmts[idx].expr = cfg.expr(node, src, 'casehead') end
             emit_blocks(lblk, idx)  -- a block inside a case LABEL (`when xs.any? { … }`)
             for _, c in tsutil.inext, node, -1 do
@@ -2098,7 +2115,9 @@ function M.successors(flow)
                 for _, pol in ipairs({ 'default', 'else' }) do
                     if kids[pol] then hasfalse = true end
                 end
-                if not hasfalse then add(r, nxt) end -- no default → no arm may match
+                -- (go's `select` BLOCKS until an arm is ready: with no default it cannot be skipped either, CART-2261;
+                -- `select_statement` is go's alone)
+                if not hasfalse and t ~= 'select_statement' then add(r, nxt) end -- no default → no arm may match
             elseif kids and kids['arm'] then
                 -- ARMS ARE ALTERNATIVES (CART-0957): the head reaches each arm, each arm its own body,
                 -- every body the join. No arm matching is a runtime error (erlang case_clause /
