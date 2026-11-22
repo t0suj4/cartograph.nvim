@@ -274,13 +274,17 @@ ok  verb  graph  subject  result  tier  absence  absence_why  notes  refusal
   answers "how good is the worst of these".
 - `prov` (on each `edges_callers` / `edges_callees` row) — WHICH RESOLVER landed the
   edge, a sorted list over its call sites: `base` (the name lookup), `super`,
-  `typed_receiver`, `alias` … or `not-a-call` (a reference, no call record). Not a
+  `typed_receiver`, `alias` … or `not-a-call` (a reference, no call record), or on a
+  caller row `passed-by-value` (it hands the subject to a builtin that CALLS it, `pcall(mod.f, …)`,
+  decided by the import binding; its `passed` counts those sites, CART-2259). Not a
   strength claim — the tier is that. Two rows of one tier with different `prov` are
   different mechanisms: `inferred` + `super` is the chain working, `inferred` +
   `base` beside a refused sibling is a name match the chain could not decide
   (CART-0683).
 - `notes` — disclosures that are not refusals. `ref-caveat` (a ref resolved with
-  drift), `headline-scope`, `tier-order-disputed`, `staged`.
+  drift), `headline-scope`, `tier-order-disputed`, `staged`, and on `edges_callers`
+  `passed-by-value` (the hand-off sites behind those rows) and `passed-undecided` (hand-offs
+  spelling the name through a receiver the binding cannot decide: maybe callers, never rows).
 - Addressing: every verb taking an `id` also takes a durable `ref`
   (`{file, kind, name, ordinal?, witness?}`). A stale ref **refuses** with rule
   `stale-ref`. Prefer refs across edits; ids embed line numbers and move.

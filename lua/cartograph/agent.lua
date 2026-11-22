@@ -1467,27 +1467,176 @@ local function edge_provs(store, from, to)
     return l
 end
 
+-- ★ A FUNCTION PASSED BY VALUE TO A BUILTIN THAT CALLS IT (CART-2259). `pcall(agent.answer, store, …)` calls
+-- agent.answer, but no call record names it there and no ref edge lands on it: the extractor makes a reference edge
+-- for a BARE name (`pcall(answer, …)`, which is why the callees side already lists that hand-off as `not-a-call`) and
+-- nothing for a module FIELD read as a value. The agent question set (CART-1881 row 1) caught edges_callers answering
+-- whole while missing two such callers. The builtins that call an argument are the effect registry's `calls = { i }`
+-- (effects.SIGS: pcall, xpcall, coroutine.wrap, table.sort's comparator …), consulted as effects.call_effects does:
+-- only for a call that resolved to no def (a local `pcall` is not the builtin). A `field` argument names the subject
+-- only where that is DECIDED from the facts the resolver itself uses, and the subject is the definition
+-- resolve_module_alias would fit for that member in its file (fit_in_file: the UNIQUE qualified def whose last segment
+-- is the member, `M.f ~ f`, and only when there is none the unique bare-named one):
+--   * in the subject's own file: spelled exactly as the definition (`M.f`), from a file-level root;
+--   * in another file: `alias.member` whose root binder is the local an import edge bound: the import's binder key
+--     (`module@0:7`, `local@399:401`) names the argument's binder row (CART-2157 / CART-2163), and every import of
+--     that local at that row names the subject's file.
+-- Anything else that spells the subject's name is UNDECIDED: disclosed as a frontier note, never a row.
+-- Memoized ON THE STORE per generation and data table (CART-0823).
+local function passed_index(store)
+    local data, gen = store.data or {}, store.generation or 0
+    local c = store._passed_idx
+    if c and c.gen == gen and c.data == data then return c end
+    local callrec, argv, effects = require 'cartograph.callrec', require 'cartograph.argv', require 'cartograph.effects'
+    local idx = {}
+    for _, call in callrec.each(data) do
+        local na = argv.n(call)
+        if na > 0 and not callrec.to(call) then
+            local file = callrec.file(call)
+            local lang = file and (file:match('%.lua$') and 'lua' or file:match('%.php$') and 'php') or nil
+            local bname = callrec.full(call) or callrec.callee(call)
+            local sig = lang and bname and effects.sig_of(lang, bname, callrec.method(call)) or nil
+            if sig and sig.calls then
+                for _, pos in ipairs(sig.calls) do
+                    local a = pos <= na and argv.at(call, pos) or nil
+                    local key = a and a.k == 'field' and type(a.name) == 'string' and a.name:match('([%w_]+)$')
+                    if key then
+                        local l = idx[key]; if not l then l = {}; idx[key] = l end
+                        l[#l + 1] = { file = file, fn = callrec.fn(call), name = a.name, bd = a.bd, via = bname,
+                            line = callrec.line(call) }
+                    end
+                end
+            end
+        end
+    end
+    -- file -> bound local -> binder row -> module file (false: two imports bind it to different files)
+    local binds = {}
+    for _, e in ipairs(data.edges or {}) do
+        local row = e.kind == 'import' and e.bind and e.from and e.to and type(e.bk) == 'string'
+            and tonumber(e.bk:match(':(%d+)$'))
+        if row then
+            local f = binds[e.from]; if not f then f = {}; binds[e.from] = f end
+            local b = f[e.bind]; if not b then b = {}; f[e.bind] = b end
+            if b[row] == nil then b[row] = e.to elseif b[row] ~= e.to then b[row] = false end
+        end
+    end
+    c = { gen = gen, data = data, idx = idx, binds = binds }
+    store._passed_idx = c
+    return c
+end
+
+--- the call sites that hand subject `n` BY VALUE to a builtin that calls it -> decided (ordered list of
+--- { from, sites = {entries} }), undecided (entries)
+local function passed_callers(store, n)
+    local member = (n.kind == 'function' or n.kind == 'method') and type(n.name) == 'string'
+        and n.name:match('([%w_]+)$')
+    local P = member and passed_index(store)
+    local list = P and P.idx[member]
+    if not list then return {}, {} end
+    -- (fit_in_file's rule, over the subject's file: tail-indexed — qualified — defs first, bare ones only if none;
+    -- the same exclusions the resolver's index makes: torn, override, decl, anon)
+    local qual, bare = {}, {}
+    for _, m in ipairs(store.data.nodes or {}) do
+        if m.file == n.file and (m.kind == 'function' or m.kind == 'method') and type(m.name) == 'string'
+            and not (m.torn or m.override or m.decl or m.anon) then
+            if m.name == member then bare[#bare + 1] = m
+            elseif m.name:match('([%w_]+)$') == member then qual[#qual + 1] = m end
+        end
+    end
+    local fits = #qual > 0 and qual or bare
+    local unique = #fits == 1 and fits[1].id == n.id
+    local decided, undecided, at = {}, {}, {}
+    for _, e in ipairs(list) do
+        local ok, other = false, false
+        -- (the argument root's binder row: bd >= 0 a file-level local's row, bd <= -3 an inner local's, -bd - 3)
+        local brow = type(e.bd) == 'number' and (e.bd >= 0 and e.bd or e.bd <= -3 and -e.bd - 3) or nil
+        if unique and brow then
+            if e.file == n.file then
+                ok = e.bd >= 0 and e.name == n.name
+            else
+                local recv, mem = e.name:match('^([%w_]+)%.([%w_]+)$')
+                local b = recv and mem == member and P.binds[e.file] and P.binds[e.file][recv]
+                local mod = b and b[brow]
+                ok = mod == n.file
+                -- (bound to ANOTHER module: decided, and not this definition: neither a row nor a doubt)
+                other = type(mod) == 'string' and mod ~= n.file
+            end
+        end
+        local from = ok and (e.fn or e.file)
+        if from and store.node(from) then
+            local g = at[from]
+            if not g then g = { from = from, sites = {} }; at[from] = g; decided[#decided + 1] = g end
+            g.sites[#g.sites + 1] = e
+        elseif not other then
+            undecided[#undecided + 1] = e
+        end
+    end
+    return decided, undecided
+end
+
+local function passed_rows(sites, cap)
+    local out = {}
+    for i = 1, math.min(#sites, cap or 8) do
+        local e = sites[i]
+        out[i] = { file = e.file, line = e.line and e.line + 1 or NUL, name = e.name, via = e.via }
+    end
+    return out
+end
+
 local function v_edges_callers(store, args)
     local n, bad, refnote = subject_node(store, args)
     if not n then return bad end
     local subject = noderow(store, n.id)
     local band = store.topo()
-    local rows, ts = {}, {}
+    local rows, ts, byfrom = {}, {}, {}
     for _, from in ipairs(band:callers(n.id)) do
         -- a ref edge's tier IS its resolution tier: read it, never re-derive
         local t = band:tier(from, n.id) or 'matched'
         ts[#ts + 1] = t
         rows[#rows + 1] = noderow(store, from, { tier = t, prov = edge_provs(store, from, n.id),
             sites = #(store.occurrences(from, n.id) or {}) })
+        byfrom[from] = rows[#rows]
+    end
+    -- the callers that hand it BY VALUE to a builtin that calls it (CART-2259): a row each, `passed` sites of them
+    local decided, undecided = passed_callers(store, n)
+    local pnotes, npassed, all = {}, 0, {}
+    for _, g in ipairs(decided) do
+        npassed = npassed + #g.sites
+        for _, e in ipairs(g.sites) do all[#all + 1] = e end
+        local row = byfrom[g.from]
+        if row then
+            row.sites = (row.sites or 0) + #g.sites
+            row.passed = #g.sites
+            local prov = vim.deepcopy(row.prov or {}); prov[#prov + 1] = 'passed-by-value'; table.sort(prov)
+            row.prov = prov
+        else
+            ts[#ts + 1] = 'inferred'
+            rows[#rows + 1] = noderow(store, g.from, { tier = 'inferred', prov = { 'passed-by-value' },
+                sites = #g.sites, passed = #g.sites })
+        end
+    end
+    if npassed > 0 then
+        pnotes[#pnotes + 1] = { kind = 'passed-by-value', premise = 'higher-order-builtin',
+            why = ('%d call site(s) hand this function BY VALUE to a builtin that calls it (the effect registry\'s `calls`): no call record names it there, so those rows (prov passed-by-value, tier inferred) were decided from the import binding of the receiver and the definition being its file\'s only one of that name'):format(npassed),
+            evidence = { sites = passed_rows(all) } }
+    end
+    if #undecided > 0 then
+        pnotes[#pnotes + 1] = { kind = 'passed-undecided', premise = 'frontier',
+            why = ('%d site(s) hand a function spelled like this one BY VALUE to a builtin that calls it, through a receiver this answer cannot bind to this definition: each may be a caller, and none is a row'):format(#undecided),
+            evidence = { n = #undecided, sites = passed_rows(undecided) } }
     end
     if #rows > 0 then
         local notes = { refnote }
         local d = disputed_note(ts)
         if d then notes[#notes + 1] = d end
+        for _, x in ipairs(pnotes) do notes[#notes + 1] = x end
         return { subject = subject, result = rows, tier = floor_tier(ts), notes = notes }
     end
     local absence, why, notes = callers_empty(store, n)
     if refnote then table.insert(notes, 1, refnote) end
+    -- (no override of the absence: an undecided hand-off SPELLS the name outside its definition, so callers_empty's
+    -- own occurrence premise has already refused `absent` — the note says which sites)
+    for _, x in ipairs(pnotes) do notes[#notes + 1] = x end
     return { subject = subject, result = {}, absence = absence, absence_why = why,
         notes = notes }
 end
@@ -5264,7 +5413,7 @@ M.VERBS = {
     edges_callers = {
         answers = 'who-uses-it',
         refuses = { 'ambiguous-file', 'no-address', 'no-subject', 'stale-ref', 'unknown-file', 'unknown-node' },
-        summary = 'who calls this — each row with its own resolution tier and `prov`, the resolvers that landed its edge (base = a name match, recv = the receiver TYPE keyed it, super, typed_receiver, … ; population:<rule> for a candidate of a dynamic call (an arm of a dispatch table, an implementer of a behaviour; :open when that set is a lower bound); not-a-call for a reference)',
+        summary = 'who calls this — each row with its own resolution tier and `prov`, the resolvers that landed its edge (base = a name match, recv = the receiver TYPE keyed it, super, typed_receiver, … ; population:<rule> for a candidate of a dynamic call (an arm of a dispatch table, an implementer of a behaviour; :open when that set is a lower bound); not-a-call for a reference; passed-by-value for a caller that hands it to a builtin that calls it, `pcall(mod.f, …)`, with a passed-undecided note for a hand-off the binding cannot decide)',
         subject = 'node',
         tier_basis = 'resolution', tier_headline = 'floor', needs_calls = true,
         absences = { 'absent', 'refused', 'frontier' },
