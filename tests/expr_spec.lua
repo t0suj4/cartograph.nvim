@@ -1905,6 +1905,46 @@ test('expr: php inclusion is a call whose argument is the path EXPRESSION', func
         'and it covers exactly `require_once`: ' .. vim.inspect(at))
 end)
 
+test('expr: a php inclusion KEYWORD is no read — reads() and names() see only the path expression (CART-1895)', function ()
+    if not ready('php') then skip 'no php parser' end
+    local eo = expr.of_text('<?php function w($p) { require_once( $dir . $p ); include $q; }', 'php')
+    ok(eo ~= nil, 'the text parses')
+    local reads, names, callees = {}, {}, {}
+    for _, r in ipairs((eo and eo.fl.stmts) or {}) do
+        if r.expr then
+            for _, n in ipairs(expr.reads(r.expr)) do reads[#reads + 1] = n end
+            for _, n in ipairs(expr.names(r.expr)) do names[#names + 1] = n end
+            for _, e in ipairs(r.expr.rhs or {}) do
+                expr.walk(e, function (x) if x.k == 'call' then callees[#callees + 1] = x.f.n end end)
+            end
+        end
+    end
+    table.sort(reads); table.sort(names); table.sort(callees)
+    eq({ 'include', 'require_once' }, callees, 'the callees are still the keywords (a callee search finds them)')
+    ok(not vim.tbl_contains(reads, 'require_once') and not vim.tbl_contains(reads, 'include'), 'reads: ' .. vim.inspect(reads))
+    ok(not vim.tbl_contains(names, 'require_once') and not vim.tbl_contains(names, 'include'), 'names: ' .. vim.inspect(names))
+    ok(#reads > 0, 'the path expressions are still read: ' .. vim.inspect(reads))
+end)
+
+test('expr: a php COMPUTED member name is read — `$o->{$k}`, `$o->$k`, `$o->{$k}()`, a compound target; a static `->name` is a selector (CART-1895)', function ()
+    if not ready('php') then skip 'no php parser' end
+    local function rd(body)
+        local eo = expr.of_text('<?php function f($o, $k, $j) { ' .. body .. ' }', 'php')
+        local out = {}
+        for _, r in ipairs((eo and eo.fl.stmts) or {}) do
+            if r.expr then for _, n in ipairs(expr.reads(r.expr)) do out[n] = true end end
+        end
+        return out
+    end
+    ok(rd('$a = $o->{$k};').k, 'braced variable member name is read')
+    ok(rd('$a = $o->$k;').k, 'bare variable member name is read')
+    ok(rd('$a = $o->{$k}();').k, 'a computed METHOD name is read')
+    ok(rd("$a = $o->{'p' . $j};").j, 'a braced EXPRESSION member name is read')
+    ok(rd('$o->{$k} += 1;').k, 'in a compound target too')
+    local st = rd('$a = $o->name;')
+    ok(st.name and st.o, 'a static member stays a selector, as du counts it')
+end)
+
 test('expr: a STATIC-path inclusion keyword stays opaque', function ()
     if not ready('python') then skip 'no python parser' end
     -- python's `import a.b` names a literal path: there is nothing to model, the
