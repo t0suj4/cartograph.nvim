@@ -394,6 +394,10 @@ M.SLOTS = {
     -- `for (( i=0; i <= len-16; … ))` spells `len` as a `word`, not a variable_name, so neither du nor the IR read it.
     -- One predicate (flow.arith_name) for both sides.
     arith_reads = 'ANALYSIS',
+    -- A COMMAND'S ARGUMENT WORDS, judged by the command (CART-2264, bash): an external command cannot call a shell function,
+    -- so its argument words name none. { command, name, word, arg, forward = {builtin}, reserved = {…}, takes_fn = {…} };
+    -- read by the id pass's reduce, recorded by the mention walk.
+    command_args = 'ANALYSIS',
     -- DESTRUCTURING + IMPORT BINDERS (CART-0358): which children of a pattern-ish node
     -- are in DEF position. Distinct from `binders` above, which names whole node types
     -- whose contents bind; this is FIELD-PRECISE, because a pattern has children that

@@ -47,6 +47,25 @@ return {
         -- position can NAME a function (trap cleanup EXIT) — both mention
         -- kinds feed the id pass
         mention_types = { word = true, variable_name = true },
+        -- ★ …BUT ONLY WHERE THE COMMAND CAN TAKE A FUNCTION (CART-2264). An EXTERNAL command runs in another process and
+        -- cannot call a shell function: `make clean` inside `clean()` had linked clean -> clean. A command's argument word
+        -- names a function only when the command is itself a function of this corpus (a wrapper: `ble/function#try f`)
+        -- or a builtin that takes one; a dynamic command (`$cmd f`) and a NAMESPACED one (`ns/x`, refused by the aperture
+        -- rule, may be eval-defined) are not judged. `command` is not listed: it BYPASSES
+        -- functions. Read by the id pass's reduce (providers/treesitter.lua), recorded by the mention walk.
+        -- `forward`: a command that runs the builtin NAMED by its first word — `builtin unset -f f` names f (unset takes
+        -- a function), `builtin printf -v ret` does not (ret is a variable): judged by the forwarded builtin
+        -- `reserved`: bash's reserved words. One in COMMAND position is an error-recovery artefact (an `if …` inside a
+        -- torn function reads as a command `if` whose argument is the real command, ble.sh core-complete.sh:4698), so
+        -- such a "command" is not judged
+        command_args = { command = 'command', name = 'name', word = 'word', arg = 'argument', forward = { builtin = true },
+            reserved = { ['if'] = true, ['then'] = true, ['else'] = true, ['elif'] = true, ['fi'] = true, ['do'] = true,
+                ['done'] = true, ['while'] = true, ['until'] = true, ['for'] = true, ['case'] = true, ['esac'] = true,
+                ['in'] = true, ['function'] = true, ['select'] = true, ['time'] = true, ['coproc'] = true,
+                ['{'] = true, ['}'] = true, ['!'] = true, ['[['] = true, [']]'] = true },
+            -- (eval RUNS its words as a command, which may be a function; `time f`, likewise, is a reserved word above)
+            takes_fn = { trap = true, complete = true, compgen = true, declare = true, typeset = true,
+                export = true, unset = true, type = true, eval = true } },
         df_ids = { variable_name = true },
         -- BINDER NODES: `local i len` and `declare -a x` BIND their names. Without this
         -- the expression IR reported each bound name as a READ — 378 rows on testssl.sh,
