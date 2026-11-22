@@ -475,26 +475,57 @@ end
 -- ── cartograph/* — namespaced honesty/graph extensions (standard methods stay
 -- strictly standard; these carry what no standard method can express) ────────
 -- the honesty row of ONE call record (shared with the agent's line mode, CART-0684)
+--
+-- ★ WHERE THE FACT CAME FROM, PER SITE (CART-2270; row 12 of the agent question set, the user's decision in CART-2260).
+-- Every row carries `origin` (observed / derived / supplied — CHARTER.md's three, validate.ORIGINS — or `unknown` for a
+-- site nothing was concluded about), `tier` (the SITE's rung, tier.site: a pinned site is `declared` even where a sibling
+-- put a stronger flag on the shared edge, and an unpinned one is never `declared` because a sibling was pinned), `basis`
+-- ('site' when the record decided it, 'edge' when the edge's strongest flag stands) and `rule` (what put the target
+-- there: config.pins, the hedge's rule, or the resolution stage `prov`; for a refusal, the rule that declined).
+-- ★★ `reasons` IS THE STRUCTURE, the rest is read off it: a list of { kind, rule, … } records, always present (one
+-- entry at least, refused and frontier sites included). CART-2234's on-demand assumption markers join it as further
+-- entries ({ kind = 'assumption', … }) — no field of this row changes shape when they do.
+local function origin_of(reasons, rung)
+    for _, r in ipairs(reasons) do
+        if r.kind == 'supplied' or r.kind == 'hedge' then return 'supplied' end
+    end
+    return rung and tier.ORIGIN[rung] or 'unknown'
+end
 local function why_call(store, c)
+    local callee = callrec.callee(c)
     if c.to then
-        return { kind = 'call', callee = callrec.callee(c),
+        local et = store.topo():tier(c.fn, c.to)
+        local rung, basis = tier.site(c, et or 'matched')
+        local hedge = c.hedge and c.hedge.rule or nil
+        local reasons = {}
+        if c.pin then reasons[#reasons + 1] = { kind = 'supplied', rule = 'config.pins', by = 'person' } end
+        if hedge then reasons[#reasons + 1] = { kind = 'hedge', rule = hedge } end
+        local rule = c.pin and 'config.pins' or hedge or c.prov or 'unstamped'
+        -- (a pin RETARGETS: a stage that had resolved the call before it is named as overridden, never as the rule)
+        reasons[#reasons + 1] = { kind = 'resolved', rule = c.pin and 'config.pins' or (c.prov or 'unstamped'), rung = rung,
+            basis = basis, edge_tier = (et and et ~= rung) and et or nil, overrode = c.pin and c.prov or nil }
+        return { kind = 'call', callee = callee,
             status = c.hedge and 'hedged' or 'resolved', target = c.to,
-            tier = store.topo():tier(c.fn, c.to) or 'matched',
-            hedge = c.hedge and c.hedge.rule or nil, prov = c.prov }
+            tier = rung, basis = basis, edge_tier = (et and et ~= rung) and et or nil,
+            origin = origin_of(reasons, rung), rule = rule, reasons = reasons,
+            hedge = hedge, prov = c.prov }
     elseif c.refused then
-        return { kind = 'call', callee = callrec.callee(c), status = 'refused',
-            rule = c.refused.rule,
+        local n = c.refused.n or (c.refused.cands and #c.refused.cands) or 0
+        return { kind = 'call', callee = callee, status = 'refused',
+            rule = c.refused.rule, origin = 'unknown',
+            reasons = { { kind = 'refused', rule = c.refused.rule, candidates = n } },
             -- the FORK'S width, not the stored list's: `cands` is capped at
             -- 8 (tsutil.refusal), `n` is the real count (CART-0548). SAY BOTH
             -- (CART-0682): a caller that navigates the fork gets only the
             -- retained ids, and until this said so, two verbs answered 8 and
             -- 19 about one refusal with nothing naming the difference.
-            candidates = c.refused.n or (c.refused.cands and #c.refused.cands) or 0,
+            candidates = n,
             candidates_kept = c.refused.cands and #c.refused.cands or nil,
             truncated = tsutil.truncated(c.refused) or nil,
             witness = c.refused.witness }
     end
-    return { kind = 'call', callee = callrec.callee(c), status = 'frontier' }
+    return { kind = 'call', callee = callee, status = 'frontier', origin = 'unknown',
+        reasons = { { kind = 'frontier' } } }
 end
 M.why_call, M.node_at = why_call, node_at
 
