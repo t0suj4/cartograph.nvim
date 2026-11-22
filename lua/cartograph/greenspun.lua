@@ -238,6 +238,17 @@ local function keys_at(calls, pos)
     return keys
 end
 
+-- the acquire/release prefix pairs a verb pair's morphology knows (PATTERNS.verb_pair.partner.pairs)
+local PAIR_PREFIXES = {
+    { 'add', 'remove' }, { 'add', 'delete' }, { 'register', 'unregister' },
+    { 'register', 'deregister' }, { 'open', 'close' }, { 'start', 'stop' },
+    { 'begin', 'end' }, { 'create', 'destroy' }, { 'push', 'pop' },
+    { 'acquire', 'release' }, { 'lock', 'unlock' }, { 'attach', 'detach' },
+    { 'bind', 'unbind' }, { 'connect', 'disconnect' }, { 'enable', 'disable' },
+    { 'show', 'hide' }, { 'alloc', 'free' }, { 'ref', 'unref' },
+    { 'retain', 'release' }, { 'subscribe', 'unsubscribe' },
+}
+
 -- ★ THE REGISTRY IDIOM AS DATA (CART-0727). Every gate discovery applies was a constant inside registries(); here
 -- they are one declared pattern, and match_pattern() is the only code that reads it. A new idiom of the same family
 -- (group the calls by a verb, a role per argument position, ratios, a pairing) is a new table, not a new function.
@@ -260,7 +271,18 @@ end
 --   opts     the caller options the pattern accepts: min_sites -> group.min_sites, min_keys -> export.distinct_keys
 --   group.unresolved   only calls that resolved to no def (a factory's target is data, not a function)
 -- Two smaller families sit beside it: a single CALL predicate (PATTERNS.eval, match_calls) and a LITERAL walk over a
--- var's distilled value (PATTERNS.dispatch_table, match_literals).
+-- var's distilled value (PATTERNS.dispatch_table, match_literals). Two more pair things up (CART-0727, slice 3):
+--   verb_pair (match_pairs): the same verb groups; each verb with >= group.min_sites sites meets the partners its
+--            NAME implies — partner.weak prefixes ('un'..v, a WEAK partner: it must share a key), partner.pairs
+--            ({acquire, release} prefixes) applied in partner.forms (PARTNER_FORMS below); both sides' keys by
+--            roles.key; the release key = the release position sharing the most keys, at least pair.shared;
+--            pair.refuse_disjoint: both sides literal and nothing shared is no pair; pair.weak_needs_shared: a weak
+--            partner without a shared key is no pair
+--   mirror   (match_mirrors): string SETS read off var literals (literal.node_kind, to literal.depth) — sets.kinds
+--            of keys / values / columns (a field across a list of >= sets.min_rows tables), each >= sets.min_size
+--            members; a member in more than index.stopword sets is skipped; two sets mirror when they share >=
+--            pair.shared members, >= pair.ratio of the smaller set; pair.diverge: one holds a member the other
+--            lacks; pair.distinct_nodes: from two vars; mirrors cluster into families of >= family.min_members
 M.PATTERNS = {
     registry = {
         name = 'registry',
@@ -299,6 +321,27 @@ M.PATTERNS = {
         name = 'dispatch_table',
         literal = { node_kind = 'var', depth = 4, values = { 'fn-ref', 'function-expr', 'fn-name' },
             min_fns = 2, per = 3 },
+    },
+    -- acquire/release pairs: ad-hoc RAII found by NAME MORPHOLOGY (unX, removeX, close/open) and confirmed by shared
+    -- keys where both sides carry literals. 'unsafe' is not the release of 'safe': un-/de- must share a key
+    verb_pair = {
+        name = 'verb_pair',
+        group = { by = 'callee', min_sites = 2 },
+        partner = { weak = { 'un', 'de' }, pairs = PAIR_PREFIXES, forms = { 'exact', 'snake', 'camel' } },
+        roles = { key = { coverage = 0.6 } },
+        pair = { shared = 1, refuse_disjoint = true, weak_needs_shared = true },
+        opts = { min_sites = true },
+    },
+    -- schema mirrors: tables sharing a key/value vocabulary are MIRRORS of one schema; the divergence between them is
+    -- the change-one-forget-the-other bug class
+    mirror = {
+        name = 'mirror',
+        literal = { node_kind = 'var', depth = 4 },
+        sets = { kinds = { 'keys', 'values', 'columns' }, min_size = 3, min_rows = 3 },
+        index = { stopword = 25 },
+        pair = { shared = 4, ratio = 0.6, diverge = true, distinct_nodes = true },
+        family = { min_members = 2 },
+        opts = { min_shared = true },
     },
 }
 
@@ -339,14 +382,9 @@ local function arg_is(kinds, a, c, cx)
 end
 M._arg_is = arg_is
 
---- Evaluate a declared registry-family pattern (M.PATTERNS.*). Returns (bindings, report): bindings in xlang shape,
---- report entries for the lint.
-function M.match_pattern(P, data, opts)
+--- A pattern's `group`: its candidate calls by verb (callee -> calls, in call order).
+local function group_calls(P, data)
     if P.group.by ~= 'callee' then error('greenspun pattern: group.by ' .. tostring(P.group.by) .. ' is not in the vocabulary') end
-    local po = P.opts or {}
-    local min_sites = po.min_sites and opts and opts.min_sites or P.group.min_sites
-    local distinct_keys = po.min_keys and opts and opts.min_keys or P.export.distinct_keys
-    local cx = { known = fn_names(data), reaches = local_reach(data) }
     local coop = require 'cartograph.coop' -- tick() chunks this off the main
     local by_verb = {}                     -- loop when run under coop.run; else no-op
     -- INDEX FORM (brick 3 step c): the discovery scan reads callee/dynamic off
@@ -380,6 +418,18 @@ function M.match_pattern(P, data, opts)
         if i % 8192 == 0 then coop.tick() end
     end
     end
+    return by_verb
+end
+
+--- Evaluate a declared registry-family pattern (M.PATTERNS.*). Returns (bindings, report): bindings in xlang shape,
+--- report entries for the lint.
+function M.match_pattern(P, data, opts)
+    local by_verb = group_calls(P, data)
+    local po = P.opts or {}
+    local min_sites = po.min_sites and opts and opts.min_sites or P.group.min_sites
+    local distinct_keys = po.min_keys and opts and opts.min_keys or P.export.distinct_keys
+    local cx = { known = fn_names(data), reaches = local_reach(data) }
+    local coop = require 'cartograph.coop'
 
     -- exports: literal key + a callable argument somewhere
     local exports, found = {}, {} -- (found: the export verbs in discovery order, which the rows keep)
@@ -984,83 +1034,77 @@ end
 -- and confirmed by shared keys where both sides carry literals. The audit
 -- that needed listener_config now configures itself.
 
-local PAIR_PREFIXES = {
-    { 'add', 'remove' }, { 'add', 'delete' }, { 'register', 'unregister' },
-    { 'register', 'deregister' }, { 'open', 'close' }, { 'start', 'stop' },
-    { 'begin', 'end' }, { 'create', 'destroy' }, { 'push', 'pop' },
-    { 'acquire', 'release' }, { 'lock', 'unlock' }, { 'attach', 'detach' },
-    { 'bind', 'unbind' }, { 'connect', 'disconnect' }, { 'enable', 'disable' },
-    { 'show', 'hide' }, { 'alloc', 'free' }, { 'ref', 'unref' },
-    { 'retain', 'release' }, { 'subscribe', 'unsubscribe' },
-}
 
-local function release_names(v)
+-- the forms a partner prefix pair applies in (PATTERNS.verb_pair.partner.forms): (verb, acquire prefix, release
+-- prefix) -> the release verb, or nil
+local PARTNER_FORMS = {
+    exact = function (v, a, b) if v == a then return b end end,                                   -- open -> close
+    snake = function (v, a, b) if v:sub(1, #a + 1) == a .. '_' then return b .. v:sub(#a + 1) end end, -- add_x -> remove_x
+    camel = function (v, a, b)                                                                     -- addFoo -> removeFoo
+        if #v > #a and v:sub(1, #a) == a and v:sub(#a + 1, #a + 1):match('%u') then return b .. v:sub(#a + 1) end
+    end,
+}
+M.PARTNER_FORMS = PARTNER_FORMS
+
+-- the release verbs a verb's name implies, in order; out[name] = true marks a WEAK one
+local function release_names(v, partner)
     local out, seen = {}, {}
     local function add(x, weak)
         if not seen[x] then
             seen[x] = true
             out[#out + 1] = x
-            if weak then out[x] = true end -- un-/de- morphology is WEAK:
-            -- 'unsafe' is not the release of 'safe' — these pairs must
-            -- confirm by shared keys
+            if weak then out[x] = true end
         end
     end
-    add('un' .. v, true)
-    add('de' .. v, true)
-    for _, pp in ipairs(PAIR_PREFIXES) do
-        local a, b = pp[1], pp[2]
-        if v == a then
-            add(b)
-        elseif v:sub(1, #a + 1) == a .. '_' then
-            add(b .. v:sub(#a + 1))
-        elseif #v > #a and v:sub(1, #a) == a
-            and v:sub(#a + 1, #a + 1):match('%u') then
-            add(b .. v:sub(#a + 1)) -- addFoo -> removeFoo
+    for _, w in ipairs(partner.weak) do add(w .. v, true) end
+    local forms = {}
+    for i, f in ipairs(partner.forms) do
+        forms[i] = PARTNER_FORMS[f] or error('greenspun pattern: unknown partner form ' .. tostring(f))
+    end
+    for _, pp in ipairs(partner.pairs) do
+        for _, form in ipairs(forms) do
+            local r = form(v, pp[1], pp[2])
+            if r then add(r); break end
         end
     end
     return out
 end
 
---- Acquire/release verb pairs. Each entry:
---- { acquire = { verb, key }, release = { verb, key? }, shared? }
+--- Evaluate a declared PAIR pattern (PATTERNS.verb_pair). Each entry:
+--- { acquire = { verb, key }, release = { verb, key? }, shared?, sites }
 --- release.key nil = the release side has no literal keys (dynamic).
-function M.verb_pairs(data, opts)
-    local min_sites = opts and opts.min_sites or 2
-    local by_verb = {}
-    for _, c in callrec.each(data) do
-        if not c.dynamic then
-            by_verb[callrec.callee(c)] = by_verb[callrec.callee(c)] or {}
-            table.insert(by_verb[callrec.callee(c)], c)
-        end
-    end
+function M.match_pairs(P, data, opts)
+    local po = P.opts or {}
+    local min_sites = po.min_sites and opts and opts.min_sites or P.group.min_sites
+    local coverage = P.roles.key.coverage
+    local by_verb = group_calls(P, data)
     local out = {}
     for v, calls in pairs(by_verb) do
         if #calls >= min_sites then
-            for _, r in ipairs(release_names(v)) do
+            local names = release_names(v, P.partner)
+            for _, r in ipairs(names) do
                 local rc = by_verb[r]
                 if rc then
-                    local akey = key_positions(calls)
+                    local akey = key_positions(calls, coverage)
                     if akey then
-                        local _, rposs = key_positions(rc)
+                        local _, rposs = key_positions(rc, coverage)
                         -- release key = the position sharing most keys
                         local rkey, shared
                         local akeys = keys_at(calls, akey)
-                        for _, pos in ipairs(rposs or {}) do
+                        for _, pos in ipairs(rposs) do
                             local sh = 0
                             for k in pairs(keys_at(rc, pos)) do
                                 if akeys[k] then sh = sh + 1 end
                             end
-                            if sh > 0 and (not shared or sh > shared) then
+                            if sh >= P.pair.shared and (not shared or sh > shared) then
                                 rkey, shared = pos, sh
                             end
                         end
-                        -- both sides literal but ZERO overlap: unrelated
-                        -- verbs that happen to rhyme — refuse. Weak (un-/de-)
-                        -- morphology refuses without POSITIVE key overlap.
-                        local names = release_names(v)
-                        local weak = names[r] == true
-                        if not (rposs and #rposs > 0 and not rkey)
-                            and not (weak and not rkey) then
+                        -- both sides literal but nothing shared: unrelated verbs that happen to rhyme
+                        local disjoint = #rposs > 0 and not rkey
+                        local weak_unshared = names[r] == true and not rkey
+                        if not (P.pair.refuse_disjoint and disjoint)
+                            and not (P.pair.weak_needs_shared and weak_unshared) then
                             out[#out + 1] = { acquire = { verb = v, key = akey },
                                 release = { verb = r, key = rkey },
                                 shared = shared,
@@ -1073,6 +1117,9 @@ function M.verb_pairs(data, opts)
     end
     return out
 end
+
+--- Acquire/release verb pairs (the declared verb_pair pattern).
+function M.verb_pairs(data, opts) return M.match_pairs(M.PATTERNS.verb_pair, data, opts) end
 
 --- The imbalance audit over discovered pairs: released-but-never-acquired
 --- (typos get a suggestion), acquired-but-never-released (leak-prone;
@@ -1152,8 +1199,12 @@ end
 -- Tables that share a key/value vocabulary are MIRRORS of one schema; the
 -- divergence between them is the change-one-forget-the-other bug class.
 
-local function string_sets(node, val, path, out, depth)
-    if depth > 4 or type(val) ~= 'table' then return end
+-- the set kinds a mirror pattern reads off a literal (PATTERNS.mirror.sets.kinds)
+local SET_KINDS = { keys = true, values = true, columns = true }
+
+-- S = { kinds = set, min_size, min_rows, depth }
+local function string_sets(S, node, val, path, out, depth)
+    if depth > S.depth or type(val) ~= 'table' then return end
     local keys, strs, nk, ns = {}, {}, 0, 0
     for k, v in pairs(val) do
         if type(k) == 'string' then
@@ -1166,10 +1217,10 @@ local function string_sets(node, val, path, out, depth)
         end
     end
     local label = node.name .. path
-    if nk >= 3 then
+    if S.kinds.keys and nk >= S.min_size then
         out[#out + 1] = { label = label .. ' (keys)', set = keys, node = node }
     end
-    if ns >= 3 then
+    if S.kinds.values and ns >= S.min_size then
         out[#out + 1] = { label = label .. ' (values)', set = strs, node = node }
     end
     -- columns: a LIST of tables sharing a field yields that field's value set
@@ -1191,11 +1242,11 @@ local function string_sets(node, val, path, out, depth)
             end
         end
     end
-    if nlist >= 3 then
+    if S.kinds.columns and nlist >= S.min_rows then
         for f, set in pairs(cols) do
             local n = 0
             for _ in pairs(set) do n = n + 1 end
-            if n >= 3 then
+            if n >= S.min_size then
                 out[#out + 1] = { label = ('%s%s[].%s'):format(node.name, path, f),
                     set = set, node = node }
             end
@@ -1203,28 +1254,34 @@ local function string_sets(node, val, path, out, depth)
     end
     for k, v in pairs(val) do
         if type(v) == 'table' and type(k) == 'string' then
-            string_sets(node, v, path .. '.' .. k, out, depth + 1)
+            string_sets(S, node, v, path .. '.' .. k, out, depth + 1)
         end
     end
 end
 
---- Divergent mirrors between literal data tables, clustered into
+--- Evaluate a declared MIRROR pattern (PATTERNS.mirror): divergent mirrors between literal data tables, clustered into
 --- vocabulary FAMILIES (N tables sharing one vocabulary is one finding,
 --- not N² pairs). Candidate pairs come from an inverted index — only
 --- sets that actually share a member are compared, so scale costs what
 --- the sharing costs, not |sets|². Returns
 --- { {members = {label...}, core = n, extras = {label -> {strings}},
 ---    node}, ... }, note?
-function M.mirrors(data, opts)
-    local min_shared = opts and opts.min_shared or 4
+function M.match_mirrors(P, data, opts)
+    local po = P.opts or {}
+    local min_shared = po.min_shared and opts and opts.min_shared or P.pair.shared
+    local S = { kinds = {}, min_size = P.sets.min_size, min_rows = P.sets.min_rows, depth = P.literal.depth }
+    for _, k in ipairs(P.sets.kinds) do
+        if not SET_KINDS[k] then error('greenspun pattern: unknown set kind ' .. tostring(k)) end
+        S.kinds[k] = true
+    end
     local sets = {}
     for _, n in ipairs(data.nodes) do
-        if n.kind == 'var' and type(n.data) == 'table' then
-            string_sets(n, n.data, '', sets, 0)
+        if n.kind == P.literal.node_kind and type(n.data) == 'table' then
+            string_sets(S, n, n.data, '', sets, 0)
         end
     end
     -- inverted index: member -> set indices. Ubiquitous members (a string
-    -- in more than 25 vocabularies) are stopwords — stated, not silent.
+    -- in more than index.stopword vocabularies) are stopwords — stated, not silent.
     local index, stop = {}, 0
     for i, sd in ipairs(sets) do
         for k in pairs(sd.set) do
@@ -1234,7 +1291,7 @@ function M.mirrors(data, opts)
     end
     local shared_count = {}
     for k, list in pairs(index) do
-        if #list > 25 then
+        if #list > P.index.stopword then
             stop = stop + 1
         elseif #list > 1 then
             for x = 1, #list do
@@ -1258,12 +1315,12 @@ function M.mirrors(data, opts)
             local i, j = key:match('^(%d+)\31(%d+)$')
             i, j = tonumber(i), tonumber(j)
             local a, b = sets[i], sets[j]
-            if a.node.id ~= b.node.id then
+            if not P.pair.distinct_nodes or a.node.id ~= b.node.id then
                 local na, nb = 0, 0
                 for _ in pairs(a.set) do na = na + 1 end
                 for _ in pairs(b.set) do nb = nb + 1 end
-                if inter / math.min(na, nb) >= 0.6
-                    and (na > inter or nb > inter) then
+                if inter / math.min(na, nb) >= P.pair.ratio
+                    and (not P.pair.diverge or na > inter or nb > inter) then
                     parent[find(i)] = find(j)
                     qualified = true
                 end
@@ -1282,7 +1339,7 @@ function M.mirrors(data, opts)
     end
     local out = {}
     for _, members in pairs(families) do
-        if #members >= 2 then
+        if #members >= P.family.min_members then
             -- (by what each member IS — file, line, label — never by its index: the index follows `pairs` over a
             -- var's data, and two runs over one tree listed REFUSAL_RANK.cpp / .java in either order, CART-1561)
             table.sort(members, function (a, b)
@@ -1335,6 +1392,9 @@ function M.mirrors(data, opts)
     return out, stop > 0
         and ('%d ubiquitous member string(s) skipped'):format(stop) or nil
 end
+
+--- Divergent vocabulary mirrors (the declared mirror pattern).
+function M.mirrors(data, opts) return M.match_mirrors(M.PATTERNS.mirror, data, opts) end
 
 --- Clone candidates: functions whose data-flow SHAPE and callee set are
 --- identical (names normalized away). Exact-shape only — near-misses are

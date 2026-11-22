@@ -334,3 +334,151 @@ test('greenspun pattern: the registry key shape `name` keeps prose keys out (tes
     eq(false, g.KEY_SHAPES.name('handles multibyte characters in a macro'))
     eq(true, g.KEY_SHAPES.name('on_tick'))
 end)
+
+-- ── slice 3: verb_pair (verb groups paired by NAME morphology, confirmed by shared keys) and mirror (string sets read
+-- off var literals, paired by overlap, clustered into families). Synthetic calls and nodes again.
+local function bare(callee) return { callee = callee, args = {}, argv = {}, file = 'a.php', line = 1, method = false } end
+local function pair_data()
+    local calls = {}
+    local function add(verb, keys) for _, k in ipairs(keys) do calls[#calls + 1] = k and call(verb, k) or bare(verb) end end
+    add('addFoo', { 'a', 'b', 'c' });  add('removeFoo', { 'a', 'b' })  -- camel form, 2 shared keys
+    add('open', { 'x', 'y' });         add('close', { 'x' })           -- exact form
+    add('start_job', { 'j1', 'j2' });  add('stop_job', { 'j1' })       -- snake form
+    add('create_x', { 'c1', 'c2' });   add('destroy_x', { 'zz' })      -- both literal, nothing shared: refused
+    add('push', { 'p1', 'p2' });       add('pop', { false, false })    -- release side has no literal: a pair, no key
+    add('begin', { 'b1', 'b2' });      add('end', { 'b1', false, false }) -- release literal at 1 of 3 sites
+    add('safe', { 's1', 's2' });       add('unsafe', { 's1' })         -- weak (un-), shares a key: a pair
+    add('mount', { 'm1', 'm2' });      add('unmount', { false })       -- weak, nothing shared: refused
+    return { nodes = {}, calls = calls, root = '/x' }
+end
+local function prows(rows)
+    local s = {}
+    for _, r in ipairs(rows) do
+        s[#s + 1] = ('%s>%s:%s/%s/%s'):format(r.acquire.verb, r.release.verb, r.acquire.key,
+            r.release.key or '-', r.shared or '-')
+    end
+    table.sort(s)
+    return table.concat(s, ' ')
+end
+local PAIRS_ALL = 'addFoo>removeFoo:1/1/2 begin>end:1/-/- open>close:1/1/1 push>pop:1/-/- safe>unsafe:1/1/1 start_job>stop_job:1/1/1'
+
+test('greenspun pattern: verb_pairs() IS match_pairs(PATTERNS.verb_pair) (CART-0727)', function ()
+    local d = pair_data()
+    eq(PAIRS_ALL, prows(g.verb_pairs(d)))
+    eq(prows(g.verb_pairs(d)), prows(g.match_pairs(g.PATTERNS.verb_pair, d)))
+    local sites = {}
+    for _, r in ipairs(g.verb_pairs(d)) do sites[r.acquire.verb] = r.sites end
+    eq(5, sites.addFoo, 'sites = both sides')
+end)
+
+test('greenspun pattern: each verb_pair group / role / partner field gates it (CART-0727)', function ()
+    local d = pair_data()
+    local function run(path, value, opts) return prows(g.match_pairs(moved_in('verb_pair', path, value), d, opts)) end
+    eq('addFoo>removeFoo:1/1/2', run({ 'group', 'min_sites' }, 3), 'group.min_sites: only addFoo has 3 sites')
+    eq('addFoo>removeFoo:1/1/2', prows(g.verb_pairs(d, { min_sites = 3 })), 'opts.min_sites')
+    eq(PAIRS_ALL, run({ 'opts' }, {}, { min_sites = 3 }), 'opts not declared: ignored')
+    eq('', run({ 'roles', 'key', 'coverage' }, 1.01), 'roles.key.coverage: no acquire key')
+    eq('addFoo>removeFoo:1/1/2 begin>end:1/1/1 open>close:1/1/1 push>pop:1/-/- safe>unsafe:1/1/1 start_job>stop_job:1/1/1',
+        run({ 'roles', 'key', 'coverage' }, 0.3),
+        'roles.key.coverage on the release side too: end carries b1 at 1 of 3 sites')
+    eq('addFoo>removeFoo:1/1/2 begin>end:1/-/- open>close:1/1/1 push>pop:1/-/- start_job>stop_job:1/1/1',
+        run({ 'partner', 'weak' }, { 'de' }), 'partner.weak: un- is a prefix')
+    eq('safe>unsafe:1/1/1', run({ 'partner', 'pairs' }, {}), 'partner.pairs: only the weak morphology is left')
+    eq('begin>end:1/-/- open>close:1/1/1 push>pop:1/-/- safe>unsafe:1/1/1', run({ 'partner', 'forms' }, { 'exact' }), 'forms: exact')
+    eq('safe>unsafe:1/1/1 start_job>stop_job:1/1/1', run({ 'partner', 'forms' }, { 'snake' }), 'forms: snake')
+    eq('addFoo>removeFoo:1/1/2 safe>unsafe:1/1/1', run({ 'partner', 'forms' }, { 'camel' }), 'forms: camel')
+    local okf, ef = pcall(g.match_pairs, moved_in('verb_pair', { 'partner', 'forms' }, { 'kebab' }), d)
+    ok(not okf and tostring(ef):find('unknown partner form kebab', 1, true), tostring(ef))
+end)
+
+test('greenspun pattern: each verb_pair pair field gates it (CART-0727)', function ()
+    local d = pair_data()
+    local function run(path, value) return prows(g.match_pairs(moved_in('verb_pair', path, value), d)) end
+    eq('addFoo>removeFoo:1/1/2 begin>end:1/-/- push>pop:1/-/-', run({ 'pair', 'shared' }, 2),
+        'pair.shared = 2: one shared key is no release key, so open / start_job / safe are disjoint')
+    eq('addFoo>removeFoo:1/1/2 begin>end:1/-/- create_x>destroy_x:1/-/- open>close:1/1/1 push>pop:1/-/- safe>unsafe:1/1/1 start_job>stop_job:1/1/1',
+        run({ 'pair', 'refuse_disjoint' }, false), 'pair.refuse_disjoint = false: create_x / destroy_x share nothing and still pair')
+    eq('addFoo>removeFoo:1/1/2 begin>end:1/-/- mount>unmount:1/-/- open>close:1/1/1 push>pop:1/-/- safe>unsafe:1/1/1 start_job>stop_job:1/1/1',
+        run({ 'pair', 'weak_needs_shared' }, false), 'pair.weak_needs_shared = false: mount / unmount pair without a shared key')
+end)
+
+local function mirror_data()
+    local function var(id, line, data)
+        return { id = id, name = id, kind = 'var', file = 'a.lua', data = data,
+            range = { start = { line = line, char = 0 }, ['end'] = { line = line, char = 9 } } }
+    end
+    local function rows(...) local t = {} for i, v in ipairs({ ... }) do t[i] = { name = v } end return t end
+    -- two sets of each kind (one set alone never forms a family), each = alpha..delta + one extra of its own
+    return { calls = {}, nodes = {
+        var('A', 1, { 'alpha', 'beta', 'gamma', 'delta', 'eps' }),                          -- values
+        var('A2', 2, { 'alpha', 'beta', 'gamma', 'delta', 'eps2' }),
+        var('B', 3, { alpha = 1, beta = 1, gamma = 1, delta = 1, zeta = 1 }),                -- keys
+        var('B2', 4, { alpha = 1, beta = 1, gamma = 1, delta = 1, zeta2 = 1 }),
+        var('C', 5, { inner = { 'alpha', 'beta', 'gamma', 'delta', 'omega' } }),             -- values one level down
+        var('D', 6, rows('alpha', 'beta', 'gamma', 'delta', 'kappa')),                       -- a column of 5 rows
+        var('D2', 7, rows('alpha', 'beta', 'gamma', 'delta', 'kappa2')),
+        var('F', 8, { 'p1', 'p2', 'p3', 'p4' }), var('G', 9, { 'p1', 'p2', 'p3', 'p4' }),   -- identical: nothing diverges
+        var('H', 10, { k1 = { 'q1', 'q2', 'q3', 'q4', 'q5' }, k2 = { 'q1', 'q2', 'q3', 'q4', 'q6' } }), -- one var, two sets
+    } }
+end
+local function fams(m)
+    local s = {}
+    for _, f in ipairs(m) do s[#s + 1] = table.concat(f.members, '|') .. ':' .. f.core end
+    return table.concat(s, ' ')
+end
+local MIRROR = 'A (values)|A2 (values)|B (keys)|B2 (keys)|C.inner (values)|D[].name|D2[].name:4'
+local function mirror_with(fields) -- several fields moved at once: { { path, value }, ... }
+    local P = vim.deepcopy(g.PATTERNS.mirror)
+    for _, f in ipairs(fields) do
+        local t = P
+        for i = 1, #f[1] - 1 do t = t[f[1][i]] end
+        t[f[1][#f[1]]] = f[2]
+    end
+    return P
+end
+
+test('greenspun pattern: mirrors() IS match_mirrors(PATTERNS.mirror) (CART-0727)', function ()
+    local d = mirror_data()
+    local m = g.mirrors(d)
+    eq(MIRROR, fams(m))
+    eq(vim.inspect(m), vim.inspect(g.match_mirrors(g.PATTERNS.mirror, d)))
+    eq({ 'eps' }, m[1].extras[1], 'each member\'s divergence from the core')
+end)
+
+test('greenspun pattern: each mirror literal / sets / index field gates it (CART-0727)', function ()
+    local d = mirror_data()
+    local function run(path, value, opts) return fams((g.match_mirrors(moved_in('mirror', path, value), d, opts))) end
+    eq('', run({ 'literal', 'node_kind' }, 'const'), 'literal.node_kind')
+    eq('A (values)|A2 (values)|B (keys)|B2 (keys)|D[].name|D2[].name:4', run({ 'literal', 'depth' }, 0),
+        'literal.depth = 0: C.inner is one level down')
+    eq('A (values)|A2 (values)|B (keys)|B2 (keys)|C.inner (values):4', run({ 'sets', 'kinds' }, { 'keys', 'values' }), 'sets.kinds: no columns')
+    eq('B (keys)|B2 (keys)|D[].name|D2[].name:4', run({ 'sets', 'kinds' }, { 'keys', 'columns' }), 'sets.kinds: no values')
+    eq('A (values)|A2 (values)|C.inner (values)|D[].name|D2[].name:4', run({ 'sets', 'kinds' }, { 'values', 'columns' }), 'sets.kinds: no keys')
+    eq('A (values)|A2 (values)|B (keys)|B2 (keys)|C.inner (values):4', run({ 'sets', 'min_rows' }, 6), 'sets.min_rows: D lists 5 tables')
+    -- sets.min_size, one kind at a time (every set has 5 members)
+    for kind, live in pairs({ keys = 'B (keys)|B2 (keys):4', values = 'A (values)|A2 (values)|C.inner (values):4',
+            columns = 'D[].name|D2[].name:4' }) do
+        eq(live, fams((g.match_mirrors(mirror_with({ { { 'sets', 'kinds' }, { kind } } }), d))), kind .. ' alone')
+        eq('', fams((g.match_mirrors(mirror_with({ { { 'sets', 'kinds' }, { kind } }, { { 'sets', 'min_size' }, 6 } }), d))),
+            'sets.min_size = 6 gates ' .. kind)
+    end
+    local m, note = g.match_mirrors(moved_in('mirror', { 'index', 'stopword' }, 3), d)
+    eq('', fams(m), 'index.stopword = 3: alpha..delta sit in 7 sets')
+    eq('4 ubiquitous member string(s) skipped', note)
+    local okk, ek = pcall(g.match_mirrors, moved_in('mirror', { 'sets', 'kinds' }, { 'rows' }), d)
+    ok(not okk and tostring(ek):find('unknown set kind rows', 1, true), tostring(ek))
+end)
+
+test('greenspun pattern: each mirror pair / family field gates it (CART-0727)', function ()
+    local d = mirror_data()
+    local function run(path, value, opts) return fams((g.match_mirrors(moved_in('mirror', path, value), d, opts))) end
+    eq('', run({ 'pair', 'shared' }, 5), 'pair.shared: the sets share 4')
+    eq('', fams((g.mirrors(d, { min_shared = 5 }))), 'opts.min_shared')
+    eq(MIRROR, run({ 'opts' }, {}, { min_shared = 5 }), 'opts not declared: ignored')
+    eq('', run({ 'pair', 'ratio' }, 0.81), 'pair.ratio: 4 of 5 is 0.8')
+    eq(MIRROR .. ' F (values)|G (values):4', run({ 'pair', 'diverge' }, false), 'pair.diverge = false: identical sets mirror')
+    eq(MIRROR .. ' H.k1 (values)|H.k2 (values):4', run({ 'pair', 'distinct_nodes' }, false),
+        'pair.distinct_nodes = false: two sets of one var mirror')
+    eq('', run({ 'family', 'min_members' }, 8), 'family.min_members: the family has 7')
+    eq(MIRROR, run({ 'family', 'min_members' }, 7))
+end)
