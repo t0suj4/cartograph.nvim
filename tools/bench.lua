@@ -324,6 +324,38 @@ function M.extract_parallel(name_or_root, opts)
     return data, stats
 end
 
+--- ★ A WALL-CLOCK LIMIT A BUSY LUA LOOP CANNOT IGNORE (CART-2248). The openfirmware gate spun for 9 h: the cgroup
+--- cap bounds memory, not time; nvim handles SIGTERM in its event loop, which a spinning Lua call never returns to, so
+--- `timeout` (SIGTERM) and `kill <pid>` left it running; and a vim.uv timer cannot fire inside that loop either. A
+--- count hook would (debug.sethook) but forces LuaJIT out of its traces and changes every gate's timing. So the limit
+--- lives OUTSIDE the process: a detached `timeout <secs> tail --pid=<this nvim>` that, only when the limit expires
+--- (status 124) with this process still alive, says why on stderr and KILLs it. If the process ends first, tail ends
+--- and nothing is killed. -> a function that disarms it (kills the watchdog's process group). secs <= 0 / nil: no-op.
+function M.watchdog(secs, label)
+    local uv = vim.uv or vim.loop
+    secs = tonumber(secs)
+    if not secs or secs <= 0 then return function () end end
+    secs = math.ceil(secs)
+    local pid = uv.os_getpid()
+    -- (the process's START TIME, from /proc, is read when armed and again before the kill: GNU tail polls --pid only
+    -- every -s seconds, so the limit can expire just AFTER the process ended, and a kill then would claim a finished
+    -- process and could hit a reused pid — the first cut did claim one, on a 1.2 s jquery gate under --timeout 1)
+    local script = ([[P=%d
+st() { sed 's/.*) //' /proc/$P/stat 2>/dev/null | cut -d' ' -f20; }
+S=$(st)
+timeout %d tail --pid=$P -s 0.2 -f /dev/null >/dev/null 2>&1
+[ $? -eq 124 ] || exit 0
+kill -0 $P 2>/dev/null || exit 0
+[ "$(st)" = "$S" ] || exit 0
+echo "%s: wall-clock budget of %ds exceeded - KILL pid $P (a busy Lua loop ignores SIGTERM, CART-2248)" >&2
+kill -9 $P]]):format(pid, secs, label or 'watchdog', secs)
+    local h, wpid
+    h, wpid = uv.spawn('sh', { args = { '-c', script }, stdio = { nil, 1, 2 }, detached = true },
+        function () if h and not h:is_closing() then h:close() end end)
+    if not h then return function () end end
+    return function () pcall(uv.kill, -wpid, 'sigkill') end
+end
+
 function M.fmt(stats)
     local peak = stats.peak
         and ((' peak %.2f GB%s'):format(stats.peak / 1e9,

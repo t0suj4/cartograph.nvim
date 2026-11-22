@@ -106,7 +106,7 @@ Every verb here PROPOSES: it writes nothing and returns a plan handle for the ne
 | How many call sites landed on each resolution rung, for one function or the graph? | MCP `ladder` |
 | The graph's epistemic state as counts: edges by tier, calls by disposition, refusals by rule | MCP `census` |
 | Do all corpora still produce their pinned counts / the saved graph, and do the oracles agree? | `tools/matrix.lua [<corpus>...] [--cols counts,struct,dfpar,fold,silent,cache,par] [--save] [--jobs N]` |
-| One corpus against its pin and baseline | `tools/gate.lua <corpus> [--save]` |
+| One corpus against its pin and baseline | `tools/gate.lua <corpus> [--save] [--timeout N]` — a wall-clock budget (default the corpus' `gate_timeout_s`, else 3600 s; the quick gate 600 s) enforced from OUTSIDE by `bench.watchdog`, since a spinning extract ignores SIGTERM: past it the gate is KILLED (exit 137) and says so on stderr (CART-2248) |
 | Are the QUICK pinned gates still at their pins (the pre-commit step)? Which corpora are quick? | `tools/quickgate.lua [--list]`: every pinned corpus of at most 1 MB of source, counts against its pin; a known-red one (corpora.lua `red = { refs, nodes, ticket }`) against the counts it is known to show (CART-2240) |
 | WHAT KIND of node moved vs the baseline (a grammar upgrade reading locals as functions shows as `+ function bare`) | `tools/gate.lua <corpus> --kinds` (graphdiff.by_kind) |
 | Did the DF distribution move? (a derived projection counts/struct never compare) | `tools/matrix.lua <corpus> --cols dfshape` — vs the distribution the baseline recorded at `--save` |
