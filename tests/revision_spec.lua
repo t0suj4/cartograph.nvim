@@ -160,3 +160,21 @@ test('revision: graph_info counts the files edited on disk since the graph read 
     eq(1, after.evidence.stale); eq({ 'm.lua' }, after.evidence.examples)
     vim.fn.delete(root, 'rf')
 end)
+
+test('revision: the drift memo expires by the wall clock, not the loop\'s cached time — a host that blocks on stdin never runs the loop (CART-2257)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local root = repo()
+    open(root)
+    local t0 = vim.uv.now()
+    agent.answer(store, 'node_find', { query = 'M.f' }) -- the memo holds "not moved"
+    write(root .. '/n.lua', 'return 1\n')
+    git(root, 'add', 'n.lua'); git(root, 'commit', '-qm', 'two')
+    vim.uv.update_time()
+    local ttl = agent.DRIFT_TTL_MS
+    agent.DRIFT_TTL_MS = (vim.uv.now() - t0) + 100 -- still fresh by the loop's clock …
+    vim.uv.sleep(2 * agent.DRIFT_TTL_MS)            -- … then a blocking wait past it, as mcpserve's stdin read is
+    local a = agent.answer(store, 'node_find', { query = 'M.f' })
+    agent.DRIFT_TTL_MS = ttl
+    eq(true, a.graph.drift.moved, 'the memo is past its TTL: the commit shows')
+    vim.fn.delete(root, 'rf')
+end)

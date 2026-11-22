@@ -508,7 +508,9 @@ function M.drift(store)
     local d = store.data
     local rev = d and d.revision
     if type(rev) ~= 'table' then return nil end
-    local m, now = store._drift_memo, vim.uv.now()
+    -- (hrtime, not uv.now: uv.now is the loop's CACHED time, and mcpserve's serve loop blocks on stdin without running
+    -- the loop, so between requests it never moved and the memo served `behind 0` to a host 121 commits behind, CART-2257)
+    local m, now = store._drift_memo, vim.uv.hrtime() / 1e6
     if m and m.root == d.root and m.rev == rev and now - m.t < M.DRIFT_TTL_MS then return m.v end
     local v = require('cartograph.provenance').drift(d.root, rev)
     if v then
