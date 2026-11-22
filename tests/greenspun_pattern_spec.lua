@@ -229,7 +229,6 @@ local function factory_data()
     for i = 1, 35 do calls[#calls + 1] = call('helper', 'help/k' .. i) end
     for i = 1, 38 do calls[#calls + 1] = call('resolvedGet', 'res/k' .. i, { to = 'some::def' }) end -- resolved: not a factory
     for i = 1, 37 do calls[#calls + 1] = call('sqlish', 'a=b' .. i) end -- name-like, but an operator: no path
-    -- (distinct site counts: factories() orders by sites alone, so a tie comes out in hash order — CART-2254)
     return { nodes = {}, calls = calls, root = '/x' }
 end
 local function fverbs(rows) local v = {} for _, r in ipairs(rows) do v[#v + 1] = r.verb end return table.concat(v, ',') end
@@ -481,4 +480,13 @@ test('greenspun pattern: each mirror pair / family field gates it (CART-0727)', 
         'pair.distinct_nodes = false: two sets of one var mirror')
     eq('', run({ 'family', 'min_members' }, 8), 'family.min_members: the family has 7')
     eq(MIRROR, run({ 'family', 'min_members' }, 7))
+end)
+
+test('greenspun: factories with equal site counts come out by verb, not in hash order (CART-2254)', function ()
+    local calls, verbs = {}, { 'hFac', 'cFac', 'aFac', 'gFac', 'eFac', 'bFac', 'fFac', 'dFac' }
+    for _, v in ipairs(verbs) do
+        for i = 1, 30 do calls[#calls + 1] = call(v, v .. '/key' .. i) end
+    end
+    -- (eight tied rows: pairs order and an unstable sort leave them alphabetical by chance once in 8! = 40320 runs)
+    eq('aFac,bFac,cFac,dFac,eFac,fFac,gFac,hFac', fverbs(g.factories({ nodes = {}, calls = calls, root = '/x' })))
 end)

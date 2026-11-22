@@ -267,7 +267,7 @@ local PAIR_PREFIXES = {
 --   report   which findings the lint reports: linked ones with >= `linked_keys` keys, unlinked ones with >=
 --            `unlinked_sites` sites and >= `unlinked_keys` keys (micro-registries still LINK)
 --   emit     'bindings' (pair + report: xlang bindings and registry findings) or 'rows' (one summary row per export
---            verb: verb, sites, keys, example — sorted by sites, most first)
+--            verb: verb, sites, keys, example — sorted by sites, most first, ties by verb)
 --   opts     the caller options the pattern accepts: min_sites -> group.min_sites, min_keys -> export.distinct_keys
 --   group.unresolved   only calls that resolved to no def (a factory's target is data, not a function)
 -- Two smaller families sit beside it: a single CALL predicate (PATTERNS.eval, match_calls) and a LITERAL walk over a
@@ -479,7 +479,11 @@ function M.match_pattern(P, data, opts)
             local ex = exports[verb]
             out[#out + 1] = { verb = verb, sites = ex.sites, keys = ex.nkeys, example = first_key(ex.keys) }
         end
-        table.sort(out, function (a, b) return a.sites > b.sites end)
+        -- (ties by verb: rows arrive in pairs order, which LuaJIT's per-process hash seed reorders, CART-2254)
+        table.sort(out, function (a, b)
+            if a.sites ~= b.sites then return a.sites > b.sites end
+            return a.verb < b.verb
+        end)
         return out
     elseif P.emit ~= 'bindings' then
         error('greenspun pattern: emit ' .. tostring(P.emit) .. ' is not in the vocabulary')
