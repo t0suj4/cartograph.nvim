@@ -399,10 +399,14 @@ M.EXPECTED = {
     -- (re-pinned 2026-11-04: STALE ON STOCK — 1379 -> 1364, nine classes moved since August, none by CART-0404's
     -- expr change, which reads cpp identically before and after; the bash-shaped classes are gone from this corpus)
     -- (CART-0433, 2026-11-04: a compound target is read on both sides — 1364 -> 1361, every move a fall)
-    cpp = { total = 1361, ['missing:preproc_def'] = 855, ['missing:declaration'] = 469,
-        ['missing:preproc_function_def'] = 22, ['binder:if_statement'] = 6, ['binder:compound_statement'] = 3,
-        ['binder:for_statement'] = 1, ['missing:expression_statement'] = 2, ['binder:declaration'] = 1,
-        ['binder:pipeline'] = 1, ['missing:if_statement'] = 1 },
+    -- recalib 2026-11-22 (CART-2262, bisected): 1361 -> 1367, missing:preproc_def 855 -> 861 only, and it is POPULATION:
+    -- +4 at 817962b3 (CART-2220: src/OUNITAT.cpp no longer tears) and +2 at b8aa614c (CART-2222 part 2: src/OUNITA.cpp),
+    -- counted per file with --file before and after each — the newly parsed code brings #define bodies, which the IR
+    -- does not model (the class's existing 855).
+    cpp = { total = 1367, ['missing:preproc_def'] = 861, ['missing:declaration'] = 469, ['binder:if_statement'] = 6,
+        ['missing:preproc_function_def'] = 22, ['binder:compound_statement'] = 3, ['missing:expression_statement'] = 2,
+        ['binder:declaration'] = 1, ['binder:for_statement'] = 1, ['binder:pipeline'] = 1,
+        ['missing:if_statement'] = 1 },
     -- ★ pinned from the FINAL state, not a mid-arc reading: my first attempt wrote 41,
     -- measured after the reference-declarator fix and BEFORE the modifier one, and the pin
     -- went red on its own next run. `binder:declaration` reaches 0 here — cppmodern is C++
@@ -475,22 +479,20 @@ M.EXPECTED = {
     -- GENERATED files, so these classes are weighted by a code generator's idiom, not by
     -- odin's. `missing:assignment_statement` 6490 is the same wound as CART-0304 (odin
     -- harvested 0 of 23178 assignments) seen from the census side.
-    odin = { total = 16585, ['missing:assignment_statement'] = 6490,
-        ['missing:member_expression'] = 3783, ['missing:switch_case'] = 3553,
-        ['missing:call_expression'] = 668, ['missing:return_statement'] = 522,
-        ['missing:if_statement'] = 517, ['missing:defer_statement'] = 221,
-        ['missing:switch_statement'] = 186, ['missing:block'] = 134,
-        ['missing:when_statement'] = 120, ['both:switch_statement'] = 83,
-        ['extra:switch_statement'] = 76, ['missing:for_statement'] = 54,
-        ['missing:or_return_expression'] = 47, ['missing:label_statement'] = 33,
-        ['missing:update_statement'] = 30, ['missing:struct_declaration'] = 22,
-        ['binder:expression_statement'] = 16, ['missing:else_if_clause'] = 7,
-        ['missing:const_declaration'] = 6, ['missing:binary_expression'] = 3,
-        ['missing:case_statement'] = 2, ['missing:or_break_expression'] = 2,
-        ['missing:variable_assignment'] = 2, ['missing:variable_declaration'] = 2,
-        ['binder:for_statement'] = 1, ['both:else_if_clause'] = 1,
-        ['missing:case_item'] = 1, ['missing:declaration_command'] = 1,
-        ['missing:range_expression'] = 1, ['missing:var_declaration'] = 1 },
+    -- recalib 2026-11-22 (CART-2262, bisected): 16585 -> 26471. The rise is ONE commit, 44fd4d3a (CART-0630, cache v164:
+    -- odin attributes hid a fifth of the standard library): census subjects 32316 -> 41201 functions, files parsed
+    -- 834 -> 1055 — the newly visible procs carry the corpus's existing classes (the parent reads exactly 16585, 44fd4d3a
+    -- 26496). Every move since is a fall: binder:expression_statement 16 -> 0 (CART-0433), the corpus's few bash files'
+    -- classes gone (CART-0665), missing:assignment_statement -1.
+    odin = { total = 26471, ['missing:assignment_statement'] = 10261, ['missing:switch_case'] = 6787,
+        ['missing:member_expression'] = 5056, ['missing:return_statement'] = 1255, ['missing:if_statement'] = 816,
+        ['missing:call_expression'] = 689, ['missing:switch_statement'] = 315, ['missing:defer_statement'] = 296,
+        ['missing:when_statement'] = 208, ['missing:block'] = 156, ['both:switch_statement'] = 155,
+        ['extra:switch_statement'] = 142, ['missing:for_statement'] = 81, ['missing:label_statement'] = 74,
+        ['missing:update_statement'] = 72, ['missing:or_return_expression'] = 48, ['missing:struct_declaration'] = 28,
+        ['missing:else_if_clause'] = 10, ['missing:const_declaration'] = 9, ['binder:else_if_clause'] = 4,
+        ['missing:binary_expression'] = 3, ['missing:or_break_expression'] = 2, ['binder:for_statement'] = 1,
+        ['both:else_if_clause'] = 1, ['missing:range_expression'] = 1, ['missing:var_declaration'] = 1 },
     -- recalib 2026-11-22 (CART-1895, every move bisected): 857 -> 406. binder:expression_statement 437 -> 5 at c0f09283
     -- (CART-0433: `$i += 1` defs and reads its target); extra:expression_statement 0 -> 11 at e9316704 (CART-0947 made the
     -- inclusion KEYWORD a callee and the read walkers counted it) and back to 0 by marking it `kw` (CART-1895); the rest
