@@ -12,6 +12,9 @@ Breaking or client-visible changes to cartograph's surfaces. Internal changes ar
   put the target there: config.pins, the hedge's rule, or the resolution stage) and `reasons`, the list of
   { kind, rule, … } records the rest is read from. Existing fields (`status`, `hedge`, `prov`, refusal fields) keep
   their meaning.
+- A call that leaves the tree (`require`, `ipairs`, `math.floor`: the record's external disposition) is `status =
+  external` with its reason as `rule` (no-def / stdlib / typed-receiver / std-alias), origin derived (supplied for the
+  unique-owner guess), and no `frontier-is-the-answer` note; it had read as a frontier, "nothing was concluded".
 
 ## 2026-11-17 — PHP: a require wrapper is recognised by its body, not its name (graph; cache v336)
 

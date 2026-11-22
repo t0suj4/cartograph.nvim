@@ -90,3 +90,27 @@ test('tier.site: what the RECORD says decides before the edge\'s strongest flag 
     eq({ 'matched', 'site' }, { tier.site({}, 'declared') })
     eq({ 'xlang', 'edge' }, { tier.site({}, 'xlang') }, 'otherwise the edge stands, and says so')
 end)
+
+test('why: a call that leaves the tree is EXTERNAL with its reason, not a frontier (CART-2270)', function ()
+    local store = graph()
+    local lsp = require 'cartograph.lsp'
+    local e = lsp.why_call(store, { callee = 'print', ext = { disp = 'external', why = 'no-def' } })
+    eq({ 'external', 'derived', 'no-def' }, { e.status, e.origin, e.rule })
+    eq({ { kind = 'external', rule = 'no-def' } }, e.reasons)
+    local g = lsp.why_call(store, { callee = 'getAttribute', ext = { disp = 'external', why = 'stdlib', inferred = true } })
+    eq({ 'external', 'supplied', 'stdlib' }, { g.status, g.origin, g.rule }, 'a unique-owner guess is a rule\'s choice')
+    local u = lsp.why_call(store, { callee = 'f', ext = { disp = 'frontier', why = 'unread-file' } })
+    eq({ 'frontier', 'unknown', 'unread-file' }, { u.status, u.origin, u.rule })
+    -- and through the agent, on a real extraction: `print` and `require` were "nothing was concluded"
+    local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
+    local fd = assert(io.open(root .. '/b.lua', 'w')); fd:write('local function f()\n  print(require("x"))\nend\nreturn f\n'); fd:close()
+    local st2 = require 'cartograph.store'
+    st2.ingest(ts.extract(root))
+    vim.fn.delete(root, 'rf')
+    local r = A.answer(st2, 'why', { file = 'b.lua', line = 2 })
+    local got, notes = {}, {}
+    for _, row in ipairs(r.result) do if row.kind == 'call' then got[#got + 1] = row.callee .. ':' .. row.status .. ':' .. row.origin end end
+    for _, n in ipairs(r.notes or {}) do notes[#notes + 1] = n.kind end
+    eq({ 'print:external:derived', 'require:external:derived' }, got)
+    eq({ 'line-mode' }, notes, 'no frontier-is-the-answer note for an external call')
+end)

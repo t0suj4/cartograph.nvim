@@ -1707,6 +1707,7 @@ local function v_why(store, args)
             r.col = require('cartograph.pos').col(require('cartograph.pos').of_range(c.at), 'AGENT', line_text(store, file, line))
             rows[#rows + 1] = r
             if r.status == 'resolved' or r.status == 'hedged' then ts[#ts + 1] = r.tier
+            elseif r.status == 'external' then -- (a conclusion: the call leaves the tree, `rule` says why — CART-2270)
             elseif r.status == 'refused' then
                 notes[#notes + 1] = { kind = 'refusal-is-the-answer', premise = r.rule, col = r.col,
                     why = ('the call at col %s was REFUSED between %d candidate(s) — the answer is "a rule declined", NOT "it calls nothing"'):format(r.col, r.candidates or 0) }

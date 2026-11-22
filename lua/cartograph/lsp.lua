@@ -524,8 +524,19 @@ local function why_call(store, c)
             truncated = tsutil.truncated(c.refused) or nil,
             witness = c.refused.witness }
     end
-    return { kind = 'call', callee = callee, status = 'frontier', origin = 'unknown',
-        reasons = { { kind = 'frontier' } } }
+    -- ★ AN EXTERNAL SITE IS A CONCLUSION, NOT A FRONTIER (CART-2270, found scoring row 12 on the self tree): `require`,
+    -- `ipairs`, `math.floor` carry ext = { disp = 'external', why = 'no-def' } — the resolver decided they leave the tree —
+    -- and this row had called all 97,711 of them "nothing was concluded". Derived (no def in the tree; a profile or an
+    -- explicit std alias names it), supplied where the disposition is itself a guess (`stdlib_uniq`: inferred). A
+    -- disposition of `frontier` (an unread file) stays a frontier, with its reason
+    local ext = c.ext
+    if ext and ext.disp == 'external' then
+        return { kind = 'call', callee = callee, status = 'external', rule = ext.why,
+            origin = ext.inferred and 'supplied' or 'derived',
+            reasons = { { kind = 'external', rule = ext.why, guess = ext.inferred or nil } } }
+    end
+    return { kind = 'call', callee = callee, status = 'frontier', origin = 'unknown', rule = ext and ext.why or nil,
+        reasons = { { kind = 'frontier', rule = ext and ext.why or nil } } }
 end
 M.why_call, M.node_at = why_call, node_at
 
