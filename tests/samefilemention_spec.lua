@@ -126,3 +126,26 @@ test('haskell: a function\'s visibility is its module header\'s export list (CAR
     for _, n in ipairs(d.nodes) do if n.kind == 'function' then got[n.name] = n.exported end end
     eq({ f = true, g = true, h = false, f2 = false, main = true, kk = true, e = true }, got)
 end)
+
+test('mention: a haskell module-qualified name is the module\'s, not this file\'s def of its name (CART-2265)', function ()
+    if not parser_available('haskell') then skip 'no haskell parser' end
+    -- (toList is defined in two files, so only the same-file fallback could reach N.hs's own; ghc base's NonEmpty.hs
+    -- `lift f = fromList . f . Foldable.toList` had linked to its own toList, Javascript.hs's I.getCPUTime to itself)
+    local d = extract({
+        ['F.hs'] = 'module F where\n\ntoList :: [a] -> [a]\ntoList x = x\n',
+        ['N.hs'] = 'module N where\n\nimport qualified F as Foldable\n\ntoList :: [a] -> [a]\ntoList x = x\n'
+            .. '\nlift :: ([a] -> [a]) -> [a] -> [a]\nlift f = id . f . Foldable.toList\n'
+            .. '\nown :: [a] -> [a]\nown = id . toList\n' })
+    eq({ 'N.hs::own@11>N.hs::toList@5@11' }, sites(d, 'N.hs::toList@'),
+        'the bare toList reaches this file\'s def; Foldable.toList in lift does not')
+end)
+
+test('mention: the haskell qualified-name bar is the same-file fallback\'s only — the corpus-unique index still answers (CART-2265)', function ()
+    if not parser_available('haskell') then skip 'no haskell parser' end
+    -- (ghc base's Data/List.hs `NubOrdSet.member` reaches NubOrdSet.hs's member, the one def of the name; a qualified name
+    -- as a MEMBER, not a scope path, had barred that too: 36 refs on ghc base)
+    local d = extract({
+        ['S.hs'] = 'module S where\n\nmember :: Int -> [Int] -> Bool\nmember x xs = elem x xs\n',
+        ['L.hs'] = 'module L where\n\nimport qualified S as Set\n\nhas :: Int -> [Int] -> Bool\nhas = Set.member\n' })
+    eq({ 'L.hs::has@5>S.hs::member@3@5' }, sites(d, 'S.hs::member@'), 'Set.member reaches S.hs\'s member')
+end)

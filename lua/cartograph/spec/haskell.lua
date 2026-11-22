@@ -32,6 +32,12 @@ return {
         body_field = nil, -- df comes from the custom hook below
         fn_types = { ['function'] = true, bind = true },
         mention_types = { variable = true },
+        -- ★ A MODULE-QUALIFIED NAME IS A SCOPE PATH (CART-2265): `I.getCPUTime` names the imported module's def, and the
+        -- same-file fallback (CART-2144) had linked it to this file's own getCPUTime — a self-edge in
+        -- System/CPUTime/Javascript.hs. As a path the read stays eligible for the corpus-unique index; only the
+        -- this-file's-own lookup is barred
+        member_positions = { qualified = 'id' },
+        scope_paths = { qualified = true },
         -- (a TYPE SIGNATURE's name declares the function, it references nothing: `double :: Int -> Int` had been read as a
         -- module-level registration of double, CART-2170 — the non-read mark the mention walk honours, CART-2164 / 2144)
         nonread_fields = { signature = 'name' },
