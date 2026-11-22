@@ -18,9 +18,10 @@ local contract = require 'cartograph.spec.contract'
 test('memberpos: the slot is registered, and absence is legal', function ()
     ok(contract.SLOTS['member_positions'], 'member_positions has a group')
     -- unlike call_positions, a language may genuinely have no member form:
-    -- bash/haskell/scheme have none, and ruby spells `o.prop` with the same
-    -- `call` node its call_positions already declares
-    for _, lang in ipairs({ 'bash', 'haskell', 'scheme', 'ruby' }) do
+    -- bash/scheme have none, and ruby spells `o.prop` with the same
+    -- `call` node its call_positions already declares (haskell's module-qualified
+    -- `M.f` is one since CART-2265: a scope path, so the same-file fallback skips it)
+    for _, lang in ipairs({ 'bash', 'scheme', 'ruby' }) do
         eq(nil, ts.spec[lang].member_positions)
     end
     ok(ts.spec.ruby.call_positions.call, 'ruby covers it as a call position')
