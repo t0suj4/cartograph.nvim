@@ -294,10 +294,10 @@ return {
         root = HOME .. '/git/testssl.sh',
         repo = 'https://github.com/testssl/testssl.sh',
         rev = 'deda4c762768',
-        expected = { refs = 942, nodes = 617 },
+        expected = { refs = 942, nodes = 617 }, -- recalib 2026-09-26 (v203 NVIM 0.12 GRAMMARS + PARSE VIEWS, CART-1092): nodes -1 = testssl.sh:845 get_last_char: the 0.12 tree-sitter-bash errors on `${1:~0}` and torn_by_node drops that one function: a LOSS (TSGAP-0015). Prior: 942/618 -- recalib 2026-07-31 (v107 MODULE-LEVEL OWNER): +120 refs (nodes unchanged) = a RESOLVED top-level call now yields an edge owned by its statement-run REGION instead of being dropped for want of an enclosing function. Δrefs == edges added exactly, 0 edges removed, 0 nodes minted. testssl.sh is one giant script: region@15023 alone owns 120 calls into its own functions. Prior: 822 -- recalibrated @ torn-by-node + literal names
         -- KNOWN RED (CART-2263): refs 944 since 50fc5815 (CART-2144), and the two new edges are FABRICATED — `make clean`'s
         -- argument word linked to the shell function clean (make-openssl*.sh). Not re-pinned: the fix is CART-2264
-        red = { refs = 944, nodes = 617, ticket = 'CART-2264' }, -- recalib 2026-09-26 (v203 NVIM 0.12 GRAMMARS + PARSE VIEWS, CART-1092): nodes -1 = testssl.sh:845 get_last_char: the 0.12 tree-sitter-bash errors on `${1:~0}` and torn_by_node drops that one function: a LOSS (TSGAP-0015). Prior: 942/618 -- recalib 2026-07-31 (v107 MODULE-LEVEL OWNER): +120 refs (nodes unchanged) = a RESOLVED top-level call now yields an edge owned by its statement-run REGION instead of being dropped for want of an enclosing function. Δrefs == edges added exactly, 0 edges removed, 0 nodes minted. testssl.sh is one giant script: region@15023 alone owns 120 calls into its own functions. Prior: 822 -- recalibrated @ torn-by-node + literal names
+        red = { refs = 944, nodes = 617, ticket = 'CART-2264' },
         lang = 'bash',
         notes = 'bash quick tier (~20 files, one giant sophisticated script)',
     },
