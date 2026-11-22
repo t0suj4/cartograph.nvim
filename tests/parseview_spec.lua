@@ -10,7 +10,7 @@ test('parseview: scheme masks a symbol-initial @ and nothing else, keeping every
     eq(#src, #v, 'length preserved')
     eq("(define (f) (__ (m) g) (_prompt a b) `(x ,@ys) #`(p #,@qs) 'ok user@host)", v)
     eq(src, pv.view(src, 'racket'), 'a language without a view is untouched')
-    eq({ 'cpp', 'lua', 'scheme' }, pv.languages())
+    eq({ 'bash', 'cpp', 'lua', 'scheme' }, pv.languages())
 end)
 
 test('parseview: a multi-line guile extended symbol #{...}# is masked except its newlines', function ()
@@ -79,4 +79,45 @@ test('cpp: a namespace-scope defaulted ctor is a definition, and a deleted one d
     for _, n in ipairs(data.nodes) do if n.kind == 'method' then got[#got + 1] = n.name end end
     table.sort(got)
     eq({ 'A::A', 'A::operator=', 'A::operator==', 'A::run', 'A::~A', 'C::operator=' }, got, 'both defaulted members are definitions, and run after them survives')
+end)
+
+test('parseview: bash masks a LITERAL brace pair inside a word, nothing bash would expand, keeping every offset (CART-2267)', function ()
+    local cases = {
+        { 'function ble/prompt/unit:{section}/update {', 'function ble/prompt/unit:_section_/update {' },
+        { 'ble/prompt/unit:{section}/get "$p"', 'ble/prompt/unit:_section_/get "$p"' },
+        { 'grep a{3}', 'grep a_3_' },                     -- (literal to bash: no comma, no `..`)
+        { 'echo ${x} ${#a[@]} a{b,c} x{1..3}', 'echo ${x} ${#a[@]} a{b,c} x{1..3}' }, -- expansions untouched
+        { 'exec {fd}>&- ; { echo; }', 'exec {fd}>&- ; { echo; }' }, -- a brace that opens a token
+        { "a\\{b} awk '{print $1}' x{a b}", "a\\{b} awk '{print $1}' x{a b}" }, -- escaped; whitespace inside
+    }
+    for _, c in ipairs(cases) do
+        local got = pv.view(c[1], 'bash')
+        eq(c[2], got, c[1])
+        eq(#c[1], #got, 'length kept: ' .. c[1])
+    end
+end)
+
+test('bash: a function name with a literal brace pair is the WHOLE name, and its calls reach it (CART-2267)', function ()
+    if not parser_available('bash') then skip 'no bash parser' end
+    local ts = require 'cartograph.providers.treesitter'
+    local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
+    local function put(rel, text) local fd = assert(io.open(root .. '/' .. rel, 'w')); fd:write(text); fd:close() end
+    -- (ble.sh's shape: src/edit.sh's unit:{section}/update and /get, and a second file whose own unit:{x}/update calls
+    -- the first file's /update — tree-sitter-bash had cut all three at `{`: one name `ble/prompt/unit:`, the call a self-edge)
+    put('edit.sh', 'function ble/prompt/unit:{section}/update {\n  echo "$1"\n}\n'
+        .. 'function ble/prompt/unit:{section}/get {\n  ble/prompt/unit:{section}/update "$1"\n}\n')
+    put('air.sh', 'function ble/prompt/unit:{air}/update {\n  ble/prompt/unit:{section}/get "$1"\n}\n')
+    local data = ts.extract(root)
+    vim.fn.delete(root, 'rf')
+    local fns, links = {}, {}
+    for _, n in ipairs(data.nodes) do if n.kind == 'function' then fns[#fns + 1] = n.id end end
+    for _, e in ipairs(data.edges) do
+        if e.kind == 'call' or e.kind == 'ref' then links[#links + 1] = e.kind .. ' ' .. e.from .. '>' .. e.to end
+    end
+    table.sort(fns); table.sort(links)
+    eq({ 'air.sh::ble/prompt/unit:{air}/update@0', 'edit.sh::ble/prompt/unit:{section}/get@3',
+        'edit.sh::ble/prompt/unit:{section}/update@0' }, fns, 'three functions, each by its whole name')
+    -- (refs, as every namespaced ble.sh call reads: the call resolver leaves a `ns/` name to the mention walk)
+    eq({ 'ref air.sh::ble/prompt/unit:{air}/update@0>edit.sh::ble/prompt/unit:{section}/get@3',
+        'ref edit.sh::ble/prompt/unit:{section}/get@3>edit.sh::ble/prompt/unit:{section}/update@0' }, links)
 end)
