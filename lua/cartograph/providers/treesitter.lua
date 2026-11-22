@@ -7991,11 +7991,14 @@ local function collect_mentions(buf, tsroot, src, spec, dfreg, dfrec, esc)
                 l[#l + 1] = msr; l[#l + 1] = msc; l[#l + 1] = node_text(c, src); l[#l + 1] = pset
             end
             local qop -- (the qualifier's name when c is a qualified member: `pkg` of `pkg.Var`, CART-1580)
-            if qualmem and not idt[ct] then
+            if qualmem then -- (a member that is itself a mention type too: haskell's `M.f` names `f` by a `variable`, CART-2268)
                 local qm = qualmem[nt]
                 if qm and n:field(qm.member)[1] == c then
                     local op = n:field(qm.operand)[1]
-                    if op and op:type() == qm.operand_type then qop = node_text(op, src) end -- (a bare name: the spec's)
+                    if op and op:type() == qm.operand_type then -- (a bare name: the spec's)
+                        -- (haskell's `module` node carries its separator — `Foldable.` of `Foldable.toList`; CART-2268)
+                        qop = node_text(op, src):gsub('%.$', '')
+                    end
                 end
             end
             -- (a DECLARATION WITHOUT A VALUE binds the name and reads nothing: lua's `local K` before a later `K = { … }` had
@@ -8624,7 +8627,37 @@ local function reduce_mentions(file, buf, L)
         local mk = memset and memset[ord]
         if eligible and not callee and fnrefs and fnref_ok
             and not (mk and (write or mk ~= 'path')) then
-            local u = L.fn_unique[name]
+            local u
+            -- ★ A QUALIFIED NAME NAMES ITS QUALIFIER'S MODULE'S DEF, NOT A SPELLING (CART-2268). `Q.f` reaches f only in a file
+            -- the mentioning file imports AS Q (haskell lets several imports share one alias: `import qualified Data.List as
+            -- List` beside `import qualified Data.Maybe as List (mapMaybe)`), or — no alias — whose module the spec's own
+            -- resolve_import names among this file's imports (`Data.List.sort` after `import qualified Data.List`); exactly
+            -- one such def, else nothing. The corpus-unique index had answered by spelling: ghc base's `List.intersperse`
+            -- inside NonEmpty's own intersperse linked to itself, `F.foldl'` to Data/Functor/Compose.hs's instance-local
+            if qualord and L.qual_of then
+                local q = L.qual_of[file]
+                local tos = q and q.binds[qualord]
+                if not tos then
+                    -- (the module's OWN name is a qualifier too: GHC/Weak/Finalize.hs's export list names
+                    -- `GHC.Weak.Finalize.runFinalizerBatch`, which no import binds)
+                    local cand = { [file] = true }
+                    for f in pairs(q and q.imports or {}) do cand[f] = true end
+                    local _, qsp = elang_for(file)
+                    local hit = qsp and qsp.resolve_import and qsp.resolve_import(qualord, cand)
+                    tos = hit and { hit } or nil
+                end
+                for _, to in ipairs(tos or {}) do
+                    local fu = L.fn_unique[name]
+                    local c = fu and fu.file == to and fu or (L.fn_infile[to] and L.fn_infile[to][name]) or nil
+                    if c then
+                        if u and u ~= c then u = false; break end
+                        u = c
+                    end
+                end
+                u = u or nil
+            else
+                u = L.fn_unique[name]
+            end
             -- ★ A SCOPE PATH NAMES ITS SCOPE'S DEF (CART-2150): `CpuFeatures::IsSupported(AVX)` is no reference to maglev's
             -- free IsSupported. Where every segment of the qualifier is a namespace / class the tree knows, the unique
             -- def must live in it (its path ends with the qualifier); an alias (`i::`) or an outside namespace decides nothing
@@ -8691,7 +8724,7 @@ local function reduce_mentions(file, buf, L)
             -- the name: `def same(dir): return len(dir)` had linked `same -> dir` at the parameter and at `len(dir)`.
             -- The lexical guard above fences only CROSS-file and only where a spec declares scopes; this needs neither,
             -- because the binder lists ride the ranges (fnRanges[].b). Absence beats a fabricated target.
-            if u and binds_name(name, sr, sc, u) then u = nil end
+            if u and not qualord and binds_name(name, sr, sc, u) then u = nil end -- (`Q.f` is no local: CART-2268)
             if u and not (u.file == file and sr == u.line) then
                 local from = fn_at(sr, sc)
                 -- (a mention of a function AT COLUMN 0 INSIDE ITSELF is a further clause's head — haskell's
@@ -9097,7 +9130,8 @@ function M.lookups(nodes, root, narrow, edges)
     return { fn_unique = fn_unique, fn_infile = fn_infile, var_named = var_named, confined = confined,
         fn_any = count, -- (CART-2264: a command's argument word names a function only if the command is one)
         scope_names = tsutil.scopenames(nodes), -- (CART-2150)
-        scopes = any and scopes or nil, bind_of = edges and (M._binding_index(edges)) or nil }
+        scopes = any and scopes or nil, bind_of = edges and (M._binding_index(edges)) or nil,
+        qual_of = edges and M._qual_index(edges) or nil } -- (CART-2268)
 end
 
 --- Fold a standalone id-pass result into a graph: ref pairs dedup into
@@ -9206,6 +9240,10 @@ local function idpass_sink(lookups)
         end,
         adduse = function (e) out.edges[#out.edges + 1] = e end,
     }
+    -- ★ EVERY OTHER LOOKUP RIDES ALONG, NOT A HAND-KEPT LIST (CART-2268). The list above had dropped bind_of (CART-1580's
+    -- `pkg.Var`), fn_any (CART-2264's argument-word veto) and qual_of, so a refreshed file's id pass linked what extract
+    -- refuses — the drift scope_names had shown before (CART-2150)
+    for k, v in pairs(lookups) do if L[k] == nil then L[k] = v end end
     return L, out
 end
 
@@ -9755,6 +9793,27 @@ local function binding_index(edges, hier)
     return bind_of, reaches
 end
 M._binding_index = binding_index -- (M.lookups / the id pass read it: a qualified member's import binding, CART-1580)
+
+--- file -> { binds = alias -> { imported file, … }, imports = { imported file = true } }: EVERY import a qualifier can name.
+--- binding_index keeps one file per alias (the last), and haskell lets several imports share one (CART-2268)
+function M._qual_index(edges)
+    local out = {}
+    for _, e in ipairs(edges or {}) do
+        if e.kind == 'import' and e.from and e.to then
+            local q = out[e.from]
+            if not q then q = { binds = {}, imports = {} }; out[e.from] = q end
+            q.imports[e.to] = true
+            if e.bind then
+                local l = q.binds[e.bind]
+                if not l then l = {}; q.binds[e.bind] = l end
+                local seen = false
+                for _, t in ipairs(l) do if t == e.to then seen = true end end
+                if not seen then l[#l + 1] = e.to end
+            end
+        end
+    end
+    return out
+end
 
 local function drop_overrides(nodes, edges, exact, tail)
     local bound = {}                    -- file -> local name -> imported file
@@ -13071,6 +13130,7 @@ local MATCH_OPTS = { match_limit = 65536 }
             fn_ranges = fnRanges,
             scopes = seq_any and seq_scopes or nil,
             bind_of = (M._binding_index(edges)), -- (a qualified member's import binding, CART-1580)
+            qual_of = M._qual_index(edges), -- (every import a qualifier names, CART-2268)
             addref = addref,
             adduse = function (e) edges[#edges + 1] = e end,
             add_names = function (f, s) data.names[f] = s end,

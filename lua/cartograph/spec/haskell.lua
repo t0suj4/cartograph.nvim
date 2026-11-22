@@ -38,6 +38,8 @@ return {
         -- this-file's-own lookup is barred
         member_positions = { qualified = 'id' },
         scope_paths = { qualified = true },
+        -- (and its qualifier names the module: the reduce resolves `Q.f` through the file's imports AS Q, CART-2268)
+        qualified_member = { qualified = { operand = 'module', member = 'id', operand_type = 'module' } },
         -- (a TYPE SIGNATURE's name declares the function, it references nothing: `double :: Int -> Int` had been read as a
         -- module-level registration of double, CART-2170 — the non-read mark the mention walk honours, CART-2164 / 2144)
         nonread_fields = { signature = 'name' },
