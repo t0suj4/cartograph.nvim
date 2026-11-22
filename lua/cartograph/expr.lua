@@ -1120,7 +1120,10 @@ function build_core(node, src, lang)
                 argn = c
             end
         end
-        local f = { k = 'name', n = kwn and kwn:type() or t }
+        -- (`kw`: the callee is the KEYWORD, a grammar token and no identifier, so no read walker may count it as a
+        -- variable read — du never could: it was 11 `extra` disagreements on php and a `require_once` in names(),
+        -- CART-1895. Callee-name searches, the reason for the arm, still read `n`)
+        local f = { k = 'name', n = kwn and kwn:type() or t, kw = true }
         if kwn then
             local sr, sc, er, ec = kwn:range()
             f.at = { start = { line = sr, char = sc }, ['end'] = { line = er, char = ec } }
@@ -2251,7 +2254,7 @@ local target_reads -- fwd: an `assign`'s target is a DEF, and target_reads knows
 local function expr_reads(e, acc)
     if not e then return end
     local k = e.k
-    if k == 'name' then acc[e.n] = true
+    if k == 'name' then if not e.kw then acc[e.n] = true end -- (a keyword callee is no read, CART-1895)
     elseif k == 'field' then
         expr_reads(e.b, acc)
         -- the SELECTOR counts only where du counts it — `selid`, decided at build time
@@ -2304,7 +2307,7 @@ function M.names(row)
     local function vars(e)
         if not e then return end
         local k = e.k
-        if k == 'name' then acc[e.n] = true
+        if k == 'name' then if not e.kw then acc[e.n] = true end -- (a keyword callee is no variable, CART-1895)
         elseif k == 'field' then vars(e.b)
         elseif k == 'index' then vars(e.b); vars(e.i)
         elseif k == 'call' then vars(e.f); for _, a in ipairs(e.a) do vars(a) end
