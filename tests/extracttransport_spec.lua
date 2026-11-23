@@ -72,17 +72,14 @@ test('the parallel path records the same stack as the inline one (CART-2282)', f
     eq(1, g, 'and the workers read the overlay')
 end)
 
-test('the cache keeps an archive stack across a warm open, and never an overlay (CART-2282)', function ()
+test('the cache keeps an archive stack across a warm open (CART-2282)', function ()
     if not parser_available('lua') then skip 'no lua parser' end
     local cache = require 'cartograph.cache'
     local root = root_with { ['a.lua'] = 'local M = {}\nreturn M\n' }
     local zipspec = { { kind = 'zip' }, { kind = 'disk' } }
     cache.save(ts.extract(root, { transport = zipspec }))
-    local warm = cache.open(root)
+    local warm = cache.open(root, { transport = zipspec })
     eq(zipspec, warm and warm.transport, 'a warm open reads through the stack the graph was built with')
-    local over = { { kind = 'overlay', files = { [root .. '/a.lua'] = 'local M = {}\nfunction M.h() end\nreturn M\n' } }, { kind = 'disk' } }
-    cache.save(ts.extract(root, { transport = over }))
-    local warm2 = cache.open(root)
     vim.fn.delete(root, 'rf')
-    eq(nil, warm2 and warm2.transport, 'the overlay\'s in-memory texts are not frozen into the root\'s cache')
+    -- (an overlay extraction is never saved at all since CART-2285: tests/cachetransport_spec.lua)
 end)

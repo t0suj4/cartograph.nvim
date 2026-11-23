@@ -2,6 +2,15 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-23 — a cache is the graph of a root through ONE stack (cache identity)
+
+- `cache.open` / `open_index_only` / `open_async` / `warm_streamable` / `cache.graph` take `opts.transport`, the stack
+  the caller reads the root through (nil = the disk default). A cache built through a different stack is a cold open
+  with the reason in the note (`cache built through zip+disk, disk requested — cold`); an overlay request is never
+  warm. Before, a root was served whatever stack's graph was saved last.
+- `cache.save` / `save_bg` refuse a graph read through an overlay, or a virtual (world.edit) graph, by name, so a
+  what-if world can no longer evict the tree's cache.
+
 ## 2026-11-23 — a graph says which world it was extracted from (graph; cache v396)
 
 - An extraction given a transport (an overlay world, an archive or mods-dir stack) records it as `data.transport`, on

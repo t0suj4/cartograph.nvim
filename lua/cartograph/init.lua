@@ -42,7 +42,7 @@ function M.open_index_only(root, opts)
     local cache = require 'cartograph.cache'
     local sliced = opts and opts.subdirs
     local data, note
-    if not sliced then data, note = cache.open_index_only(root) end
+    if not sliced then data, note = cache.open_index_only(root, opts) end -- (opts.transport: the cache's identity, CART-2285)
     if note then vim.notify('cartograph: ' .. note, vim.log.levels.INFO) end
     if not data then
         data = require('cartograph.providers.treesitter').index_only(root, opts)

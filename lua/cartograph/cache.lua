@@ -2899,12 +2899,24 @@ local function folded(data)
 end
 M._folded = folded
 
+-- ★ AN OVERLAY WORLD IS NOT THE ROOT'S (CART-2285): a graph whose transport holds an overlay layer (a world.edit
+-- overlay, a what-if extraction) was derived from in-memory texts. Saved under the root it would evict the tree's
+-- cache for a world nobody can reopen — the next open re-extracts those files from disk anyway. Refused, by name,
+-- as txn.apply refuses a virtual graph.
+local function virtual(data)
+    if data.virtual then return 'the graph is a VIRTUAL world (world.edit overlay), not the tree' end
+    for _, layer in ipairs(data.transport or {}) do
+        if layer.kind == 'overlay' then return 'the graph was read through an OVERLAY (in-memory texts), not the tree' end
+    end
+end
+M._virtual = virtual
+
 function M.save(data, dirty)
     if require('cartograph.config').cache == false then return end
     -- persistable <=> stamps: the source supplied wire-free validity
     -- keys, whatever it is. Samples (no stamps) never persist.
     if not (data and data.provider and data.stamps) then return end
-    local fwhy = folded(data)
+    local fwhy = folded(data) or virtual(data)
     if fwhy then vim.notify('cartograph: cache.save refused — ' .. fwhy, vim.log.levels.WARN); return nil, fwhy end
     if profile_overridden(data) then return end -- CART-0217: see profile_overridden
     local dir = M.path(data.root)
@@ -2970,7 +2982,7 @@ end
 function M.save_bg(data)
     if require('cartograph.config').cache == false then return end
     if not (data and data.provider and data.stamps) then return end
-    local fwhy = folded(data)
+    local fwhy = folded(data) or virtual(data)
     if fwhy then vim.notify('cartograph: cache.save_bg refused — ' .. fwhy, vim.log.levels.WARN); return nil, fwhy end
     if profile_overridden(data) then return end -- CART-0217: see profile_overridden
     local dir = M.path(data.root)
@@ -3244,8 +3256,27 @@ local function rebound_plan(m, root)
 end
 M._rebound_plan = rebound_plan
 -- the manifest a WARM open may build on: a valid one, or a stale polyglot one with its rebound plan -> m, plan | nil
-local function warm_manifest(root)
+-- ★ TRANSPORT IDENTITY (CART-2285): a cache is the graph of a root READ THROUGH ONE STACK — the manifest records it
+-- (source.persistable; nil = the provider's disk default). The caller states the stack it wants (opts.transport, nil =
+-- the default); a different one is a clean miss, SAID, never a graph of the other world served as this one. An overlay
+-- request is never warm: an overlay world is never cached (M.save refuses it), so whatever is here is not its graph.
+local function transport_miss(m, want)
+    local src = require 'cartograph.source'
+    local w = src.recordable(want)
+    if w and not src.persistable(w) then return 'an overlay world is never cached — cold' end
+    if not vim.deep_equal(m.transport, w) then
+        local function say(t) return t and table.concat(vim.tbl_map(function (l) return tostring(l.kind) end, t), '+') or 'disk' end
+        return ('cache built through %s, %s requested — cold'):format(say(m.transport), say(w))
+    end
+end
+
+local function warm_manifest(root, opts)
     local m, _, stale = read_manifest(root)
+    local base = m or stale
+    if base then
+        local why = transport_miss(base, opts and opts.transport)
+        if why then return nil, nil, why end
+    end
     if m then return m, nil end
     if not stale then return nil end
     local plan = rebound_plan(stale, root)
@@ -3262,9 +3293,9 @@ local function apply_rebound(data, plan)
     data.boundary_reindex = { files = #plan.files }
 end
 
-local function warm_decision(root)
-    local m, plan = warm_manifest(root)
-    if not m then return nil end
+local function warm_decision(root, opts)
+    local m, plan, why = warm_manifest(root, opts)
+    if not m then return nil, why end
     local src = require 'cartograph.source'
     local p = src.provider(m)
     -- warm-openable <=> the source can diff and re-extract slices
@@ -3336,9 +3367,11 @@ end
 --- Returns (data, note) — note says what happened, honestly. This is the
 --- BLOCKING path: it reads and decodes every shard before returning. For a
 --- large corpus prefer M.open_async (init picks per warm_streamable).
-function M.open(root)
+--- `opts.transport`: the stack the caller reads the root through (nil = the provider's disk default) — part of the
+--- cache's identity (CART-2285).
+function M.open(root, opts)
     if require('cartograph.config').cache == false then return nil end
-    local m, changed, deleted, plan = warm_decision(root)
+    local m, changed, deleted, plan = warm_decision(root, opts)
     if not m then return nil, changed end -- changed carries the note (or nil)
     -- a FULL open must never consume a thin (index-only) cache: it has no call
     -- graph, so finish() would serve a complete-looking graph with 0 calls. Treat
@@ -3369,7 +3402,7 @@ end
 --- 'cold', the cache's note. For headless callers that extract a tree per run (the dogfood fence, a toolbelt run): a
 --- run that follows another without an engine edit opens in ~2 s instead of re-extracting (21.6 s on lua/).
 function M.graph(root, opts)
-    local data, note = M.open(root)
+    local data, note = M.open(root, opts)
     if data then return data, 'warm', note end
     local prov, tokfiles = require('cartograph.providers.tokens').choose(root, opts and opts.subdirs)
     data = prov == 'tokens' and require('cartograph.providers.tokens').extract(root, { files = tokfiles })
@@ -3379,10 +3412,11 @@ function M.graph(root, opts)
     return data, 'cold', note
 end
 
-function M.open_index_only(root)
+function M.open_index_only(root, opts)
     if require('cartograph.config').cache == false then return nil end
-    local m, changed, deleted = warm_decision(root)
-    if not m or not m.index_only then return nil end -- no thin cache / it's a full one → cold
+    local m, changed, deleted = warm_decision(root, opts)
+    if not m then return nil, changed end -- (changed carries the note: a transport miss is SAID, CART-2285)
+    if not m.index_only then return nil end -- it's a full one → cold
     if (#changed > 0) or (deleted and #deleted > 0) then
         return nil, ('%d changed / %d deleted since the last index — cold re-index')
             :format(#changed, deleted and #deleted or 0)
@@ -3399,11 +3433,11 @@ end
 --- manifest, its source is treesitter (the only source with a parallel cold
 --- path to mirror), and the roster clears the parallel threshold. A cheap
 --- manifest read — the caller uses it to choose M.open (sync) vs open_async.
-function M.warm_streamable(root)
+function M.warm_streamable(root, opts)
     if require('cartograph.config').cache == false then return false end
     local cfg = require 'cartograph.config'
     if cfg.parallel == false then return false end
-    local m = warm_manifest(root)
+    local m = warm_manifest(root, opts)
     if not m then return false end
     if m.index_only then return false end -- a thin cache never drives a full streamed open
     if not (m.provider == 'treesitter' or not m.provider) then return false end
@@ -3417,9 +3451,9 @@ end
 --- cb.on_chunk(data, done, total) as shards land, and cb.on_done(data, note)
 --- when the splice has brought it up to date. Returns true when it went warm
 --- (async in flight), or (false, note) when the caller should go cold.
-function M.open_async(root, cb)
+function M.open_async(root, cb, opts)
     if require('cartograph.config').cache == false then return false end
-    local m, changed, deleted, plan = warm_decision(root)
+    local m, changed, deleted, plan = warm_decision(root, opts)
     if not m then return false, changed end
     local total = vim.tbl_count(m.stamps)
     local files = M.load_async(root, cb.on_chunk, function (data, bad)
