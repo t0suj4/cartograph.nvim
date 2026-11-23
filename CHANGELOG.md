@@ -2,6 +2,15 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-23 — a keyed PHP array is not an array callable (graph; cache v397)
+
+- An array argument is a `callable` only as `[$obj_or_class, 'method']`: exactly two positional elements, the second a
+  string. A keyed array (`['user' => $u, 'mode' => 'x']` had read as a callable named `mode`), or one of any other
+  length, is an expression. Callable arguments: grocy 148 -> 0, sylius 1,635 -> 229, php 27 -> 5, jquery 64 -> 14.
+- Registries discovered from those false callables are gone: grocy `renderPage` (and its 95 unresolved dispatches),
+  sylius `addTag` and `addSubResourceData` (unresolved 147 -> 35). Ref and node counts are unchanged on grocy, php and
+  sylius; link results unchanged.
+
 ## 2026-11-23 — the environment is chosen in the world the extraction reads
 
 - Project shapes (marker files, an implied directory, a WoW manifest's head, a `.cabal` found by listing, node's

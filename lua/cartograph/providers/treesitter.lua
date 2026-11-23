@@ -2053,18 +2053,24 @@ end
 local function callable_arg(a, src)
     local t = a:type()
     if t == 'array_creation_expression' or t == 'array' then
-        local els = {}
+        -- ★ AN ARRAY CALLABLE IS EXACTLY TWO POSITIONAL ELEMENTS, `[$obj_or_class, 'method']` (CART-2281). The first cut
+        -- took any array of two or more whose last element was a string, and a KEYED element's first named child is its
+        -- KEY — so `['user' => $u, 'mode' => 'x']` read as a callable named `mode`, and greenspun counted every keyed
+        -- array argument as a registry's callable. A keyed element (key => value: two named children) or any other
+        -- count is no callable.
+        local els, keyed = {}, false
         for _, el in inext, a, -1 do
             if el:named() and not tsutil.is_comment(el) then
                 -- @langs-ok php `array_element_initializer` — php's array-literal element wrapper
                 if el:type() == 'array_element_initializer' then
+                    if el:named_child_count() > 1 then keyed = true end
                     el = el:named_child(0) or el
                 end
                 els[#els + 1] = el
             end
         end
-        local last = els[#els]
-        if #els >= 2 and last and last:type():find('string') then
+        local last = els[2]
+        if not keyed and #els == 2 and last:type():find('string') then
             return node_text(last, src):gsub('^["\']', ''):gsub('["\']$', '')
         end
         return nil
