@@ -1362,16 +1362,19 @@ local BOUNDED, BOUNDN = (function ()
 end)()
 
 local pkg_dir = validity.memo { name = 'package-dir', epoch = 'extract',
-    compute = function (_, dir, seg)
+    -- (`tp`: the graph's transport — a manifest is looked for, and a directory listed, in the world the graph was
+    -- extracted from, not the disk: CART-2286; nil = the disk)
+    compute = function (_, dir, seg, tp)
+        tp = tp or require 'cartograph.transport'
         -- (the answer is the NAME of the ecosystem whose marker matched — truthy, so
         -- toc_scope reads it as before; package_of hands it on, CART-1822)
         local need_scan = false
         for i, ident in ipairs(BOUNDED) do
             if ident.manifest
-                and vim.uv.fs_stat(dir .. '/' .. ident.manifest) ~= nil then
+                and tp.stamp(dir .. '/' .. ident.manifest) ~= nil then
                 return BOUNDN[i]
             end
-            if ident.manifest_named_after_dir and vim.uv.fs_stat(
+            if ident.manifest_named_after_dir and tp.stamp(
                 dir .. '/' .. seg .. ident.manifest_named_after_dir) ~= nil then
                 return BOUNDN[i]
             end
@@ -1380,10 +1383,7 @@ local pkg_dir = validity.memo { name = 'package-dir', epoch = 'extract',
         -- the extension fallback costs a scandir, so it runs only if some declared
         -- ecosystem actually asks for one, and only after the cheap stats missed
         if need_scan then
-            local it = vim.uv.fs_scandir(dir)
-            while it do
-                local name = vim.uv.fs_scandir_next(it)
-                if not name then break end
+            for name in tp.dir(dir) do
                 for i, ident in ipairs(BOUNDED) do
                     local ext = ident.manifest_ext
                     if ext and name:sub(-#ext) == ext then return BOUNDN[i] end
@@ -1393,21 +1393,21 @@ local pkg_dir = validity.memo { name = 'package-dir', epoch = 'extract',
         return false
     end }
 
-local function toc_scope(file, _, root)
+local function toc_scope(file, _, root, tp)
     local seg = file:match('^([^/]+)/')
     -- multi-root corpora (self://) pass a table root: never an addon tree
     if not seg or type(root) ~= 'string' then return '' end
-    local hit = pkg_dir(root .. '\31' .. seg, root .. '/' .. seg, seg)
+    local hit = pkg_dir(root .. '\31' .. seg, root .. '/' .. seg, seg, tp)
     return hit and seg or ''
 end
 
 -- THE PACKAGE A FILE BELONGS TO, and the ecosystem that declared it (CART-1822): toc_scope's
 -- segment plus the ecosystem's name, so a consumer reads what THAT ecosystem says about its
 -- packages — e.g. what its loader passes each file's chunk (`chunk_args`). nil outside one.
-local function package_of(file, root)
+local function package_of(file, root, tp)
     local seg = type(file) == 'string' and file:match('^([^/]+)/')
     if not seg or type(root) ~= 'string' then return nil end
-    local eco = pkg_dir(root .. '\31' .. seg, root .. '/' .. seg, seg)
+    local eco = pkg_dir(root .. '\31' .. seg, root .. '/' .. seg, seg, tp)
     if not eco then return nil end
     return seg, eco
 end

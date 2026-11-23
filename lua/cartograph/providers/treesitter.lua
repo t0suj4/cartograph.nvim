@@ -9044,7 +9044,7 @@ end
 ---@param root string
 ---@param narrow table|nil  { names = set, files = set } — nil = the whole corpus
 --- (edges: the graph's IMPORT edges, for the import binding a qualified member resolves through — bind_of, CART-1580)
-function M.lookups(nodes, root, narrow, edges)
+function M.lookups(nodes, root, narrow, edges, tp)
     local want = narrow and narrow.names or nil
     -- ★ A DEF'S ALT KEYS ARE NAMES TOO (CART-2140). Inline extraction builds fn_unique from `exact`, which holds every
     -- def under its name AND its persisted altkeys (the escape aliases `T.alias = f` gives f, zig's dual key); this
@@ -9113,7 +9113,7 @@ function M.lookups(nodes, root, narrow, edges)
         if not only or only[f] then
             local _, sp = elang_for(f)
             if sp and sp.scope then
-                scopes[f] = sp.scope(f, fileset, root) -- fileset stays COMPLETE
+                scopes[f] = sp.scope(f, fileset, root, tp) -- fileset stays COMPLETE (tp: CART-2286)
                 any = true
             end
         end
@@ -12279,7 +12279,7 @@ local MATCH_OPTS = { match_limit = 65536 }
         if scope_cache[f] == nil then
             local _, sp = elang_for(f)
             scope_cache[f] = sp and sp.scope
-                and sp.scope(f, fileset, root) or false
+                and sp.scope(f, fileset, root, tp) or false
         end
         return scope_cache[f] or nil
     end
@@ -13119,7 +13119,7 @@ local MATCH_OPTS = { match_limit = 65536 }
         for f in pairs(fileset) do
             local _, sp = elang_for(f)
             if sp and sp.scope then
-                seq_scopes[f] = sp.scope(f, fileset, root)
+                seq_scopes[f] = sp.scope(f, fileset, root, tp)
                 seq_any = true
             end
         end
@@ -13402,7 +13402,7 @@ function M._relink(data, touched, opts)
         if scope_cache[f] == nil then
             local _, sp = elang_for(f)
             scope_cache[f] = sp and sp.scope
-                and sp.scope(f, relset, data.root) or false
+                and sp.scope(f, relset, data.root, require('cartograph.source').transport(data)) or false
         end
         return scope_cache[f] or nil
     end

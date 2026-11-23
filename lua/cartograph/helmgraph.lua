@@ -10,12 +10,11 @@
 -- subchart's read of `.Values.x` (value origins, CART-1307, answer that per render).
 local M = {}
 
-local function readf(p) local fd = io.open(p, 'rb'); if not fd then return nil end local s = fd:read('a'); fd:close(); return s end
 
 -- the chart roots of a graph: every directory holding a Chart.yaml (from the yaml files the k8s walk finds)
-function M.charts(root, files)
+function M.charts(root, files, tp)
     local out = {}
-    for _, rel in ipairs(files or require('cartograph.k8s').find(root)) do
+    for _, rel in ipairs(files or require('cartograph.k8s').find(root, tp)) do
         local dir = rel:match('^(.*)/Chart%.ya?ml$') or (rel:match('^Chart%.ya?ml$') and '.')
         if dir then out[#out + 1] = dir end
     end
@@ -46,10 +45,13 @@ function M.attach(data, opts)
     end
     local P = require 'cartograph.helmprov'
     local L = require 'cartograph.helmlint'
-    for _, dir in ipairs((opts and opts.charts) or M.charts(data.root, opts and opts.files)) do
+    -- (the charts are FOUND and READ through the graph's transport — CART-2286)
+    local T = require('cartograph.source').transport(data)
+    local read = require('cartograph.source').text_reader(data)
+    for _, dir in ipairs((opts and opts.charts) or M.charts(data.root, opts and opts.files, T)) do
         local prefix = dir == '.' and '' or (dir .. '/')
         local vrel = prefix .. 'values.yaml'
-        local vsrc = readf(data.root .. '/' .. vrel)
+        local vsrc = read(vrel)
         if vsrc then
             stats.charts = stats.charts + 1
             module(vrel, 'values')
@@ -67,11 +69,19 @@ function M.attach(data, opts)
                     stats.keys = stats.keys + 1
                 end
             end
-            local tdir = data.root .. '/' .. prefix .. 'templates'
-            for _, f in ipairs(vim.fn.globpath(tdir, '**/*', false, true)) do
-                if vim.fn.isdirectory(f) == 0 then
-                    local trel = f:sub(#data.root + 2)
-                    local src = readf(f) or ''
+            -- every file under the chart's templates/, sorted by path as globpath returned them
+            local trels = {}
+            local function under(rel)
+                for name, ty in T.dir(data.root .. '/' .. rel) do
+                    if name:sub(1, 1) == '.' then -- (a dotfile: globpath's `*` never matched one)
+                    elseif ty == 'directory' then under(rel .. '/' .. name) else trels[#trels + 1] = rel .. '/' .. name end
+                end
+            end
+            under(prefix .. 'templates')
+            table.sort(trels)
+            for _, trel in ipairs(trels) do
+                do
+                    local src = read(trel) or ''
                     local reads = L.reads(src) or {}
                     if #reads > 0 then
                         stats.templates = stats.templates + 1

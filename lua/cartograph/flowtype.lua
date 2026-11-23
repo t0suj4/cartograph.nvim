@@ -3301,7 +3301,7 @@ local function build(store, opts)
         if m == nil then
             local seg, eco
             local okL, L = pcall(require, 'cartograph.spec.lua')
-            if okL and L.package_of then seg, eco = L.package_of(file, store.data.root) end
+            if okL and L.package_of then seg, eco = L.package_of(file, store.data.root, require('cartograph.source').transport(store.data)) end
             local E = eco and require('cartograph.spec.ecosystem').load(eco)
             m = E and { E, seg } or false
             G7.ECOF[file] = m

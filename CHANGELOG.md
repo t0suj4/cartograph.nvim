@@ -2,6 +2,16 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-23 — the last three graph walks go through the transport (helm charts, the Forth provider, Lua packages)
+
+- helmgraph finds charts and their templates, and reads values/templates, through the graph's transport (template order
+  and dotfile exclusion as before).
+- The tokens (Forth/PostScript) provider walks, reads and stamps through `opts.transport` and records it on the graph,
+  as the tree-sitter provider does (CART-2282).
+- A Lua package boundary (factorio `info.json`, a WoW `.toc`) is looked for, and a package directory listed, through
+  the transport the extraction / relink / store lookups use. Unchanged on disk-backed trees: identical on
+  factorio-mods, postscript, bwipp, gforth and the microservices-demo chart.
+
 ## 2026-11-23 — files are FOUND through the graph's transport too
 
 - A transport stack's directory listing now includes what an overlay layer adds under a directory (its own files and

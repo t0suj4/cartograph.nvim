@@ -110,3 +110,83 @@ test('symfony finds routes and templates that exist only in the overlay (CART-22
     eq(6, sf.routes, 'the routes in the overlay\'s yaml')
     eq(4, sf.templates, 'and its twig templates')
 end)
+
+-- ── CART-2286: the three remaining walks — the tokens provider's, helmgraph's chart templates, the Lua spec's package
+-- boundary (pkg_dir: a manifest looked for, and a directory listed) ─────────────────────────────────────────────────
+
+test('tokens provider: a file only the overlay holds is walked, read and stamped, and the graph records the stack (CART-2286)', function ()
+    local root, spec = world({ ['a.fs'] = ': one 1 ;\n' }, { ['b.fs'] = ': only 2 ;\n' })
+    local data = require('cartograph.providers.tokens').extract(root, { transport = spec })
+    vim.fn.delete(root, 'rf')
+    local defs = {}
+    for _, n in ipairs(data.nodes) do if n.kind ~= 'module' then defs[n.name] = true end end
+    ok(defs.only and defs.one, 'both files\' words: ' .. vim.inspect(vim.tbl_keys(defs)))
+    ok(tostring(data.stamps['b.fs']):match('^overlay:'), 'stamped by the overlay: ' .. tostring(data.stamps['b.fs']))
+    eq(spec, data.transport)
+end)
+
+test('helmgraph: a chart only the overlay holds is found and read (CART-2286)', function ()
+    if not pcall(vim.treesitter.get_string_parser, '', 'helm') then skip 'no helm grammar' end
+    local root, spec = world({ ['README.md'] = 'x' }, {
+        ['shop/Chart.yaml'] = 'apiVersion: v2\nname: shop\nversion: 0.1.0\n',
+        ['shop/values.yaml'] = 'image:\n  repo: shop\n',
+        ['shop/templates/d.yaml'] = 'image: {{ .Values.image.repo }}\n',
+        ['shop/templates/.hidden.yaml'] = 'image: {{ .Values.image.repo }}\n',
+    })
+    local data = { root = root, transport = spec, nodes = {}, edges = {}, schema = 1 }
+    local st = require('cartograph.helmgraph').attach(data)
+    vim.fn.delete(root, 'rf')
+    eq(1, st.charts)
+    eq(1, st.templates, 'd.yaml — and not the dotfile, which globpath never matched')
+    eq(1, st.reads)
+end)
+
+test('lua spec: a package manifest only the overlay holds makes the boundary (CART-2286)', function ()
+    local S = require 'cartograph.spec.lua'
+    local root, spec = world({ ['modA/x.lua'] = 'return 1\n' }, { ['modA/info.json'] = '{ "name": "modA" }\n' })
+    local T = transport.build(spec)
+    eq('modA', S.scope('modA/x.lua', nil, root, T), 'the manifest is in the graph\'s world')
+    -- (package_of on its OWN root: pkg_dir memoizes per root and directory)
+    local rootp, specp = world({ ['modP/x.lua'] = 'return 1\n' }, { ['modP/info.json'] = '{ "name": "modP" }\n' })
+    local seg, eco = S.package_of('modP/x.lua', rootp, transport.build(specp))
+    vim.fn.delete(rootp, 'rf')
+    eq('modP', seg); eq('lua-factorio', eco)
+    local root2 = world({ ['modB/x.lua'] = 'return 1\n' }, { ['modB/modB.toc'] = '## Title: B\n' })
+    local spec2 = { { kind = 'overlay', files = { [root2 .. '/modB/modB.toc'] = '## Title: B\n' } }, { kind = 'disk' } }
+    eq('modB', S.scope('modB/x.lua', nil, root2, transport.build(spec2)), 'a manifest named after its directory')
+    local root3 = world({ ['modC/x.lua'] = 'return 1\n' }, {})
+    local spec3 = { { kind = 'overlay', files = { [root3 .. '/modC/Other.toc'] = '## Title: C\n' } }, { kind = 'disk' } }
+    eq('modC', S.scope('modC/x.lua', nil, root3, transport.build(spec3)), 'one found by LISTING the directory (the extension scan)')
+    -- (the control on its OWN root: pkg_dir memoizes per root and directory for the extraction epoch, where the stack is fixed)
+    local root4 = world({ ['modD/x.lua'] = 'return 1\n' }, {})
+    eq('', S.scope('modD/x.lua', nil, root4), 'the control: the disk has no manifest')
+    vim.fn.delete(root, 'rf'); vim.fn.delete(root2, 'rf'); vim.fn.delete(root3, 'rf'); vim.fn.delete(root4, 'rf')
+end)
+
+test('lua spec end to end: package manifests only the overlay holds make extraction resolve within the package (CART-2286)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local files = { ['modA/a.lua'] = 'function helper() return 1 end\n', ['modA/c.lua'] = 'local x = helper()\n',
+        ['modA/d.lua'] = 'script.on_init(helper)\n', ['modB/b.lua'] = 'function helper() return 2 end\n' }
+    local function mention_of(data)
+        for _, e in ipairs(data.edges) do if e.from == 'modA/d.lua' and e.to:match('helper') then return e.to end end
+    end
+    local function call_of(data)
+        for _, c in ipairs(data.calls) do if c.callee == 'helper' then return c end end
+    end
+    local root, spec = world(files, { ['modA/info.json'] = '{"name":"modA"}', ['modB/info.json'] = '{"name":"modB"}' })
+    local data = ts.extract(root, { transport = spec })
+    local c, m = call_of(data), mention_of(data)
+    -- (the whole-graph lookups the id pass / refresh / the store build read the same boundaries — in a FRESH epoch, as
+    -- after a warm open with no extraction: pkg_dir's memo would otherwise answer from the extraction's)
+    require('cartograph.validity').bump('extract')
+    local L = ts.lookups(data.nodes, root, nil, data.edges, require('cartograph.source').transport(data))
+    local root2 = world(files, {})
+    local data2 = ts.extract(root2)
+    local d, m2 = call_of(data2), mention_of(data2)
+    vim.fn.delete(root, 'rf'); vim.fn.delete(root2, 'rf')
+    eq('modA/a.lua::helper@0', c and c.to, 'the mod\'s own helper: its boundary came from the overlay\'s info.json')
+    eq('modA/a.lua::helper@0', m, 'and the mention passed as a callback')
+    eq('modA', L.scopes and L.scopes['modA/c.lua'], 'lookups: the package scope')
+    eq(nil, d and d.to, 'the control: on disk there are no packages, and two helpers are ambiguous')
+    eq(nil, m2, 'nor is the mention resolved')
+end)

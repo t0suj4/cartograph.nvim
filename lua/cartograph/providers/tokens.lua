@@ -560,6 +560,12 @@ function M.extract(root, opts)
         nodes = {}, edges = {}, calls = {}, stamps = {} }
     local nodes, edges, calls = data.nodes, data.edges, data.calls
     local abs = (opts and opts.abs) or function (f) return root .. '/' .. f end
+    -- WHERE BYTES COME FROM, as ts.extract threads it (CART-2286): the walk, the reads and the stamps go through the
+    -- caller's stack (a spec or a live one; the disk by default), and the graph records it (CART-2282)
+    local tp = opts and opts.transport
+    if tp and not tp.read then tp = transport.build(tp) end
+    tp = tp or transport
+    data.transport = require('cartograph.source').recordable(opts and opts.transport)
     -- (the dialect options in force, CART-2183: the caller's, else config's; recorded on the graph)
     local dopts = (opts and opts.dialect_options) or require('cartograph.config').token_dialect_options or {}
     if next(dopts) then data.dialect_options = dopts end
@@ -569,10 +575,7 @@ function M.extract(root, opts)
     if not files then
         files = {}
         local function scan(dir, rel)
-            local fs = uv.fs_scandir(dir)
-            while fs do
-                local name, ty = uv.fs_scandir_next(fs)
-                if not name then break end
+            for name, ty in tp.dir(dir) do
                 if name:sub(1, 1) ~= '.' then
                     local r = rel and (rel .. '/' .. name) or name
                     if ty == 'directory' then
@@ -625,15 +628,14 @@ function M.extract(root, opts)
     local agc_fall = {} -- AGC code labels that run off their end into the next: { pf, from, to, l, c }
 
     for _, file in ipairs(files) do
-        local fd = io.open(abs(file), 'r')
-        local src = fd and fd:read('a')
-        if fd then fd:close() end
-        perfile[file] = { defs = {}, mentions = {}, imports = {}, spans = {} }
+        local src = (tp.read(abs(file)))
+        -- (src kept for the search-order pass below: ONE read per file, through the stack — CART-2286)
+        perfile[file] = { defs = {}, mentions = {}, imports = {}, spans = {}, src = src }
         nodes[#nodes + 1] = { id = file, name = file, kind = 'module',
             file = file, order = -1,
             range = { start = { line = 0, char = 0 },
                 ['end'] = { line = 0, char = 0 } } }
-        local s = transport.stamp(abs(file))
+        local s = tp.stamp(abs(file))
         if s then data.stamps[file] = s end
         if src then
             local dname = dialect_of(file)
@@ -1290,10 +1292,9 @@ function M.extract(root, opts)
     end
     for _, file in ipairs(files) do
         local pf = perfile[file]
+        local src = pf.src
+        pf.src = nil -- (held only until here)
         if pf.dialect and not pf.dialect.ps and #pf.spans > 0 then
-            local fd = io.open(abs(file), 'r')
-            local src = fd and fd:read('a')
-            if fd then fd:close() end
             if src then
                 local toks = forth_tokens(src, pf.dialect)
                 for _, sp in ipairs(pf.spans) do
