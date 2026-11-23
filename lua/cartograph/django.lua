@@ -49,7 +49,7 @@ function M.attach(data)
 
     local xlang = require 'cartograph.xlang'
     local root = data.root
-    local file_lines = require('cartograph.util').file_reader(root)
+    local file_lines = require('cartograph.source').line_reader(data) -- (through the transport, CART-2277)
 
     -- the app's URL NAMESPACE, read from the registering file (oscar
     -- app configs carry `namespace = "basket"` / `app_name = ...`) —
@@ -76,7 +76,7 @@ function M.attach(data)
     for _, c in callrec.each(data) do
         if REGISTER[callrec.callee(c):match('([%w_]+)$') or ''] then
             local ls = file_lines(callrec.file(c))
-            local text = ls and xlang.call_text(root, c, ls) or ''
+            local text = ls and xlang.call_text(data, c, ls) or ''
             local name = text:match('name%s*=%s*["\']([%w_:%-]+)["\']')
             if name then
                 local ns = ns_of(callrec.file(c))

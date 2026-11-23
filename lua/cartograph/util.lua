@@ -15,20 +15,4 @@ function M.defaults(base, opts)
     return o
 end
 
---- A memoized, root-relative line reader: reader(rel) → the file's lines (a
---- { plain } split) or false when it can't be opened. Each file is read at most
---- once; the false is cached too, so a missing file isn't retried.
-function M.file_reader(root)
-    local cache = {}
-    return function (rel)
-        if cache[rel] == nil then
-            local fd = io.open(root .. '/' .. rel, 'r')
-            cache[rel] = fd
-                and vim.split(fd:read('a'), '\n', { plain = true }) or false
-            if fd then fd:close() end
-        end
-        return cache[rel]
-    end
-end
-
 return M

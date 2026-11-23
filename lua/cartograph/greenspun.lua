@@ -188,22 +188,15 @@ local CALLABLE_PATS = {
     'function%s*%(',
     '=>',
 }
-local function read_lines(root, file, cache)
-    if cache[file] == nil then
-        local fd = io.open(root .. '/' .. file, 'r')
-        if fd then
-            cache[file] = vim.split(fd:read('a'), '\n', { plain = true })
-            fd:close()
-        else
-            cache[file] = false
-        end
-    end
-    return cache[file]
+-- (the graph's own text, through its transport at the path it names — never `io.open(root/file)`: CART-2277)
+local function read_lines(data, file, cache)
+    cache._lines = cache._lines or require('cartograph.source').line_reader(data)
+    return cache._lines(file)
 end
-local function deep_callable(root, c, cache)
-    local lines = read_lines(root, callrec.file(c), cache)
+local function deep_callable(data, c, cache)
+    local lines = read_lines(data, callrec.file(c), cache)
     if not lines then return false end
-    local text = require('cartograph.xlang').call_text(root, c, lines)
+    local text = require('cartograph.xlang').call_text(data, c, lines)
     for _, pat in ipairs(CALLABLE_PATS) do
         if text:find(pat) then return true end
     end
@@ -212,10 +205,10 @@ end
 
 -- deep tier: a non-literal key built by concatenation yields a PREFIX
 -- family ('save_' . $type covers every key starting save_)
-local function deep_prefix(root, c, cache)
-    local lines = read_lines(root, callrec.file(c), cache)
+local function deep_prefix(data, c, cache)
+    local lines = read_lines(data, callrec.file(c), cache)
     if not lines then return nil end
-    local text = require('cartograph.xlang').call_text(root, c, lines)
+    local text = require('cartograph.xlang').call_text(data, c, lines)
     return text:match([=[['"]([%w_%-]+)['"]%s*[%.%+]]=])
 end
 
@@ -451,7 +444,7 @@ function M.match_pattern(P, data, opts)
                             break
                         end
                     end
-                    if not hit and cache and P.roles.fn.deep and deep_callable(data.root, c, cache) then
+                    if not hit and cache and P.roles.fn.deep and deep_callable(data, c, cache) then
                         hit = true
                         deep_hits = deep_hits + 1
                     end
@@ -709,7 +702,7 @@ function M.explain(data, verb, opts)
             if not (opts and opts.deep) and P.roles.fn.deep then
                 local cache, deep_ok = {}, 0
                 for _, c in ipairs(calls) do
-                    if deep_callable(data.root, c, cache) then deep_ok = deep_ok + 1 end
+                    if deep_callable(data, c, cache) then deep_ok = deep_ok + 1 end
                 end
                 if callable + deep_ok >= need then
                     msg = msg .. ' — would PASS with deep heuristics (:CartographDiscover!)'
@@ -970,7 +963,7 @@ function M.audit(data, bindings, opts)
                         if a and a.k == 'concat' and a.prefix then
                             pfx = a.prefix
                         elseif cache then
-                            pfx = deep_prefix(data.root, c, cache)
+                            pfx = deep_prefix(data, c, cache)
                         end
                         if pfx then
                             prefixes[#prefixes + 1] = pfx

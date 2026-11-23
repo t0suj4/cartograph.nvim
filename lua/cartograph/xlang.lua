@@ -23,19 +23,8 @@ local callrec = require 'cartograph.callrec' -- used by verb_matches below (def'
 --- `bug_delete(` four lines down) and a resolved key matched nothing. The text comes through the graph's own
 --- transport at the path store.abs_in names (CART-2271, CART-1160), and only to place a key INSIDE its argument.
 function M.key_ranger(data)
-    local T = require('cartograph.source').transport(data)
-    local abs_in = require('cartograph.store').abs_in
     local atr, argvm = require 'cartograph.at', require 'cartograph.argv'
-    local lines_of = {}
-    local function lines(file)
-        local ls = lines_of[file]
-        if ls == nil then
-            local src = T.read_source(abs_in(data, file))
-            ls = src and vim.split(src, '\n', { plain = true }) or false
-            lines_of[file] = ls
-        end
-        return ls
-    end
+    local lines = require('cartograph.source').line_reader(data)
     -- the first occurrence of `key` wholly inside range r (multi-line: each line's part of it)
     local function within(ls, r, key)
         for l = r.start.line, r['end'].line do
@@ -251,12 +240,12 @@ end
 
 --- The call's own source text, bounded by its paren balance — scanning
 --- past the statement picks up the next definition as a phantom.
-function M.call_text(root, c, lines)
+--- `data` is the graph (its transport and roots name the file — CART-2277); `lines` a line reader's result for
+--- the call's file, when the caller already has one.
+function M.call_text(data, c, lines)
     if not lines then
-        local fd = io.open(root .. '/' .. callrec.file(c), 'r')
-        if not fd then return '' end
-        lines = vim.split(fd:read('a'), '\n', { plain = true })
-        fd:close()
+        lines = require('cartograph.source').line_reader(data)(callrec.file(c))
+        if not lines then return '' end
     end
     local text, depth, opened = '', 0, false
     for l = callrec.line(c) + 1, math.min(callrec.line(c) + 12, #lines) do
@@ -340,7 +329,7 @@ end
 --- Resolve the handler of an export call: a resolved function argv first,
 --- then a textual scan of the call's source for a qualified/plain function
 --- name (the &Class::Method inside base::BindRepeating spans lines).
-local function find_handler(c, root, exact, export, tails, disc)
+local function find_handler(c, lines_of, exact, export, tails, disc)
     -- ★ A DISCOVERED BINDING LINKS ONLY THROUGH THE GRAPH'S OWN RESOLUTION OF THE ARGUMENT (CART-2084). Discovery
     -- REPORTS a registry from call shapes; to LINK, the handler argument must be a function VALUE the extractor's
     -- binder-aware upgrade already resolved (`a.to`, CART-1498 / CART-1969) — never a NAME looked up here. On our own
@@ -431,7 +420,7 @@ local function find_handler(c, root, exact, export, tails, disc)
             return exact[a.name][1].id
         end
     end
-    local text = M.call_text(root, c)
+    local text = M.call_text(nil, c, lines_of(callrec.file(c)) or {})
     -- array callables ([$obj, 'method'] / array($obj, 'method')) name the
     -- METHOD; qualified and &-references name the function
     for _, pat in ipairs({ '&([%w_]+::[%w_]+)', '([%w_]+::[%w_]+)',
@@ -607,6 +596,7 @@ function M.link(data, bindings, opts)
     end
     -- the site a key anchors at: inside the argument it came from (M.key_ranger, CART-2273)
     local key_range = M.key_ranger(data)
+    local lines_of = require('cartograph.source').line_reader(data) -- (find_handler's call text, CART-2277)
 
     local stats = { links = 0, exports = 0, unresolved = 0, pinned = 0 }
     -- human declarations outrank everything: a pin names the target of a
@@ -743,7 +733,7 @@ function M.link(data, bindings, opts)
                 local key = b.export.name and logical_arg(c, b.export.name, b.export.ident) or nil
                 if key == '' then key = nil end
                 if key or not b.export.name then
-                    local h = find_handler(c, data.root, exact, b.export, tails, disc)
+                    local h = find_handler(c, lines_of, exact, b.export, tails, disc)
                     if h then
                         if key then
                             exports[key] = exports[key] or {}

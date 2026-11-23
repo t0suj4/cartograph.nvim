@@ -41,6 +41,26 @@ function M.transport(data)
     return transport.build(spec)
 end
 
+--- A memoized line reader over one graph: `lines(rel)` = the file's SOURCE text (transport.read_source: `\r\n` -> `\n`)
+--- split on `\n`, or false when the graph's transport cannot read it; each file is read once, a miss is cached too.
+--- Read through the graph's own transport at the path store.abs_in names — an overlay world's text, an archive's
+--- member, a multi-root (`self://loaded`) graph's label — never `io.open(root .. '/' .. rel)`, which reads the disk's
+--- file or none (CART-1160, CART-2271; CART-2277 moved xlang, greenspun, django and symfony onto it).
+function M.line_reader(data)
+    local T = M.transport(data)
+    local abs_in = require('cartograph.store').abs_in
+    local cache = {}
+    return function (rel)
+        local ls = cache[rel]
+        if ls == nil then
+            local src = T.read_source(abs_in(data, rel))
+            ls = src and vim.split(src, '\n', { plain = true }) or false
+            cache[rel] = ls
+        end
+        return ls
+    end
+end
+
 --- The capability view of a graph.
 function M.caps(data)
     local p = M.provider(data)

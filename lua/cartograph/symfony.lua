@@ -53,7 +53,7 @@ function M.attach(data)
     end
 
     local root = data.root
-    local file_lines = require('cartograph.util').file_reader(root)
+    local file_lines = require('cartograph.source').line_reader(data) -- (through the transport, CART-2277)
 
     -- name -> {method nodes}: controller resolution, ambiguity-aware
     local byname = {}
