@@ -2,6 +2,14 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-23 — a graph says which world it was extracted from (graph; cache v396)
+
+- An extraction given a transport (an overlay world, an archive or mods-dir stack) records it as `data.transport`, on
+  the inline and the parallel path, so the resolution passes, postpasses, verbs and refreshes that follow read the same
+  world; they had read the disk. No transport, or the disk default, records nothing: ordinary graphs are unchanged.
+- The cache manifest keeps a recorded archive stack, so a warm open diffs and reads through it; an overlay's in-memory
+  texts are never persisted.
+
 ## 2026-11-23 — more passes read a graph's files through its transport (k8s, proto, ansible, grpc, versionfloor, toc, flowtype)
 
 - k8s (manifests, skaffold.yaml, kustomization kind), proto, ansible, grpcpeer, versionfloor's project declarations,

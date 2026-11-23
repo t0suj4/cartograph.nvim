@@ -10028,6 +10028,9 @@ function M.extract(root, opts)
     -- display-honesty gate for edits that arrive OUTSIDE nvim, not an
     -- eviction key, so no content hash needed). store.stale() compares.
     local data = { schema = 1, root = root, provider = 'treesitter', pos_base = require('cartograph.at').BASE,
+        -- the stack this extraction READ THROUGH, declaratively, so every later reader of the graph reads the same
+        -- world (CART-2282: an overlay's defs were extracted and every reader after the extract read the disk)
+        transport = require('cartograph.source').recordable(opts and opts.transport),
         capabilities = { calls = true, litdata = true, df = 'lite' },
         -- CARRIED ON THE GRAPH so a later re-parse agrees with the build (CART-0410).
         -- Analysis re-parses (expr, lens, optimize) run long after extraction and often

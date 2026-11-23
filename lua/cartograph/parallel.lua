@@ -557,6 +557,7 @@ function M.extract(root, o)
 
     local acc = { schema = 1, root = root, provider = o.provider or 'treesitter', pos_base = require('cartograph.at').BASE,
         roots = o.roots, packs = o.packs, -- so the parent's relink applies them
+        transport = require('cartograph.source').recordable(o.transport), -- the stack the workers read through (CART-2282)
         -- the profile OVERRIDE rides to every worker exactly like packs (CART-0217):
         -- one explicit value decided in the parent, so no worker re-derives it and
         -- none can disagree about which environment it is resolving against

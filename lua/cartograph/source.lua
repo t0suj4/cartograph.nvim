@@ -73,6 +73,31 @@ function M.text_reader(data)
     end
 end
 
+--- What an EXTRACTION records on its graph as `data.transport` (CART-2282): the DECLARATIVE stack it read through, so
+--- every later reader (source.transport(data): resolution, postpasses, verbs, refresh) reads the same world. `tp` is a
+--- spec ({ {kind=…}, … }) or a live stack (its `.spec` is the declarative half); nil when there is nothing to record —
+--- no transport given, a live stack with no spec (the caller's to state), or exactly the provider's disk default
+--- (recording it would change nothing and every graph's manifest).
+function M.recordable(tp)
+    local spec = tp and (tp.read and tp.spec or (not tp.read and tp)) or nil
+    if type(spec) ~= 'table' or #spec == 0 then return nil end
+    if #spec == 1 and spec[1].kind == 'disk' then
+        local keys = 0
+        for _ in pairs(spec[1]) do keys = keys + 1 end
+        if keys == 1 then return nil end -- ({ { kind = 'disk' } }: the default, nothing to say)
+    end
+    return spec
+end
+
+--- What a CACHE may persist of `data.transport`: the stack minus nothing — but never one with an OVERLAY layer. An
+--- overlay holds in-memory edits (world.edit, a caller's what-if); persisting it would freeze them into the root's
+--- cache as if they were the tree. An archive / mods-dir stack persists, so a warm open diffs and reads through it.
+function M.persistable(spec)
+    if type(spec) ~= 'table' then return nil end
+    for _, layer in ipairs(spec) do if layer.kind == 'overlay' then return nil end end
+    return spec
+end
+
 --- The capability view of a graph.
 function M.caps(data)
     local p = M.provider(data)
