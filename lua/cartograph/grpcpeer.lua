@@ -20,7 +20,8 @@ local function norm(t) return (tostring(t):gsub('^%.', '')) end
 function M.model(root, opts)
     opts = opts or {}
     local P = require 'cartograph.proto'
-    local tp = opts.tp or { dir = function (d) return vim.fs.dir(d) end }
+    -- (given the graph, its files are FOUND through its transport too — CART-2283)
+    local tp = opts.tp or (opts.data and require('cartograph.source').transport(opts.data)) or { dir = function (d) return vim.fs.dir(d) end }
     local files = P.find(root, tp)
     -- ★ MESSAGES ARE PER FILE: microservices-demo vendors demo.proto into four services, and the copies are not all
     -- the same — a global index would read one copy's rpc against another copy's messages

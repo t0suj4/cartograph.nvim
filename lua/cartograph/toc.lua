@@ -52,13 +52,10 @@ end
 
 -- .toc/XML paths are written for a case-insensitive filesystem with
 -- backslashes; resolve them against the real tree via one recursive scan.
-local function walk(root)
+local function walk(root, T)
     local map = {}
     local function rec(rel)
-        local it = vim.uv.fs_scandir(rel == '' and root or (root .. '/' .. rel))
-        while it do
-            local name, t = vim.uv.fs_scandir_next(it)
-            if not name then break end
+        for name, t in T.dir(rel == '' and root or (root .. '/' .. rel)) do -- (the graph's transport, CART-2283)
             local r = rel == '' and name or (rel .. '/' .. name)
             if t == 'directory' then rec(r) else map[r:lower()] = r end
         end
@@ -73,7 +70,7 @@ end
 --- `data`: the graph, when the caller has one — the manifest and the files it lists are read through its transport.
 function M.load(root, data)
     root = root:gsub('/+$', '')
-    local map = walk(root)
+    local map = walk(root, require('cartograph.source').transport(data or { root = root }))
     local base = root:match('([^/]+)$') or ''
     local toc = map[(base .. '.toc'):lower()]
     if not toc then -- fall back to any manifest at the top level

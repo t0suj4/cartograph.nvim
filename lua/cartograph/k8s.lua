@@ -447,7 +447,7 @@ function M.attach(data, opts)
         data.nodes, data.edges = nodes, edges
     end
 
-    local files = (opts and opts.files) or M.find(data.root, opts and opts.transport)
+    local files = (opts and opts.files) or M.find(data.root, opts and opts.transport or require('cartograph.source').transport(data)) -- (CART-2283)
     if #files == 0 then data.k8s = nil; return stats end
     data.nodes = data.nodes or {}
     data.edges = data.edges or {}

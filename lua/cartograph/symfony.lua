@@ -53,6 +53,7 @@ function M.attach(data)
     end
 
     local root = data.root
+    local T = require('cartograph.source').transport(data) -- (the walks go through the graph's transport: CART-2283)
     local file_lines = require('cartograph.source').line_reader(data) -- (through the transport, CART-2277)
 
     -- name -> {method nodes}: controller resolution, ambiguity-aware
@@ -110,10 +111,7 @@ function M.attach(data)
     end
     local function scan_yaml(rel)
         local dirp = rel == '' and root or (root .. '/' .. rel)
-        local it = vim.uv.fs_scandir(dirp)
-        while it do
-            local name, ty = vim.uv.fs_scandir_next(it)
-            if not name then break end
+        for name, ty in T.dir(dirp) do -- (the graph's transport, CART-2283)
             if name:sub(1, 1) ~= '.' then
                 local r = rel == '' and name or (rel .. '/' .. name)
                 if ty == 'directory' then
@@ -204,10 +202,7 @@ function M.attach(data)
     local twig_node = {}
     local function scan_twig(rel)
         local dirp = rel == '' and root or (root .. '/' .. rel)
-        local it = vim.uv.fs_scandir(dirp)
-        while it do
-            local name, ty = vim.uv.fs_scandir_next(it)
-            if not name then break end
+        for name, ty in T.dir(dirp) do -- (the graph's transport, CART-2283)
             if name:sub(1, 1) ~= '.' then
                 local r = rel == '' and name or (rel .. '/' .. name)
                 if ty == 'directory' then

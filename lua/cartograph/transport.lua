@@ -279,6 +279,25 @@ M.kinds = {
             end,
             stamp = function (path) return 'overlay:' .. vim.fn.sha256(files[path]) end,
             size = function (path) return #files[path] end,
+            -- (CART-2283) the entries this layer ADDS under a directory: its files' direct children, a deeper file as its
+            -- first path segment typed 'directory'. An overlay claims only the file paths it holds, never a directory,
+            -- so S.dir merges these into whatever layer serves the directory — else a walk never finds a file that
+            -- exists only in the overlay world.
+            entries = function (path)
+                local pre = path:gsub('/+$', '') .. '/'
+                local out, seen = {}, {}
+                for f in pairs(files) do
+                    if f:sub(1, #pre) == pre then
+                        local first, more = f:sub(#pre + 1):match('^([^/]+)(/?)')
+                        if first and not seen[first] then
+                            seen[first] = true
+                            out[#out + 1] = { first, more == '/' and 'directory' or 'file' }
+                        end
+                    end
+                end
+                table.sort(out, function (a, b) return a[1] < b[1] end)
+                return out
+            end,
         }
     end,
 
@@ -549,11 +568,34 @@ local function make(transports, spec)
         return t.stamp(path)
     end
 
-    --- Iterator over a container's entries, yielding (name, type).
+    --- Iterator over a container's entries, yielding (name, type): the serving layer's, then (CART-2283) the entries a
+    --- layer that claims no directory ADDS under it (an overlay's own files), each name once. A stack without such a
+    --- layer is unchanged — the serving layer's iterator, order and all.
     function S.dir(path)
         local t = S.for_path(path)
-        if not t.dir then return function () return nil end end
-        return t.dir(path)
+        local base = t.dir and t.dir(path) or function () return nil end
+        local extra
+        for _, x in ipairs(transports) do
+            if x.entries then
+                local e = x.entries(path)
+                if #e > 0 then extra = extra or {}; vim.list_extend(extra, e) end
+            end
+        end
+        if not extra then return base end
+        local seen, i, base_done = {}, 0, false
+        return function ()
+            if not base_done then
+                local name, ty = base()
+                if name then seen[name] = true; return name, ty end
+                base_done = true
+            end
+            while true do
+                i = i + 1
+                local e = extra[i]
+                if not e then return nil end
+                if not seen[e[1]] then seen[e[1]] = true; return e[1], e[2] end
+            end
+        end
     end
 
     --- A bound reader for repeated ranged reads of one path, or nil when the

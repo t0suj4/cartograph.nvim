@@ -2,6 +2,15 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-23 — files are FOUND through the graph's transport too
+
+- A transport stack's directory listing now includes what an overlay layer adds under a directory (its own files and
+  the directories they imply), so a walk — extraction's own, and every pass below — finds a file that exists only in
+  an overlay world. A stack without an overlay lists exactly as before.
+- k8s (find), ansible's scan, the .toc loader's walk, versionfloor's gemspec listing, symfony's routing/twig scans and
+  grpcpeer (given the graph) walk the graph's transport instead of the disk. Unchanged on disk-backed trees: identical
+  outputs on microservices-demo, sylius (116 routes), rails and go.
+
 ## 2026-11-23 — a cache is the graph of a root through ONE stack (cache identity)
 
 - `cache.open` / `open_index_only` / `open_async` / `warm_streamable` / `cache.graph` take `opts.transport`, the stack

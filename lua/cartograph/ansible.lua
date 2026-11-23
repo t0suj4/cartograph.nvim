@@ -156,15 +156,13 @@ function M.attach(data)
     end
     local root = data.root
     local read = require('cartograph.source').text_reader(data) -- (the graph's text: CART-2279)
+    local T = require('cartograph.source').transport(data) -- (its walk too: CART-2283)
 
     -- ── scan the tree for yaml files + jinja templates (skip vendored) ──
     local files, j2files = {}, {}
     local function scan(rel)
         local dirp = rel == '' and root or (root .. '/' .. rel)
-        local it = vim.uv.fs_scandir(dirp)
-        while it do
-            local name, ty = vim.uv.fs_scandir_next(it)
-            if not name then break end
+        for name, ty in T.dir(dirp) do -- (the graph's transport, CART-2283)
             if name:sub(1, 1) ~= '.' then
                 local r = rel == '' and name or (rel .. '/' .. name)
                 if ty == 'directory' then

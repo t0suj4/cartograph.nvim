@@ -636,9 +636,16 @@ local ES_ALIAS = { es3 = '1999', es5 = '2009', es6 = '2015', es7 = '2016',
 function M.declarations(root)
     local out = {}
     local read = require('cartograph.source').text_reader(root)
+    -- (the root's *.gemspec, LISTED through the graph's transport too — CART-2283; sorted, as globpath returned them)
+    local T = require('cartograph.source').transport(type(root) == 'table' and root or { root = root })
     if type(root) == 'table' then root = root.root end
-    for _, g in ipairs(vim.fn.globpath(root, '*.gemspec', false, true)) do
-        local body = read(vim.fn.fnamemodify(g, ':t'))
+    local gems = {}
+    for name, ty in T.dir(root) do
+        if ty ~= 'directory' and name:match('%.gemspec$') then gems[#gems + 1] = name end
+    end
+    table.sort(gems)
+    for _, g in ipairs(gems) do
+        local body = read(g)
         local raw = body and body:match('required_ruby_version%s*=%s*["\']([^"\']+)["\']')
         if raw then
             out[#out + 1] = { source = vim.fn.fnamemodify(g, ':t'), raw = raw,
