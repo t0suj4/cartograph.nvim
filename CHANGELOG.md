@@ -2,6 +2,16 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-23 — a zip's duplicate entry names are reported, not resolved silently
+
+- An archive with two entries of one name keeps its behaviour, now stated: a read serves the LAST copy (as `unzip -o`
+  and Python's zipfile do), and a listing names the path once. It is now reported:
+  - `zip.open` returns `dups` (each name with its copies: offset, sizes, crc);
+  - transport stacks gain `anomalies(path)` (`<archive>::` names the archive);
+  - each archive package of an ecosystem roster carries `anomalies`;
+  - the roster audit (`A.anomalies`) and report (an ARCHIVES section) list them.
+- The user's 196 mod zips have none (audit: 198 packages, 0 anomalies).
+
 ## 2026-11-23 — each zipped mod of a roster is its own scope and runs under lua-factorio (graph)
 
 - In a mods-dir roster (`mods://<dir>`, extracted with `roster`), every package is a resolution boundary with the

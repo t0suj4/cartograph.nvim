@@ -111,6 +111,8 @@ function M.audit(name, opts)
         by_form = {}, enabled = 0, disabled = 0, unlisted = 0,
         hint = { checked = 0, agree = 0, disagree = {} },
         inner = { checked = 0, disagree = 0 },
+        -- per-archive anomalies (CART-2296): { { package, archive, kind, entry, copies } }
+        anomalies = {},
         deps = { required = 0, optional = 0, satisfied = 0, builtin = 0,
             missing = {}, missing_optional = {}, conflicts = {},
             version_bad = {}, version_unknown = 0, unparsed = {} },
@@ -164,6 +166,11 @@ function M.audit(name, opts)
             if p.base.prefix then
                 A.inner.checked = A.inner.checked + 1
                 if p.base.prefix ~= p.name then A.inner.disagree = A.inner.disagree + 1 end
+            end
+            for _, an in ipairs(p.anomalies or {}) do
+                A.anomalies[#A.anomalies + 1] = { package = p.name, kind = an.kind, entry = an.entry,
+                    archive = p.base.container:match('([^/]+)$') or p.base.container,
+                    copies = #(an.copies or {}) }
             end
         end
     end
@@ -318,6 +325,18 @@ function M.report(name, opts)
                     and ' — THIS is why identity is never a path: an archive\'s top'
                         .. ' directory is not its package name' or ''))
         end
+    end
+
+    -- ARCHIVE ANOMALIES (CART-2296): a duplicate entry name is said, never resolved silently
+    if #A.anomalies > 0 then
+        add('')
+        add(('  ARCHIVES   %d duplicate entry name(s) — a read serves the LAST copy, a listing names it once:')
+            :format(#A.anomalies))
+        for i = 1, math.min(5, #A.anomalies) do
+            local an = A.anomalies[i]
+            add(('    %-40s %s  x%d  (%s)'):format(an.archive, an.entry, an.copies, an.package))
+        end
+        if #A.anomalies > 5 then add(('    … and %d more'):format(#A.anomalies - 5)) end
     end
 
     -- DEPENDENCIES

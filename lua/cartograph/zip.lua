@@ -117,6 +117,7 @@ function M.open(rr, path, whole)
     local cd = read(path, cdoff, cdsize)
     if not cd or #cd < cdsize then return nil, 'truncated central directory' end
     local entries, byname, p = {}, {}, 1
+    local dups, dupof = {}, nil
     for _ = 1, count do
         if u32(cd, p) ~= SIG_CD then break end
         local nlen, elen, clen = u16(cd, p + 28), u16(cd, p + 30), u16(cd, p + 32)
@@ -130,13 +131,27 @@ function M.open(rr, path, whole)
             offset = u32(cd, p + 42),
         }
         entries[#entries + 1] = e
+        -- ★ A DUPLICATE NAME (CART-2296): two central-directory records naming one path. Zip allows it and readers
+        -- disagree about which copy a path means, so it is REPORTED, never resolved silently: `dups` lists every
+        -- repeated name with each copy (offset, sizes, crc) in directory order. What a read SERVES is the LAST record
+        -- — what Info-ZIP's `unzip -o` and Python's zipfile leave you with — and a listing names the path once.
+        if byname[e.name] then
+            dupof = dupof or {}
+            local d = dupof[e.name]
+            if not d then
+                local f = byname[e.name]
+                d = { name = e.name, copies = { { offset = f.offset, csize = f.csize, usize = f.usize, crc = f.crc } } }
+                dupof[e.name] = d; dups[#dups + 1] = d
+            end
+            d.copies[#d.copies + 1] = { offset = e.offset, csize = e.csize, usize = e.usize, crc = e.crc }
+        end
         byname[e.name] = e
         p = p + 46 + nlen + elen + clen
     end
     -- `whole` = served from memory. A caller must not replace `read` in that case:
     -- doing so sends every entry back to the substrate and throws away the
     -- read-once win (measured 196x per entry on a high-latency mount).
-    return { path = path, read = read, entries = entries, byname = byname,
+    return { path = path, read = read, entries = entries, byname = byname, dups = dups,
         whole = whole ~= nil }
 end
 

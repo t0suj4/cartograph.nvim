@@ -436,6 +436,22 @@ M.kinds = {
                 return st .. '|' .. entry
             end,
 
+            --- WHAT IS ODD ABOUT AN ARCHIVE (CART-2296), for a key inside it (`<archive>::` names the archive itself):
+            --- a list of { kind, entry, copies } — today the duplicate entry names, each with its copies in directory
+            --- order (offset, csize, usize, crc). A read serves the LAST copy and dir() lists the name once; this is
+            --- where that choice is said. {} = none; (nil, why) when the archive cannot be opened.
+            anomalies = function (key)
+                local archive = split(key)
+                if not archive then return nil, M.UNAVAILABLE end
+                local z, err = handle(archive)
+                if not z then return nil, err or M.UNAVAILABLE end
+                local out = {}
+                for _, d in ipairs(z.dups or {}) do
+                    out[#out + 1] = { kind = 'duplicate-entry', entry = d.name, copies = d.copies }
+                end
+                return out
+            end,
+
             --- Entries directly under a key's prefix, yielding (name, type) like a
             --- directory walk. Nested paths report their first segment as a
             --- 'directory' exactly once, so a caller can descend the same way it
@@ -606,6 +622,13 @@ local function make(transports, spec)
         return t.reader(path)
     end
 
+    --- A container's anomalies (CART-2296): the serving layer's list, or (nil, UNAVAILABLE) when it keeps none.
+    function S.anomalies(path)
+        local t = S.for_path(path)
+        if not t.anomalies then return nil, M.UNAVAILABLE end
+        return t.anomalies(path)
+    end
+
     --- Byte size, or nil when the substrate cannot say.
     function S.size(path)
         local t = S.for_path(path)
@@ -676,7 +699,7 @@ M.for_path, M.read, M.lines = disk_only.for_path, disk_only.read, disk_only.line
 M.read_source = disk_only.read_source
 M.read_range = disk_only.read_range
 M.resolve_entry, M.join = disk_only.resolve_entry, disk_only.join
-M.size, M.reader = disk_only.size, disk_only.reader
+M.size, M.reader, M.anomalies = disk_only.size, disk_only.reader, disk_only.anomalies
 M.stamp, M.dir = disk_only.stamp, disk_only.dir
 M.spec = disk_only.spec
 

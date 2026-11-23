@@ -321,6 +321,12 @@ function M.roster(name, opts)
                         deps = m[ident.deps_key],
                         form = form.form, base = base,
                         enabled = enabled[pname],
+                        -- what is odd about the ARCHIVE (CART-2296): duplicate entry names, said — a read serves the last
+                        -- copy; nil when none or when the form is not a container
+                        anomalies = type(base) == 'table' and (function ()
+                            local a = stack.anomalies and stack.anomalies(base.container .. '::')
+                            return a and #a > 0 and a or nil
+                        end)() or nil,
                     }
                 end
             end
