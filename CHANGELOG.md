@@ -2,6 +2,16 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-23 — more passes read a graph's files through its transport (k8s, proto, ansible, grpc, versionfloor, toc, flowtype)
+
+- k8s (manifests, skaffold.yaml, kustomization kind), proto, ansible, grpcpeer, versionfloor's project declarations,
+  the WoW .toc loader, flowtype's tsconfig / package.json / go.mod / go-file reads, consumers' roster and the
+  template-sites tactic read through the graph's transport at the path it names (an overlay world, an archive, a
+  `self://loaded` graph), via source.text_reader / line_reader. Unchanged on disk-backed trees: identical outputs on
+  microservices-demo (68 k8s files, 8 protos, 16 grpc operations), go, mootools, jquery, grocy.
+- Still the disk, filed: file DISCOVERY walks (CART-2283), environment selection before extraction (CART-2284), and an
+  extraction from an overlay does not record its transport on the graph (CART-2282).
+
 ## 2026-11-23 — registries, handlers and django routes read the argument, not the call's line (graph; cache v395)
 
 - xlang's handler fallback, greenspun's deep tier (`:CartographDiscover!`), its key-prefix fallback and django's route

@@ -64,12 +64,10 @@ local E = {
             files = {}
             for _, f in ipairs(store.files or {}) do if f:match('%.lua$') then files[#files + 1] = f end end
         end
-        local root = store.data.root
+        local text_of = require('cartograph.source').text_reader(store.data) -- (the graph's text: CART-2279)
         local sites, kinds, read, skipped = {}, {}, 0, 0
         for _, rel in ipairs(files) do
-            local fd = io.open(root .. '/' .. rel)
-            local src = fd and fd:read('a')
-            if fd then fd:close() end
+            local src = text_of(rel)
             if src and filter(src) then
                 local ok, parser = pcall(vim.treesitter.get_string_parser, src, 'lua')
                 local rows = {}

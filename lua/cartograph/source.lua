@@ -46,18 +46,30 @@ end
 --- Read through the graph's own transport at the path store.abs_in names — an overlay world's text, an archive's
 --- member, a multi-root (`self://loaded`) graph's label — never `io.open(root .. '/' .. rel)`, which reads the disk's
 --- file or none (CART-1160, CART-2271; CART-2277 moved xlang, greenspun, django and symfony onto it).
+--- `data` may be a bare ROOT string for a caller that has no graph (a tool over a directory): that is the disk.
 function M.line_reader(data)
-    local T = M.transport(data)
-    local abs_in = require('cartograph.store').abs_in
+    local read = M.text_reader(data)
     local cache = {}
     return function (rel)
         local ls = cache[rel]
         if ls == nil then
-            local src = T.read_source(abs_in(data, rel))
+            local src = read(rel)
             ls = src and vim.split(src, '\n', { plain = true }) or false
             cache[rel] = ls
         end
         return ls
+    end
+end
+
+--- The whole-text companion of line_reader (CART-2279): `read(rel)` = the file's source text through the graph's
+--- transport at store.abs_in, or nil; not memoized (a caller that reads a file twice keeps it). `data` may be a bare
+--- root string (the disk).
+function M.text_reader(data)
+    if type(data) == 'string' then data = { root = data } end
+    local T = M.transport(data)
+    local abs_in = require('cartograph.store').abs_in
+    return function (rel)
+        return (T.read_source(abs_in(data, rel)))
     end
 end
 

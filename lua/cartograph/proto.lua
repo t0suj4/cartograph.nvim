@@ -369,7 +369,10 @@ function M.attach(data, opts)
         data.nodes, data.edges = nodes, edges
     end
 
-    local files = (opts and opts.files) or M.find(data.root, opts and opts.transport)
+    -- (the graph's own transport by default, for the walk and the reads alike — CART-2279; it had been the disk module)
+    local T = opts and opts.transport or require('cartograph.source').transport(data)
+    local abs_in = require('cartograph.store').abs_in
+    local files = (opts and opts.files) or M.find(data.root, T)
     if #files == 0 then data.proto = nil; return stats end
     data.nodes = data.nodes or {}
     data.edges = data.edges or {}
@@ -381,13 +384,7 @@ function M.attach(data, opts)
 
     local parsed = {}
     for _, rel in ipairs(files) do
-        local src = (opts and opts.transport or transport).read
-            and select(1, (opts and opts.transport or transport).read(data.root .. '/' .. rel))
-        if type(src) ~= 'string' then
-            local fd = io.open(data.root .. '/' .. rel, 'r')
-            src = fd and fd:read('a') or nil
-            if fd then fd:close() end
-        end
+        local src = T.read and select(1, T.read(abs_in(data, rel)))
         if type(src) ~= 'string' then
             stats.unreadable[#stats.unreadable + 1] = rel
         else

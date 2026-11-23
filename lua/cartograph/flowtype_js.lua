@@ -50,13 +50,14 @@ function M.walker(S, files)
     -- (a bare specifier through the nearest tsconfig.json's `paths`: `"@sinclair/typebox-codegen": ["src/index.ts"]`,
     -- `"@/*": ["src/*"]`, relative to `baseUrl` or else the tsconfig's own directory; `extends` is not followed)
     local tsconf = {}
+    -- (the graph's own text — its transport, its roots — when the solver carries the graph: CART-2279)
+    local read = (S.data or type(S.root) == 'string') and require('cartograph.source').text_reader(S.data or S.root)
     local function tsconfig_of(dir)
         local c = tsconf[dir]
         if c == nil then
             c = false
-            local fd = type(S.root) == 'string' and io.open(S.root .. '/' .. (dir ~= '' and dir .. '/' or '') .. 'tsconfig.json', 'rb')
-            if fd then
-                local raw = fd:read('a'); fd:close()
+            local raw = read and read((dir ~= '' and dir .. '/' or '') .. 'tsconfig.json')
+            if raw then
                 local ok, j = pcall(vim.json.decode, raw)
                 if not ok then -- (JSONC: comments, trailing commas — stripped only when plain JSON fails: `"@/*"` is a key)
                     raw = raw:gsub('/%*.-%*/', ''):gsub('\n%s*//[^\n]*', '\n'):gsub(',(%s*[}%]])', '%1')
@@ -86,9 +87,9 @@ function M.walker(S, files)
                 local d = f:match('^(.*)/[^/]+$')
                 while d and not seen[d] do
                     seen[d] = true
-                    local fd = type(S.root) == 'string' and io.open(S.root .. '/' .. d .. '/package.json', 'rb')
-                    if fd then
-                        local ok, j = pcall(vim.json.decode, fd:read('a')); fd:close()
+                    local raw = read and read(d .. '/package.json')
+                    if raw then
+                        local ok, j = pcall(vim.json.decode, raw)
                         if ok and type(j) == 'table' and type(j.name) == 'string' then
                             pkgs[j.name] = pkgs[j.name] == nil and { dir = d, json = j } or false
                         end

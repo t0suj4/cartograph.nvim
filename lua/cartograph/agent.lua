@@ -2620,10 +2620,8 @@ local function v_mentions(store, args)
             if n.kind == 'module' and n.unparsed then
                 local st = vim.uv.fs_stat(store.abs and store.abs(n.file) or ((store.data.root or '') .. '/' .. n.file))
                 local lines = (not st or st.size <= M.BYTE_SCAN_CAP) and store.content and store.content(n) or nil
-                if not lines and not store.content then
-                    local fd = io.open((store.data.root or '') .. '/' .. n.file, 'rb')
-                    if fd and (not st or st.size <= M.BYTE_SCAN_CAP) then lines = vim.split(fd:read('a'), '\n', { plain = true }) end
-                    if fd then fd:close() end
+                if not lines and not store.content and (not st or st.size <= M.BYTE_SCAN_CAP) then
+                    lines = require('cartograph.source').line_reader(store.data)(n.file) or nil -- (the graph's text: CART-2279)
                 end
                 -- (a NUL byte means the bytes are not the text — UTF-16, a binary: a name in it would be missed, so the
                 -- file is UNREADABLE for this question and keeps the frontier open; every unparsed module is a text file

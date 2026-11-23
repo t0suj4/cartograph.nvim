@@ -2270,7 +2270,7 @@ function M.declared_for(store, runtime)
         return nil, ('the %s ecosystem declares no version_scale, so a declared version'
             .. ' has no ruler to be measured on'):format(tostring(econame))
     end
-    local decl = require('cartograph.versionfloor').declared(root, scale)
+    local decl = require('cartograph.versionfloor').declared(store.data, scale)
     if not decl then
         return nil, ('the tree declares no %s version'):format(tostring(scale))
     end

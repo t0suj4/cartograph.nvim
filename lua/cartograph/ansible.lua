@@ -155,6 +155,7 @@ function M.attach(data)
         return stats -- no yaml parser: skip, health reports it
     end
     local root = data.root
+    local read = require('cartograph.source').text_reader(data) -- (the graph's text: CART-2279)
 
     -- ── scan the tree for yaml files + jinja templates (skip vendored) ──
     local files, j2files = {}, {}
@@ -185,9 +186,8 @@ function M.attach(data)
     -- parse once; keep tree/src/anchors per file
     local parsed = {}
     for _, rel in ipairs(files) do
-        local fd = io.open(root .. '/' .. rel, 'r')
-        if fd then
-            local src = fd:read('a'); fd:close()
+        local src = read(rel)
+        if src then
             local okp, tree = pcall(function ()
                 return vim.treesitter.get_string_parser(src, 'yaml'):parse()[1]:root()
             end)
@@ -483,8 +483,8 @@ function M.attach(data)
         end
         for rel, pf in pairs(parsed) do texts[rel] = pf.src; tally(pf.src) end
         for _, rel in ipairs(j2files) do
-            local fd = io.open(root .. '/' .. rel, 'r')
-            if fd then local t = fd:read('a'); fd:close(); texts[rel] = t; tally(t) end
+            local t = read(rel)
+            if t then texts[rel] = t; tally(t) end
         end
         -- reference edges (best-effort nav): a file naming a declared var,
         -- other than that var's own declaration file, uses it

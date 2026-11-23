@@ -70,7 +70,8 @@ end
 --- Build the load-order model for an addon root. Returns model or
 --- nil, reason. model = { toc, entries = {{file, via, depth}, ...},
 --- index = {[file]=i}, handlers = {[name]=true}, directives, missing }.
-function M.load(root)
+--- `data`: the graph, when the caller has one — the manifest and the files it lists are read through its transport.
+function M.load(root, data)
     root = root:gsub('/+$', '')
     local map = walk(root)
     local base = root:match('([^/]+)$') or ''
@@ -83,13 +84,7 @@ function M.load(root)
         end
     end
     if not toc then return nil, 'no .toc manifest in ' .. root end
-    local function read(rel)
-        local f = io.open(root .. '/' .. rel, 'r')
-        if not f then return nil end
-        local t = f:read('a')
-        f:close()
-        return t
-    end
+    local read = require('cartograph.source').text_reader(data or root) -- (the graph's text when given: CART-2279)
 
     local model = { toc = toc, entries = {}, index = {}, handlers = {},
         directives = {}, missing = {} }
@@ -272,7 +267,7 @@ end
 --- (model.folder / model.parent / model.self).
 function M.attach(store)
     local root = store.data.root:gsub('/+$', '')
-    local model, why = M.load(root)
+    local model, why = M.load(root, store.data)
     if model then
         model.unlisted = {}
         for _, f in ipairs(store.files) do

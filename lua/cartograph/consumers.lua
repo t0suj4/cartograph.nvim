@@ -581,12 +581,13 @@ end
 
 --- Roster over files (rel paths under root). Aggregates a per-path census
 --- plus the full frontier list — the Encapsulate Field checklist.
+--- `root` may be the GRAPH (its transport and roots name each file) or a bare root directory (the disk) — CART-2279.
 function M.roster(root, files, spec)
     local by_path, sites, frontier, seamed, nseeds = {}, {}, {}, {}, 0
+    local read = require('cartograph.source').text_reader(root)
     for _, f in ipairs(files) do
-        local fd = io.open(root .. '/' .. f, 'r')
-        if fd then
-            local src = fd:read('*a'); fd:close()
+        local src = read(f)
+        if src then
             local r = M.scan(src, f, spec)
             if r then
                 nseeds = nseeds + r.seeds

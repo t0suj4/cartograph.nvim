@@ -632,14 +632,11 @@ local ES_ALIAS = { es3 = '1999', es5 = '2009', es6 = '2015', es7 = '2016',
 --- against an ECMAScript floor.
 --- Each: { source, raw, v, scale } — v is nil for an open-ended declaration
 --- (ESNext), which is known-but-unusable and distinct from absent.
+--- (`root` may be the GRAPH — its files are read through its transport, CART-2279 — or a bare root directory)
 function M.declarations(root)
     local out = {}
-    local function read(rel)
-        local fd = io.open(root .. '/' .. rel, 'r')
-        if not fd then return nil end
-        local s2 = fd:read('a'); fd:close()
-        return s2
-    end
+    local read = require('cartograph.source').text_reader(root)
+    if type(root) == 'table' then root = root.root end
     for _, g in ipairs(vim.fn.globpath(root, '*.gemspec', false, true)) do
         local body = read(vim.fn.fnamemodify(g, ':t'))
         local raw = body and body:match('required_ruby_version%s*=%s*["\']([^"\']+)["\']')
@@ -736,7 +733,7 @@ end
 function M.invariant(store, computed, holders, scale)
     local root = (store.data or {}).root
     if not root or root:match('^%w+://') then return { verdict = 'undeclared' } end
-    local d = M.declared(root, scale)
+    local d = M.declared(store.data, scale) -- (the graph: its manifests through its transport, CART-2279)
     if not d then return { verdict = 'undeclared' } end
     if d.jit then return { verdict = 'jit', declared = d } end -- (LuaJIT: judged by the LuaJIT column, CART-2039)
     if not d.v then
@@ -1353,7 +1350,7 @@ function M.report(store)
             end
             -- (the project's DECLARED dialect against both columns, CART-2039)
             local root = (store.data or {}).root
-            local d = root and not root:match('^%w+://') and M.declared(root, k) or nil
+            local d = root and not root:match('^%w+://') and M.declared(store.data, k) or nil
             if d and d.jit then
                 if jn > 0 then
                     L[#L + 1] = ('  ⚠ BROKEN PROMISE — %s declares LuaJIT, but LuaJIT refuses %d site(s), first %s')

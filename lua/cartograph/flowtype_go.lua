@@ -21,10 +21,10 @@ function M.walker(S, files)
     local function field(x, f) return S.field(x, f, true) end
     -- the module path (go.mod), for an import path -> its directory in the tree
     local modpath
+    -- (the graph's own text — its transport, its roots — when the solver carries the graph: CART-2279)
+    local read = (S.data or type(S.root) == 'string') and require('cartograph.source').text_reader(S.data or S.root)
     do
-        local fd = type(S.root) == 'string' and io.open(S.root .. '/go.mod')
-        local t = fd and fd:read('a')
-        if fd then fd:close() end
+        local t = read and read('go.mod')
         modpath = t and t:match('^%s*module%s+(%S+)') or t and t:match('\nmodule%s+(%S+)')
     end
     local dirs = {}
@@ -105,9 +105,7 @@ function M.walker(S, files)
     -- ── the PRE-PASS: every named type of the tree (interface or not) and the embeddings (Go promotion) ──
     for _, f in ipairs(files) do
         if f:match('%.go$') then
-            local fd = type(S.root) == 'string' and io.open(S.root .. '/' .. f, 'rb')
-            local src = fd and fd:read('a')
-            if fd then fd:close() end
+            local src = read and read(f)
             local cx = src and ctx_of(f, src)
             if cx then
                 local dir = f:match('^(.*)/[^/]+$') or '.'

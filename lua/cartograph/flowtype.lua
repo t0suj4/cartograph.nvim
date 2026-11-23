@@ -5573,7 +5573,7 @@ local function build(store, opts)
         gfwide = function () G7.GFWIDE = true end, -- (instanceof may be redefined in this tree: every guard keeps all, CART-1914)
         gfhi = function (o) G7.GFHI = G7.GFHI or {}; G7.GFHI[o] = true end, -- (a prototype whose class has a static hasInstance)
         gfany = function (o) G7.GFANY = G7.GFANY or {}; G7.GFANY[o] = true end, -- (a Proxy: its chain is whatever its trap says)
-        EXT = EXT, fn_at = fn_at, call_at = call_at, req_at = req_at, root = root, probes = {}, modports = modports,
+        EXT = EXT, fn_at = fn_at, call_at = call_at, req_at = req_at, root = root, data = store.data, probes = {}, modports = modports,
         nodes = store.data.nodes }
     -- (opts.dump: the walker's primitives RECORD — a primitive the walker calls is an instruction, what it does inside,
     -- and all the solver derives, is not: G7.M counts the depth. Installed in a function of its own: the builder is at

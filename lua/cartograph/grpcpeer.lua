@@ -27,9 +27,9 @@ function M.model(root, opts)
     local messages, services, byfile = {}, {}, {}
     local stats = { files = #files, services = 0, rpcs = 0, messages = 0, refused = 0, unknown_types = 0, streams = 0,
         copies = 0, drift = 0 }
+    local read = require('cartograph.source').text_reader(opts.data or root) -- (opts.data: the graph's text, CART-2279)
     for _, rel in ipairs(files) do
-        local fd = io.open(root .. '/' .. rel, 'rb')
-        local src = fd and fd:read('a'); if fd then fd:close() end
+        local src = read(rel)
         local r = src and P.parse(src)
         if r then
             stats.refused = stats.refused + (r.refused or 0)

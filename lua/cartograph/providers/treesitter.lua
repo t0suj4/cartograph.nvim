@@ -5339,16 +5339,9 @@ local function returned_closure(ccallee, owner, cv, node_index, data, cache)
     end
     local defs = bydef[ccallee] or {}
     if #defs ~= 1 or #(defs[1].def or {}) ~= 1 or not defs[1].l then return nil end
-    local function lines_of(file)
-        local l = cache.lines[file]
-        if l == nil then
-            local fd = io.open(data.root .. '/' .. file)
-            l = fd and vim.split(fd:read('a'), '\n', { plain = true }) or false
-            if fd then fd:close() end
-            cache.lines[file] = l
-        end
-        return l or nil
-    end
+    -- (the graph's own text, through its transport at the path it names — CART-2279)
+    cache.read = cache.read or require('cartograph.source').line_reader(data)
+    local function lines_of(file) return cache.read(file) or nil end
     local ls = lines_of(owner.file)
     local text = ls and ls[defs[1].l]
     if not text then return nil end

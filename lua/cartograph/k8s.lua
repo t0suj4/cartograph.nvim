@@ -39,12 +39,12 @@ local M = {}
 -- would be right eleven times and wrong once, which is the worst kind of wrong:
 -- it looks like it works. When no skaffold file is present the mapping is simply
 -- absent, and `dir` stays nil rather than being guessed.
-local function skaffold_map(root)
+local function skaffold_map(data)
     local out = {}
+    local read = require('cartograph.source').text_reader(data) -- (the graph's text: CART-2279)
     for _, name in ipairs({ 'skaffold.yaml', 'skaffold.yml' }) do
-        local fd = io.open(root .. '/' .. name, 'r')
-        if fd then
-            local src = fd:read('a'); fd:close()
+        local src = read(name)
+        if src then
             local image
             for line in src:gmatch('[^\n]+') do
                 local im = line:match('^%s*%-?%s*image:%s*([%w%._%-/]+)%s*$')
@@ -451,7 +451,7 @@ function M.attach(data, opts)
     if #files == 0 then data.k8s = nil; return stats end
     data.nodes = data.nodes or {}
     data.edges = data.edges or {}
-    local img2dir = skaffold_map(data.root)
+    local img2dir = skaffold_map(data)
     -- (the honesty of the INPUT, design helm-charts/02 §1: a chart root behind templated refusals is a chart that can
     -- be RENDERED; a service declared only by files git does not track is no part of the repo's answer)
     stats.chart_roots = {}
@@ -475,10 +475,9 @@ function M.attach(data, opts)
     -- and GitOps-drift findings are about exactly that disagreement.
     -- The variant is the manifest's DIRECTORY, which is measured rather than
     -- named: no list of known layouts, no guess.
+    local read = require('cartograph.source').text_reader(data) -- (the graph's text: CART-2279)
     for _, rel in ipairs(files) do
-        local fd = io.open(data.root .. '/' .. rel, 'r')
-        local src = fd and fd:read('a')
-        if fd then fd:close() end
+        local src = read(rel)
         if src then
             local docs, refused, why = M.read(src, { rendered = opts and opts.rendered })
             stats.refused = stats.refused + refused
@@ -674,9 +673,8 @@ function M.attach(data, opts)
     local component = {}
     for v in pairs(stats.variants) do
         for _, kf in ipairs({ 'kustomization.yaml', 'kustomization.yml', 'Kustomization' }) do
-            local fd = io.open(data.root .. '/' .. v .. '/' .. kf, 'r')
-            if fd then
-                local txt = fd:read('a'); fd:close()
+            local txt = read(v .. '/' .. kf)
+            if txt then
                 if txt:match('\nkind:%s*Component%s') or txt:match('^kind:%s*Component%s') then component[v] = true end
                 break
             end
