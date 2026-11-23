@@ -2,6 +2,18 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-23 — a symlinked package directory is a boundary (graph)
+
+- Boundary detection (`shapes.profiles_below`) now follows a symlinked directory exactly as file listing does: a link
+  that leaves the root is followed, an internal alias is skipped, and two aliases of one directory count once.
+- A root assembled from links (the factorio corpus: each mod a symlink) gets per-package profiles. For the factorio
+  corpus, 4 lua-factorio boundaries. Same corpus, before -> after:
+  - 4,643 calls change disposition: 3,895 no-def -> stdlib, 738 no-def -> resolved to `lua-factorio::…`, 10 typed by
+    inference;
+  - nodes +40 (minted lua-factorio externals), ref edges +552 (into them); nothing removed.
+- No other corpus moves: the other three corpora with a symlinked dir near the root (bwipp, gforth, rust) link inside
+  the root, which is skipped as before.
+
 ## 2026-11-23 — a zip's duplicate entry names are reported, not resolved silently
 
 - An archive with two entries of one name keeps its behaviour, now stated: a read serves the LAST copy (as `unzip -o`

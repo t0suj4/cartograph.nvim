@@ -43,7 +43,9 @@ io.stdout:write(vim.json.encode(out))
         root, vim.json.encode(transport or vim.NIL) }, { text = true }):wait(120000)
     vim.fn.delete(script)
     assert(r.code == 0, 'the fresh process failed: ' .. tostring(r.stderr))
-    return vim.json.decode(r.stdout:match('{.*}$'))
+    local js = (r.stdout or ''):match('^{.*}$')
+    assert(js, ('the fresh process printed no result — stdout %q, stderr %q'):format(tostring(r.stdout), tostring(r.stderr)))
+    return vim.json.decode(js)
 end
 
 local function w(path, text)

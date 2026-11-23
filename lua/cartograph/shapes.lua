@@ -549,11 +549,22 @@ function M.profiles_below(root, depth, cap, tp)
     -- (the root exists in the transport's world: a stamp, or — a directory an overlay or archive only implies has none —
     -- an entry under it)
     if T.stamp(root) == nil and T.dir(root)() == nil then return out end
+    -- ★ A SYMLINKED DIRECTORY IS WHAT THE EXTRACTION WALK SAYS IT IS (CART-2294): followed when it leaves the root, an
+    -- internal alias skipped, two aliases of one real directory probed once — the substrate's resolve_entry, the rule
+    -- list_files applies. Testing the raw entry type skipped every link, so the symlink-assembled factorio corpus
+    -- (each mod a link) had its files extracted and no mod's marker seen: no boundary, no lua-factorio profile.
+    local seen_real = {}
     local function walk(dir, rel, d)
         if d > depth or probed >= cap then return end
         local subs = {}
         for n, t in T.dir(dir) do
-            if t == 'directory' and not M.BELOW_SKIP[n] then subs[#subs + 1] = n end
+            local r = rel == '' and n or (rel .. '/' .. n)
+            local rty, canon = t, nil
+            if T.resolve_entry then rty, canon = T.resolve_entry(root, r, t) end
+            if canon then
+                if seen_real[canon] then rty = t else seen_real[canon] = true end
+            end
+            if rty == 'directory' and not M.BELOW_SKIP[n] then subs[#subs + 1] = n end
         end
         table.sort(subs)
         for _, n in ipairs(subs) do
