@@ -87,7 +87,7 @@ local _shapes_mod -- lazy (avoid a load cycle: shapes → config, never us)
 --- detection would let a typo change how a whole graph resolves while reporting
 --- success — the same failure that let an INGREDIENT artifact be selected as a
 --- portability target and report "0 LOST" (CART-0209). env_usable is the fence.
-local function active_profile_for(root, override)
+local function active_profile_for(root, override, tp)
     if override == false then return nil end -- explicit NONE: the `{}` of this axis
     if override ~= nil then
         local prof, err = _profile_mod.env_usable(override)
@@ -102,7 +102,7 @@ local function active_profile_for(root, override)
     -- (discourse/app/models under a Rails app) inherits its L2 profile — root-
     -- only probing can't see a marker two levels up. Bounded ancestor walk,
     -- .git-boundary-stopped, so a framework-SOURCE repo never false-activates.
-    local pf = _shapes_mod.profile_for(root)
+    local pf = _shapes_mod.profile_for(root, tp) -- (probed through the extraction's transport: CART-2284)
     if pf then return _profile_mod.load(pf.profile) end
     return nil
 end
@@ -1152,7 +1152,7 @@ end
 --- resolution an import edge gets), { call = callee node } -> that callee's range 'sl:sc:el:ec' (the call record's `at`)
 --- -> { file | nil, rangekey | nil } | nil
 M._MODVAL = setmetatable({}, { __mode = 'k' })
-function M._modval(v, spec, file, importable, root)
+function M._modval(v, spec, file, importable, root, tp)
     if not v then return nil end
     if v.mod then
         -- (memo per importable set: `M.f()` through `local M = require 'x'` asks for x at every call)
@@ -1161,7 +1161,7 @@ function M._modval(v, spec, file, importable, root)
         local key = file .. '\0' .. v.mod
         local f = memo[key]
         if f == nil then
-            f = spec.resolve_import and spec.resolve_import(v.mod, importable, file, root) or false
+            f = spec.resolve_import and spec.resolve_import(v.mod, importable, file, root, nil, tp) or false
             memo[key] = f
         end
         return f and { f } or nil
@@ -10054,7 +10054,7 @@ function M.extract(root, opts)
     local packnames = opts and opts.packs
     if packnames == nil then
         _shapes_mod = _shapes_mod or require 'cartograph.shapes'
-        packnames = _shapes_mod.packs_for(root)
+        packnames = _shapes_mod.packs_for(root, tp) -- (through the extraction's transport: CART-2284)
     end
     local active_packs = {}
     for _, pn in ipairs(packnames) do
@@ -10066,7 +10066,7 @@ function M.extract(root, opts)
     -- opts.profile DISPOSES of the shape's choice (CART-0217): a name activates that
     -- profile, `false` activates none. Recorded on data.profile like the detected
     -- case, so relink/refresh and the cache identity see what was actually used.
-    local active_profile = active_profile_for(root, opts and opts.profile)
+    local active_profile = active_profile_for(root, opts and opts.profile, tp)
     -- ★ BOUNDARIES (CART-2108): with no override, a POLYGLOT root (a build marker below adds a language's profile the
     -- upward probe lacks) resolves its profile per file — boundary, then language. data.profiles carries the structure
     -- (relink, workers, the cache); data.profile becomes the display summary. A TRIVIAL root takes the path above,
@@ -10075,7 +10075,7 @@ function M.extract(root, opts)
     if opts and opts.profiles then
         bounds = require('cartograph.boundary').from_data(opts.profiles)
     elseif not (opts and opts.profile ~= nil) and type(root) == 'string' then
-        local Bd = require('cartograph.boundary').detect(root)
+        local Bd = require('cartograph.boundary').detect(root, { transport = tp })
         if not Bd.trivial then bounds = Bd end
     end
     if bounds then
@@ -10519,7 +10519,7 @@ local MATCH_OPTS = { match_limit = 65536 }
                 -- what it RETURNS where that is a module (lua's loader: `return require 'x'`, a pcall-require local, a
                 -- call whose function does): the module file, or the returning call's callee range (CART-1406)
                 if spec.fn_returns then
-                    local mv = M._modval(spec.fn_returns(defn, src, jvt_sm), spec, file, importable, root)
+                    local mv = M._modval(spec.fn_returns(defn, src, jvt_sm), spec, file, importable, root, tp)
                     if mv then nodes[#nodes].retmod, nodes[#nodes].retcall = mv[1], mv[2] end
                 end
                 -- (a BASIS it fills from a parameter — `B.x` is that parameter's x, for x in a constant list: the binder key
@@ -11133,7 +11133,7 @@ local MATCH_OPTS = { match_limit = 65536 }
                         local site = sr * 4096 + sc
                         local rawpath = node_text(pathn, src)
                         local target = folded and folded.target or spec.resolve_import(
-                            rawpath, importable, file, root, ictx)
+                            rawpath, importable, file, root, ictx, tp)
                         if not target and bindn then
                             -- a BARE specifier: not relative, not absolute, not a
                             -- URL. `lodash/fp` and `@scope/pkg` keep their package
@@ -11700,7 +11700,7 @@ local MATCH_OPTS = { match_limit = 65536 }
                                     if av and av.own then s1 = 'f:' .. file
                                     elseif av and av.param then s1 = 'p:' .. av.param .. ':' .. av.owner
                                     elseif av then
-                                        local mv = M._modval(av, spec, file, importable, root)
+                                        local mv = M._modval(av, spec, file, importable, root, tp)
                                         s1 = mv and (mv[1] and ('f:' .. mv[1]) or ('c:' .. mv[2])) or nil
                                     end
                                     if s1 then aval = aval or {}; aval[#argv] = s1 end
@@ -11780,7 +11780,7 @@ local MATCH_OPTS = { match_limit = 65536 }
                         local p1 = import_path(args, arg1n, src, spec,
                             constDefs[file])
                         local target = p1
-                            and spec.resolve_import(p1, importable, file, root)
+                            and spec.resolve_import(p1, importable, file, root, nil, tp)
                         if target and target ~= file then
                             local ibind = spec.import_bind and spec.import_bind(calln, src) or nil
                             local pt = calln:parent()
@@ -11800,7 +11800,7 @@ local MATCH_OPTS = { match_limit = 65536 }
                     local pl = spec.import_call_like
                         and import_path(args, arg1n, src, spec, constDefs[file])
                     if pl and spec.import_call_like(full, pl) then
-                        local target = spec.resolve_import(pl, importable, file, root)
+                        local target = spec.resolve_import(pl, importable, file, root, nil, tp)
                         if target and target ~= file then
                             -- (via: WHY it is hedged — a loader recognised by its NAME, CART-2126)
                             edges[#edges + 1] = { from = file, to = target,
@@ -11874,7 +11874,7 @@ local MATCH_OPTS = { match_limit = 65536 }
                     -- (the RECEIVER's module, where it is one: a module file, or the callee range of the call that produces
                     -- it — the loader chain `require('x').load().f()` / `local A = load(); A.f()`, CART-1406)
                     if spec.receiver_value then
-                        local mv = M._modval(spec.receiver_value(calln, src, jvt_sm), spec, file, importable, root)
+                        local mv = M._modval(spec.receiver_value(calln, src, jvt_sm), spec, file, importable, root, tp)
                         if mv then c.rmod, c.rcall = mv[1], mv[2] end
                     end
                     c.aval = aval
@@ -11948,7 +11948,7 @@ local MATCH_OPTS = { match_limit = 65536 }
         -- `NAME.member()` calls against it (same edge shape as import_call).
         if spec.scan_imports and spec.resolve_import then
             for _, imp in ipairs(spec.scan_imports(tsroot, src)) do
-                local target = spec.resolve_import(imp.path, importable, file, root)
+                local target = spec.resolve_import(imp.path, importable, file, root, nil, tp)
                 if target and target ~= file then
                     edges[#edges + 1] = { from = file, to = target,
                         kind = 'import', bind = imp.alias, inferred = true, lazy = imp.lazy }
@@ -13392,7 +13392,7 @@ function M._relink(data, touched, opts)
     -- data.profile is only the display summary ('node+otp' loads nothing), so relink reads the structure, never the name
     local bounds = data.profiles and require('cartograph.boundary').from_data(data.profiles) or nil
     local active_profile = not bounds and ((data.profile and _profile_mod.load(data.profile))
-        or active_profile_for(data.root)) or nil
+        or active_profile_for(data.root, nil, require('cartograph.source').transport(data))) or nil
     -- record the active profile on the parallel-parent result too (extract stamps
     -- it inline; relink is the parallel path — keep the provenance field consistent)
     if active_profile then data.profile = active_profile.runtime end

@@ -2,6 +2,18 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-23 — the environment is chosen in the world the extraction reads
+
+- Project shapes (marker files, an implied directory, a WoW manifest's head, a `.cabal` found by listing, node's
+  `package.json` entry points), and so the L2 profile, the packs and the polyglot boundaries, are probed through the
+  extraction's transport — inline, parallel, relink, and the cache's profile-identity gate (through the manifest's
+  recorded stack). `shapes.probe / select_env / profile_for / packs_for / profiles_below` and `boundary.detect /
+  identity` take it; nil is the disk, as before.
+- erlfeatures (configure.ac, vars.config.in, rebar.config, the gated sources, listed and read) and go's module path
+  (go.mod, `resolve_import`'s 6th argument) read through it too.
+- Unchanged on disk-backed trees: identical profile / packs / boundaries / counts on rails, factorio-mods, desynced,
+  erlang (5 features), go, sylius, python and microservices-demo.
+
 ## 2026-11-23 — the last three graph walks go through the transport (helm charts, the Forth provider, Lua packages)
 
 - helmgraph finds charts and their templates, and reads values/templates, through the graph's transport (template order

@@ -43,7 +43,8 @@ function M.detect(root, opts)
         end
         return b
     end
-    local up = type(root) == 'string' and shapes.profile_for(root) or nil
+    local tp = opts and opts.transport -- (the extraction's transport: the markers are read in its world, CART-2284)
+    local up = type(root) == 'string' and shapes.profile_for(root, tp) or nil
     local uplang = up and lang_of_runtime(up.profile)
     local rb = get('', up and 'computed' or 'default')
     if up then
@@ -51,7 +52,7 @@ function M.detect(root, opts)
         if uplang then rb.langs[uplang] = up.profile end
         B.root_profile = up.profile
     end
-    for _, row in ipairs((type(root) == 'string' and shapes.profiles_below(root, M.DEPTH)) or {}) do
+    for _, row in ipairs((type(root) == 'string' and shapes.profiles_below(root, M.DEPTH, nil, tp)) or {}) do
         local b = get(row.dir, 'computed')
         b.markers[#b.markers + 1] = row.name
         local lang = lang_of_runtime(row.profile)
@@ -128,8 +129,8 @@ end
 
 --- the root's PROFILE IDENTITY for the cache gate -> name, stamp, key. TRIVIAL: today's (upward name, its stamp),
 --- no key. POLYGLOT: the summary, the runtimes' joined stamps, the canonical key
-function M.identity(root)
-    return M.identity_of(M.detect(root))
+function M.identity(root, tp)
+    return M.identity_of(M.detect(root, { transport = tp }))
 end
 function M.identity_of(B)
     if B.trivial then

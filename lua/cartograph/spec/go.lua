@@ -257,17 +257,22 @@ local GO_DIR_FILES = setmetatable({}, { __mode = 'k' }) -- (files set -> { dir -
 -- an import path of THIS module, as a directory relative to the graph root: go.mod (found at or above root) names the
 -- module; the root may be a subtree of it (kubelet = k8s.io/kubernetes/pkg/kubelet). -> rel dir | nil (another module)
 local GO_MODS = {}
-local function go_module_rel(path, root)
+-- (per TRANSPORT too, CART-2284: go.mod is read in the world the extraction reads — an overlay's, an archive's — and
+-- the same root under another stack is another answer; above the root no layer claims a path and the disk answers)
+local GO_MODS_BY = setmetatable({}, { __mode = 'k' })
+local function go_module_rel(path, root, tp)
     if not root then return nil end
-    local m = GO_MODS[root]
+    local T = tp or require 'cartograph.transport'
+    local cache = GO_MODS
+    if tp then cache = GO_MODS_BY[tp] or {}; GO_MODS_BY[tp] = cache end
+    local m = cache[root]
     if m == nil then
         m = false
         local dir, sub = root, ''
         while dir and dir ~= '' and dir ~= '/' do
-            local fd = io.open(dir .. '/go.mod', 'r')
-            if fd then
-                local mod = fd:read('*a'):match('module%s+([^%s]+)')
-                fd:close()
+            local text = T.read_source(dir .. '/go.mod')
+            if text then
+                local mod = text:match('module%s+([^%s]+)')
                 if mod then m = { mod = mod, sub = sub } end
                 break
             end
@@ -276,7 +281,7 @@ local function go_module_rel(path, root)
             sub = sub == '' and base or (base .. '/' .. sub)
             dir = parent
         end
-        GO_MODS[root] = m
+        cache[root] = m
     end
     if not m then return nil end
     local full = m.sub == '' and m.mod or (m.mod .. '/' .. m.sub)
@@ -502,7 +507,8 @@ return {
             local last = path:gsub('"', ''):match('([%w_]+)/?$')
             return last
         end,
-        resolve_import = function (path, files, _, root)
+        -- (the 6th argument: the extraction's transport, CART-2284 — the 5th is a language's import context, java's)
+        resolve_import = function (path, files, _, root, _, tp)
             -- module-path imports: find the suffix that exists in-repo,
             -- resolving to the package dir's eponymous or first-known file
             path = path:gsub('"', '')
@@ -520,7 +526,7 @@ return {
             -- test_helpers.go, and `htesting.IsTest` read nothing; the import unit is the directory, CART-1580). Only
             -- an import of THIS MODULE (go.mod's path is its prefix) is a directory here: a suffix match took kubelet's
             -- `k8s.io/cri-client/pkg/logs` for its own logs/ and minted an import cycle go forbids.
-            local rel = go_module_rel(path, root)
+            local rel = go_module_rel(path, root, tp)
             if not rel then return nil end
             local bydir = GO_DIR_FILES[files]
             if not bydir then

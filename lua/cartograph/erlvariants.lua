@@ -57,7 +57,7 @@ function M.attach(data)
         local r = c.refused
         if r and r.rule == 'samefile' and r.cands and #r.cands >= 2 and c.file and c.file:match('%.erl$') and c.fn then
             stats.refusals = stats.refusals + 1
-            regions[c.file] = regions[c.file] or F.regions(root .. '/' .. c.file)
+            regions[c.file] = regions[c.file] or F.regions(root .. '/' .. c.file, require('cartograph.source').transport(data)) -- (CART-2284)
             local paths, ok_all, macro = {}, true, nil
             for i, id in ipairs(r.cands) do
                 local n = byid[id]

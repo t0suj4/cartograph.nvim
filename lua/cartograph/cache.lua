@@ -2386,10 +2386,12 @@ end
 -- a profile — 73 of 75 measured roots) answers exactly the old (name, stamp) and no key, so its manifest and its
 -- cache validity are byte-identical; a POLYGLOT root answers (summary, joined stamps, canonical key) and the key is
 -- gated too — a marker added or removed below, or a runtime's artifact edited, is a clean miss
-local function profile_id(nroot)
+-- (`tp`: the stack the graph is read through — the profile is detected in THAT world, as the extraction detected it:
+-- CART-2284. The manifest's recorded transport, which CART-2285's gate has already matched to the request.)
+local function profile_id(nroot, tp)
     local ok_b, bnd = pcall(require, 'cartograph.boundary')
     if not ok_b then return nil, nil, nil end
-    return bnd.identity(nroot)
+    return bnd.identity(nroot, tp)
 end
 
 --- Was this graph built with a PROFILE OVERRIDE (CART-0217)? True when what the
@@ -2408,7 +2410,7 @@ end
 --- guard that will be forgotten.
 local function profile_overridden(data)
     local _, nroot = M.path(data.root)
-    return data.profile ~= (select(1, profile_id(nroot)))
+    return data.profile ~= (select(1, profile_id(nroot, data.transport)))
 end
 
 --- Every DECLARATIVE ARTIFACT the graph's resolution consulted, as one key. No
@@ -2450,7 +2452,7 @@ local function read_manifest(root)
         -- stamp) must equal what this cache was built with, else its minted/disposed
         -- resolution is stale ([[cartograph-repo-shapes]] stamping gap). A mismatch
         -- = a clean cache miss → cold re-extract. Profileless roots: nil == nil.
-        local cur_prof, cur_stamp, cur_bounds = profile_id(nroot)
+        local cur_prof, cur_stamp, cur_bounds = profile_id(nroot, m.transport)
         -- (a POLYGLOT root on both sides whose boundaries changed is not a whole miss: boundary phase 2, CART-2132 — the
         -- files whose profile changed re-extract warm. The stale manifest rides as a THIRD value, only after every other
         -- gate below passed; a non-nil FIRST value still means "fully valid" to every caller)
@@ -3230,7 +3232,7 @@ local function rebound_plan(m, root)
     local ts = require 'cartograph.providers.treesitter'
     local pmod = require 'cartograph.spec.profile'
     local _, nroot = M.path(root)
-    local newB = bnd.detect(nroot)
+    local newB = bnd.detect(nroot, { transport = m.transport })
     if newB.trivial then return nil end
     local oldB = bnd.from_data(m.profiles)
     if not oldB then return nil end

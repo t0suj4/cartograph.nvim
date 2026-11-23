@@ -510,7 +510,7 @@ function M.extract(root, o)
     -- then shares one explicit list, no divergence. Explicit o.packs (incl. {})
     -- DISPOSES. A multi-root (self://) corpus has no single shape root → skip.
     if o.packs == nil and not o.roots then
-        o.packs = require('cartograph.shapes').packs_for(root)
+        o.packs = require('cartograph.shapes').packs_for(root, tstack) -- (CART-2284)
     end
     -- ★ DECIDED ONCE IN THE PARENT, FROM THE FULL LIST (CART-0410), for the same
     -- reason packs and profile are: a worker sees a BATCH, and a batch of headers
@@ -535,7 +535,7 @@ function M.extract(root, o)
     -- A trivial root ships none and stays exactly as before
     if o.profiles == nil and o.profile == nil and not o.roots and type(root) == 'string' then
         local Bd = require 'cartograph.boundary'
-        local B = Bd.detect(root)
+        local B = Bd.detect(root, { transport = tstack }) -- (in the stack's world: CART-2284)
         if not B.trivial then o.profiles = Bd.to_data(B) end
     end
 

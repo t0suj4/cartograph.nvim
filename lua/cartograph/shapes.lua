@@ -11,20 +11,30 @@
 
 local M = {}
 
+-- ★ THE TRANSPORT A PROBE READS THROUGH (CART-2284): the environment is chosen from the SAME world the extraction reads
+-- — an overlay's package.json, an archive's go.mod — not the disk's. M.probe sets it for the duration of one probe
+-- (restored after, so a nested probe is safe); every marker test and configure read below goes through it. The disk
+-- module when nobody says otherwise. A path no layer claims (an ancestor ABOVE the root) falls through to the disk.
+local CUR = require 'cartograph.transport'
+
 local function has(root, rel)
-    return vim.uv.fs_stat(root .. '/' .. rel) ~= nil
+    local path = root .. '/' .. rel
+    if CUR.stamp(path) ~= nil then return true end
+    -- (a directory an overlay implies has no stamp of its own: it is in its parent's merged listing)
+    local parent, name = path:match('^(.*)/([^/]+)$')
+    if not parent then return false end
+    for n in CUR.dir(parent) do if n == name then return true end end
+    return false
 end
 
 -- any file matching `*.<ext>` at the root (for variable-named markers like
 -- <pkg>.cabal); returns the filename or nil
 local function has_ext(root, ext)
-    local it = vim.uv.fs_scandir(root)
-    while it do
-        local name, ty = vim.uv.fs_scandir_next(it)
-        if not name then break end
+    for name, ty in CUR.dir(root) do
         if ty ~= 'directory' and name:match('%.' .. ext .. '$') then return name end
     end
 end
+local function read(path) return (CUR.read_source(path)) end
 
 -- Each entry: name, detect(root) -> evidence string | nil, and a preset given as
 -- a static `config`, a `configure(root)` that reads files, or BOTH — the two
@@ -142,17 +152,11 @@ M.registry = {
         name = 'wow-addon',
         detect = function (root)
             local function manifest(path)
-                local fd = io.open(path, 'rb')
-                if not fd then return false end
-                local head = fd:read(512) or ''
-                fd:close()
+                local head = (CUR.read_range(path, 0, 512)) or ''
                 return head:find('## *Interface *:') ~= nil
             end
-            local it = vim.uv.fs_scandir(root)
             local dirs = {}
-            while it do
-                local name, ty = vim.uv.fs_scandir_next(it)
-                if not name then break end
+            for name, ty in CUR.dir(root) do
                 if ty ~= 'directory' and name:match('%.toc$') and manifest(root .. '/' .. name) then return name end
                 if ty == 'directory' then dirs[#dirs + 1] = name end
             end
@@ -368,10 +372,9 @@ M.registry = {
         config = { profile = 'node' },
         -- the manifest NAMES its entry points: read main/bin/module
         configure = function (root)
-            local fd = io.open(root .. '/package.json', 'r')
-            if not fd then return nil end
-            local ok, pkg = pcall(vim.json.decode, fd:read('a'))
-            fd:close()
+            local text = read(root .. '/package.json')
+            if not text then return nil end
+            local ok, pkg = pcall(vim.json.decode, text)
             if not ok or type(pkg) ~= 'table' then return nil end
             local eps = {}
             local function add(p)
@@ -395,7 +398,17 @@ M.registry = {
 --- Every registry entry probed against `root`: { {name, evidence?,
 --- config?}, ... } — evidence nil = did not match (the explainer
 --- shows both).
-function M.probe(root)
+--- `tp`: the transport to probe through (a live stack or a spec; nil = the disk) — CART-2284.
+function M.probe(root, tp)
+    if tp and not tp.read then tp = require('cartograph.transport').build(tp) end
+    local saved = CUR
+    CUR = tp or require 'cartograph.transport'
+    local ok, out = pcall(M._probe, root)
+    CUR = saved
+    if not ok then error(out, 0) end
+    return out
+end
+function M._probe(root)
     local out = {}
     for _, s in ipairs(M.registry) do
         local ev = s.detect(root)
@@ -476,7 +489,7 @@ local SELECT = {
 --- A RECORD, not a list with an extra key, deliberately: `packs_for`'s list is
 --- serialized into worker opts (parallel.lua) and compared with deep equality by
 --- the shape specs, so a stowaway field would ride over the wire and break both.
-function M.select_env(root, what)
+function M.select_env(root, what, tp)
     local d = assert(SELECT[what], 'no such environment axis: ' .. tostring(what))
     local union = d.combine == 'union'
     if type(root) ~= 'string' or shapes_disabled() then
@@ -484,7 +497,7 @@ function M.select_env(root, what)
     end
     local seen, out, by = {}, {}, {}
     for _, dir in ipairs(ancestor_dirs(root)) do
-        for _, p in ipairs(M.probe(dir)) do
+        for _, p in ipairs(M.probe(dir, tp)) do
             local v = p.evidence and p.config and p.config[d.key]
             if v then
                 if not union then
@@ -512,8 +525,8 @@ end
 --- Returns { profile, dir, name, evidence, inherited } or nil. DISPOSITION-tier:
 --- a profile only affects files of its own language, so a cross-language ancestor
 --- match is inert (eff_spec wraps it per-lang).
-function M.profile_for(root)
-    local r = M.select_env(root, 'profile')
+function M.profile_for(root, tp)
+    local r = M.select_env(root, 'profile', tp)
     if not r then return nil end
     return { profile = r.value, dir = r.dir, name = r.name,
         evidence = r.evidence, inherited = r.inherited }
@@ -527,17 +540,19 @@ end
 --- Returns { { dir = rel, name = shape, profile = runtime } }, sorted by dir.
 -- (CART-2108: exactly the approved boundary design's skip list — .git, node_modules, deps, _build; kb polyglot-root-boundaries-design §3)
 M.BELOW_SKIP = { ['.git'] = true, node_modules = true, deps = true, _build = true }
-function M.profiles_below(root, depth, cap)
+function M.profiles_below(root, depth, cap, tp)
     depth, cap = depth or 2, cap or 200
     local out, probed = {}, 0
-    if type(root) ~= 'string' or shapes_disabled() or vim.fn.isdirectory(root) ~= 1 then return out end
+    if tp and not tp.read then tp = require('cartograph.transport').build(tp) end
+    local T = tp or require 'cartograph.transport'
+    if type(root) ~= 'string' or shapes_disabled() then return out end
+    -- (the root exists in the transport's world: a stamp, or — a directory an overlay or archive only implies has none —
+    -- an entry under it)
+    if T.stamp(root) == nil and T.dir(root)() == nil then return out end
     local function walk(dir, rel, d)
         if d > depth or probed >= cap then return end
-        local it = vim.uv.fs_scandir(dir)
         local subs = {}
-        while it do
-            local n, t = vim.uv.fs_scandir_next(it)
-            if not n then break end
+        for n, t in T.dir(dir) do
             if t == 'directory' and not M.BELOW_SKIP[n] then subs[#subs + 1] = n end
         end
         table.sort(subs)
@@ -545,7 +560,7 @@ function M.profiles_below(root, depth, cap)
             if probed >= cap then return end
             local sd, sr = dir .. '/' .. n, rel == '' and n or (rel .. '/' .. n)
             probed = probed + 1
-            for _, p in ipairs(M.probe(sd)) do
+            for _, p in ipairs(M.probe(sd, T)) do
                 local v = p.evidence and p.config and p.config.profile
                 if v then out[#out + 1] = { dir = sr, name = p.name, profile = v } end
             end
@@ -567,8 +582,8 @@ end
 --- before CART-0218. EXTRACTION-tier: a pack changes the graph (synth defs), so
 --- this only DEFAULTS when no explicit packs were given; explicit opts.packs
 --- (incl. {}) DISPOSES (the doctrine).
-function M.packs_for(root)
-    return M.select_env(root, 'packs').values
+function M.packs_for(root, tp)
+    return M.select_env(root, 'packs', tp).values
 end
 
 -- what THIS module added to config (per key): stripped before the next

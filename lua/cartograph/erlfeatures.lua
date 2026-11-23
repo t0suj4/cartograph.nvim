@@ -25,9 +25,9 @@
 local tsutil = require 'cartograph.spec.tsutil' -- (tsutil.inext: indexed child iteration, CART-1453)
 local M = {}
 
-local function read(p)
-    local fd = io.open(p, 'rb'); if not fd then return nil end
-    local s = fd:read('a'); fd:close(); return s
+-- (`T`: the transport to read through — the graph's world when a pass hands it one, the disk otherwise: CART-2284)
+local function read(p, T)
+    return (((T or require('cartograph.transport')).read(p)))
 end
 
 local function lines_of(src)
@@ -37,9 +37,9 @@ local function lines_of(src)
 end
 
 --- configure.ac feature switches and their DEFAULT, read from the help string the maintainers wrote
-function M.configure(root)
+function M.configure(root, T)
     local path = root .. '/configure.ac'
-    local src = read(path)
+    local src = read(path, T)
     local out = {}
     if not src then return out end
     local L = lines_of(src)
@@ -61,9 +61,9 @@ function M.configure(root)
 end
 
 --- rebar variable -> configure feature ({var, @feature@} in vars.config.in)
-function M.vars(root)
+function M.vars(root, T)
     local out = {}
-    local src = read(root .. '/vars.config.in')
+    local src = read(root .. '/vars.config.in', T)
     if not src then return out end
     for var, feat in src:gmatch('{%s*([%w_]+)%s*,%s*@([%w_]+)@%s*}') do out[var] = feat end
     return out
@@ -72,10 +72,10 @@ end
 local function atom(t) return t and t.t == 'atom' and t.v or nil end
 
 --- what rebar.config's if_var_true / if_var_false wrappers gate: macros (erl_opts {d, 'M'}) and dependencies
-function M.rebar(root)
+function M.rebar(root, T)
     local path = root .. '/rebar.config'
     local out = { macros = {}, deps = {}, always = {} }
-    local src = read(path)
+    local src = read(path, T)
     if not src then return out end
     local ok, parser = pcall(vim.treesitter.get_string_parser, src, 'erlang')
     if not ok then return out end
@@ -125,8 +125,8 @@ end
 
 --- the preprocessor branches of one erlang file, nested: -ifdef/-ifndef … [-else] … -endif (an -if(Expr) is
 --- tracked for nesting only)
-function M.regions(file)
-    local src = read(file)
+function M.regions(file, T)
+    local src = read(file, T)
     local out = {}
     if not src then return out end
     local stack = {}
@@ -157,8 +157,8 @@ local function functions_in(L, a, b)
 end
 
 --- per gated macro: the chain from configure to the code it compiles out by default
-function M.features(root)
-    local conf, vars, rb = M.configure(root), M.vars(root), M.rebar(root)
+function M.features(root, T)
+    local conf, vars, rb = M.configure(root, T), M.vars(root, T), M.rebar(root, T)
     local feats = {}
     for macro, g in pairs(rb.macros) do
         local fname = vars[g.var] or g.var
@@ -173,12 +173,18 @@ function M.features(root)
         feats[macro] = f
     end
     for _, dir in ipairs({ 'src', 'include' }) do
-        for _, file in ipairs(vim.fn.glob(root .. '/' .. dir .. '/*.[eh]rl', false, true)) do
+        -- (listed through the transport too, sorted as glob returned them)
+        local files = {}
+        for name, ty in (T or require('cartograph.transport')).dir(root .. '/' .. dir) do
+            if ty ~= 'directory' and name:sub(1, 1) ~= '.' and name:match('%.[eh]rl$') then files[#files + 1] = root .. '/' .. dir .. '/' .. name end
+        end
+        table.sort(files)
+        for _, file in ipairs(files) do
             local L
-            for _, r in ipairs(M.regions(file)) do
+            for _, r in ipairs(M.regions(file, T)) do
                 local f = feats[r.macro]
                 if f and f.defined_by_default ~= nil then
-                    L = L or lines_of(read(file) or '')
+                    L = L or lines_of(read(file, T) or '')
                     -- the branch compiled when the macro is NOT defined (default off): ifndef's THEN, ifdef's ELSE
                     local on_a, on_b -- the branch that needs the feature ON
                     local then_a, then_b = r.start + 1, (r.else_ or r.stop) - 1
