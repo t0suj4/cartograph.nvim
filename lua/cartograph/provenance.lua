@@ -67,6 +67,16 @@ end
 ---   TIME     the entry was made no later than C (its ts <= C's committer time) — a commit cannot hold a later edit
 ---   LANDING  the entry's change was not already in C's PARENT: it LANDED before C when, for every line it added, the
 ---            parent's file holds at least as many copies as the entry's after-image does
+-- ★ THE TIME BOUNDS ALLOW FOR A CLOCK THAT STEPS (CART-2287). An entry's `ts` (os.time() when it was journaled) and a
+-- commit's %ct are two WALL-CLOCK readings, and the wall clock is not monotonic: MEASURED on this WSL2 host, 573
+-- backward steps in one day (systemd-journald's realtime-minus-monotonic offset), 0.40 to 1.24 s each, none forward.
+-- A step between an edit and its commit made the commit's second EARLIER than the edit's: both edits of a commit
+-- fell outside its window and its note held no entries — replay_spec failed once that way in a full parallel run, and
+-- a commit dated 2 s before its edits reproduces it every time. Every comparison below tolerates CLOCK_SLACK seconds:
+-- ~4x the largest step measured, far inside what the bounds exist for (an entry HOURS older, or a later entry 100 s
+-- after a commit, never explains it).
+M.CLOCK_SLACK = 5
+
 function M.attribute(repo, range)
     local E = M.entries(repo)
     -- per repo-relative file: the entries that touched it, each with its added lines and its after-image line counts
@@ -111,7 +121,7 @@ function M.attribute(repo, range)
                 -- edit made before the parent was committed and left out of it). MEASURED: with the landing bound alone,
                 -- 5 older entries still claimed a few bytes — lines they added were edited again later, so the parent
                 -- no longer held them all and they read as "not landed"
-                local eligible = en.ts <= ct and not landed and not (en.ts < pt and any_landed)
+                local eligible = en.ts <= ct + M.CLOCK_SLACK and not landed and not (en.ts < pt - M.CLOCK_SLACK and any_landed)
                 if eligible then
                     for _, l in ipairs(en.added) do
                         pool[l] = pool[l] or {}
@@ -233,7 +243,7 @@ local function build(repo, sha)
         return true
     end
     for id, e in pairs(byid) do
-        if e.status == 'applied' and (e.ts or 0) >= pt and (e.ts or 0) <= ct then
+        if e.status == 'applied' and (e.ts or 0) >= pt - M.CLOCK_SLACK and (e.ts or 0) <= ct + M.CLOCK_SLACK then
             for rel, f in pairs(e.files or {}) do
                 local key = (e._prefix or '') .. rel
                 if changed[key] and not landed_in_parent(key, f) then want[id] = true; break end

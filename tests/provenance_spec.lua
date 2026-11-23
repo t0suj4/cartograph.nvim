@@ -152,3 +152,46 @@ test('provenance: an entry made AFTER a commit never explains it', function ()
     local row = assert(P.ledger_row(root, sha))
     eq(0, #row.entries, 'the commit is older than the edit'); ok(row.hand > 0)
 end)
+
+-- ★ A WALL CLOCK THAT STEPS BACK (CART-2287): measured on this WSL2 host, 573 backward steps a day of 0.40-1.24 s. A step
+-- between the edits and their commit dated the commit BEFORE the edits and its note held nothing — replay_spec's
+-- CONFLICT test failed once that way in a full parallel run. The time bounds tolerate provenance.CLOCK_SLACK seconds.
+test('provenance: a clock stepped BACK between the edits and their commit still credits the edits (CART-2287)', function ()
+    if not ready() then skip 'no lua parser' end
+    repo()
+    store.ingest(ts.extract(root))
+    eq('done', tactic.run(store, T.step('edit', { file = 'm.lua', before = 'return M\n', after = '-- one\nreturn M\n' }), { apply = true }).status)
+    eq('done', tactic.run(store, T.step('edit', { file = 'm.lua', before = '-- one\n', after = '-- uno\n' }), { apply = true }).status)
+    commit_at('stepped back', os.time() - 2) -- (the commit's second is EARLIER than the edits')
+    local row = assert(P.ledger_row(root, vim.trim(sh('rev-parse', 'HEAD').stdout)))
+    eq(1, #row.entries, 'the edit whose line landed explains its commit: ' .. vim.inspect(row.entries)); eq(0, row.hand)
+    eq(2, #row.replay, 'and the superseded one it was planned against is still replayed: ' .. vim.inspect(row.replay))
+end)
+
+test('provenance: a clock stepped back before an edit that RE-ADDS a parent line still credits the edit (CART-2287)', function ()
+    if not ready() then skip 'no lua parser' end
+    repo()
+    local fd = assert(io.open(root .. '/m.lua', 'a')); fd:write('-- dup\n'); fd:close()
+    commit_at('parent', os.time() + 2) -- (the parent's second is LATER than the edit that follows it)
+    local txt = io.open(root .. '/m.lua'):read('a'):gsub('%-%- dup\n', '')
+    fd = assert(io.open(root .. '/m.lua', 'w')); fd:write(txt); fd:close() -- (dropped by hand, uncommitted)
+    store.ingest(ts.extract(root))
+    eq('done', tactic.run(store, T.step('edit', { file = 'm.lua', before = 'return M\n', after = '-- dup\n-- new\nreturn M\n' }), { apply = true }).status)
+    commit_at('child', os.time() + 3)
+    local row = assert(P.ledger_row(root, vim.trim(sh('rev-parse', 'HEAD').stdout)))
+    eq(1, #row.entries, 'part of its change is in the parent, but it was made AFTER the parent: it explains `-- new`: ' .. vim.inspect(row))
+end)
+
+test('provenance: a clock stepped back between a PARENT commit and the edits still keeps them in the replay window (CART-2287)', function ()
+    if not ready() then skip 'no lua parser' end
+    repo()
+    local fd = assert(io.open(root .. '/n.lua', 'w')); fd:write('return 2\n'); fd:close()
+    sh('add', 'n.lua')
+    commit_at('parent', os.time() + 2) -- (the parent's second is LATER than the edits that follow it)
+    store.ingest(ts.extract(root))
+    eq('done', tactic.run(store, T.step('edit', { file = 'm.lua', before = 'return M\n', after = '-- one\nreturn M\n' }), { apply = true }).status)
+    eq('done', tactic.run(store, T.step('edit', { file = 'm.lua', before = '-- one\n', after = '-- uno\n' }), { apply = true }).status)
+    commit_at('child', os.time() + 3)
+    local row = assert(P.ledger_row(root, vim.trim(sh('rev-parse', 'HEAD').stdout)))
+    eq(2, #row.replay, 'the superseded first edit is still replayed — the follow-up was planned against it: ' .. vim.inspect(row.replay))
+end)
