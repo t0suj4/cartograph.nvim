@@ -357,8 +357,10 @@ M.kinds = {
                 function () end
         end
 
-        local function handle(archive)
-            local stamp = backing.stamp(archive)
+        -- (`known`: the archive's stamp when the caller already holds it — stamp() does, so a diff stats each archive once
+        -- per entry, not twice)
+        local function handle(archive, known)
+            local stamp = known or backing.stamp(archive)
             if not stamp then return nil, 'archive unstampable' end
             local c = cache[archive]
             if c and c.stamp == stamp then return c.z, c.err end
@@ -428,11 +430,36 @@ M.kinds = {
             --- nature — any edit to the archive changes every entry's key at once,
             --- which is correct: the container IS the unit of change. Cheaper too:
             --- one stat covers a whole package.
+            --- ★ ONLY WHAT THE ARCHIVE HOLDS (CART-2298). This returned `<archive stamp>|<entry>` for ANY name: a missing
+            --- entry stamped as present while read() said absent, so shapes' has() found every marker inside an archive
+            --- (a probe of flib's zip matched 16 shapes — rails, django, rust, go…). Now the central directory decides:
+            --- an entry, or a directory its entry names imply (dir() lists those), is present; anything else ABSENT;
+            --- the archive itself (`<archive>::`) is present. An archive that cannot be opened cannot say: UNAVAILABLE.
+            --- The value for a present name is unchanged, so no cached stamp moves.
             stamp = function (key)
                 local archive, entry = split(key)
                 if not archive then return nil, M.UNAVAILABLE end
                 local st, err = backing.stamp(archive)
                 if not st then return nil, err end
+                local name = entry:gsub('/+$', '')
+                if name == '' then return st .. '|' .. entry end
+                local z = handle(archive, st)
+                if not z then return nil, M.UNAVAILABLE end
+                if not z.byname[name] then
+                    -- the directories the entry names imply, built once per parsed archive (a directory's own entry,
+                    -- `d/`, implies `d` here too)
+                    if not z.implied then
+                        z.implied = {}
+                        for _, e in ipairs(z.entries) do
+                            local d = e.name:match('^(.*)/[^/]*$')
+                            while d and d ~= '' and not z.implied[d] do
+                                z.implied[d] = true
+                                d = d:match('^(.*)/[^/]*$')
+                            end
+                        end
+                    end
+                    if not z.implied[name] then return nil, M.ABSENT end
+                end
                 return st .. '|' .. entry
             end,
 

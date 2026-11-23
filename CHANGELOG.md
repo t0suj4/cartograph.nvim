@@ -2,6 +2,15 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-23 — a zip stamps only what it holds
+
+- The zip transport's `stamp(<archive>::<name>)` now answers from the central directory. An entry, or a directory its
+  entry names imply, is present with the same value as before. Any other name is `absent`, as `read` already said. The
+  archive itself (`<archive>::`) is present. An archive that cannot be opened is `unavailable`.
+- Before, any name stamped present, so a shape probe of a zipped package matched every shape. Over the user's 196 mod
+  zips, 166 now match only `factorio-mod` and 30 match none (no entry file: modpacks, asset and library packages).
+  Their graphs and warm reopens are unchanged.
+
 ## 2026-11-23 — a symlinked package directory is a boundary (graph)
 
 - Boundary detection (`shapes.profiles_below`) now follows a symlinked directory exactly as file listing does: a link
