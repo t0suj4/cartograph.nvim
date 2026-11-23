@@ -24,7 +24,8 @@ local xl       = require 'cartograph.exprlint'
 local atr      = require 'cartograph.at'
 local concerns = require 'cartograph.panes.concerns'
 
-local SCRATCH = '/tmp/claude-1000/-home-t0suj4-tools-nvim/explain-spec'
+-- a per-run scratch dir (CART-2274: a literal host path here was root-owned after a reboot and failed every test)
+local SCRATCH = vim.fn.tempname() .. '-explain-spec'
 
 -- ONE for-loop (the double-count trigger), one concat-in-loop finding inside it,
 -- and one constant-condition whose offending node is a single token.

@@ -1031,6 +1031,20 @@ local unit_seq, units, capped = 0, {}, {} -- name -> this launch's scope unit ·
 -- that tells a cap kill from a machine-wide OOM or a stray SIGKILL, all of which arrive as signal 9)
 -- (pure Lua: these run from on_exit, a fast context where vim.fn.shellescape raises E5560 and the row is lost)
 local function shq(x) return "'" .. tostring(x):gsub("'", "'\\''") .. "'" end
+-- (★ THE ROW'S EXIT ARRIVES BEFORE systemd HAS STOPPED ITS SCOPE: read at once, an oom-killed unit still says
+-- Result=success, so the row was retried instead of CAPPED, and the reset-failed that followed found nothing failed
+-- yet and left the unit behind — matrixcap_spec failed that way in 3 of 6 runs, and every later run failed on the
+-- leftover, CART-2276. So wait, at most 3 s, for the scope to leave active / deactivating before asking.)
+local function unit_settle(u)
+    for _ = 1, 60 do
+        local fd = io.popen(('systemctl --user show -p ActiveState --value %s 2>/dev/null'):format(shq(u .. '.scope')))
+        local st = fd and fd:read('a') or ''
+        if fd then fd:close() end
+        st = st:match('^%s*(.-)%s*$')
+        if st ~= 'active' and st ~= 'deactivating' and st ~= 'activating' then return st end
+        os.execute('sleep 0.05')
+    end
+end
 local function unit_result(u)
     local fd = io.popen(('systemctl --user show -p Result --value %s 2>/dev/null'):format(shq(u .. '.scope')))
     if not fd then return nil end
@@ -1142,6 +1156,7 @@ local function launch(name)
         local ksig = KILLED(proc)
         local u = units[name]
         if u then
+            unit_settle(u)
             if ksig and not timedout[name] and unit_result(u) == 'oom-kill' then capped[name] = true end
             unit_reset(u)
         end

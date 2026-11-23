@@ -21,7 +21,8 @@ local symbols  = require 'cartograph.panes.symbols'
 local xl       = require 'cartograph.exprlint'
 local suppress = require 'cartograph.suppress'
 
-local SCRATCH = '/tmp/claude-1000/-home-t0suj4-tools-nvim/lintact-spec'
+-- a per-run scratch dir (CART-2274: a literal host path here was root-owned after a reboot and failed every test)
+local SCRATCH = vim.fn.tempname() .. '-lintact-spec'
 
 -- A real file with a real rung-0 finding: `s = s .. x` inside a loop.
 local SRC = {

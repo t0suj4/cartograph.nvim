@@ -8,7 +8,8 @@
 
 local fb = require 'cartograph.feedback'
 
-local SCRATCH = '/tmp/claude-1000/-home-t0suj4-tools-nvim/feedback-spec'
+-- a per-run scratch dir (CART-2274: a literal host path here was root-owned after a reboot and failed every test)
+local SCRATCH = vim.fn.tempname() .. '-feedback-spec'
 local ROOT = SCRATCH .. '/root'
 
 local function cleanup()

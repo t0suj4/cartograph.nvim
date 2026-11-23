@@ -29,7 +29,9 @@ test('matrix --cap-mb: a row over the cap is CAPPED (cgroup oom-kill), not retri
     local okp, have = pcall(scope_ok)
     if not okp or not have then skip 'no systemd user scope on this machine' end
     local root = corpus()
-    local code, out = run({ root, '--cols', 'counts', '--jobs', '1', '--cap-mb', '5' })
+    -- (1 MiB, not 5: the row's own charged peak is near 5 MiB, since nvim's file pages sit in page cache charged to
+    -- another cgroup, so a 5 MiB cap killed it in 1 of 3 runs and otherwise let it finish: CART-2276. 1 MiB: 10/10)
+    local code, out = run({ root, '--cols', 'counts', '--jobs', '1', '--cap-mb', '1' })
     eq(3, code, out)
     ok(out:find('CAPPED', 1, true), 'the row renders CAPPED: ' .. out)
     ok(out:find('Result=oom-kill', 1, true), 'the cause is the cap, witnessed: ' .. out)
