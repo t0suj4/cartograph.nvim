@@ -2,6 +2,16 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-23 — a zipped mods dir reopens warm in 5 s, not 33 s
+
+- A warm diff asks each stamp of the substrate once (`transport.build(spec, { memo_stamps = true })`, for a stack
+  serving one pass). The zip kind had stat'ed its archive on every entry stamp, listing and read, at 2.4 ms each over
+  /mnt/c. The diff went from 30.5 s to 3.4 s.
+- A small zip (<= `whole_max`) is read whole at its second entry read, not on open, so a roster holding one manifest
+  per archive no longer keeps them all in memory: 282 -> 48 MB.
+- On the user's mods dir (198 packages, 5663 files): fresh-process warm open 33.0 -> 5.1-5.4 s, peak 1,087 -> 802 MB;
+  cold 59.5 s, unchanged; graphs identical.
+
 ## 2026-11-23 — graph caches can live elsewhere (`CARTOGRAPH_GRAPH_CACHE_DIR`); the test suite no longer writes yours
 
 - `cache.base()` is where graph caches live: `$CARTOGRAPH_GRAPH_CACHE_DIR` when set, else `stdpath('cache')/cartograph`.

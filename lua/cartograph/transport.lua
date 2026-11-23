@@ -317,7 +317,8 @@ M.kinds = {
     --- ops then report per-path as UNAVAILABLE, never as absence.
     ---
     --- cfg.whole_max: archives at or below this size are read ONCE and served from
-    --- memory; larger ones use per-entry ranges. Both directions are measured, and
+    --- memory from their SECOND entry read (CART-2297: a roster reads one entry per
+    --- archive and should not hold it whole); larger ones use per-entry ranges. Both directions are measured, and
     --- they disagree by orders of magnitude, which is why this is a policy and not
     --- a constant: a 759 KB archive over /mnt/c costs 7.55 ms whole (0.0167
     --- ms/entry amortised over 453 entries) against 3.267 ms PER ENTRY when each
@@ -364,24 +365,19 @@ M.kinds = {
             if not stamp then return nil, 'archive unstampable' end
             local c = cache[archive]
             if c and c.stamp == stamp then return c.z, c.err end
-            local whole
             local size = backing.size(archive)
-            if size == nil or size <= whole_max then
-                -- read-once: the many-small-entries case, 196x on a high-latency
-                -- substrate. An unknown size is treated as small — a substrate that
-                -- cannot stat is usually one where round trips hurt most.
-                whole = backing.read_range(archive, 0)
-            end
-            -- a burst is only worth acquiring when the parse will actually READ:
-            -- with `whole` present zip.open serves from memory and never touches rr,
-            -- so opening a handle would be pure cost. Measured the wrong way round
-            -- first — 23.2 -> 27.7 ms/archive on the manifest scan — which is how
-            -- this branch got here.
-            local rr, release
-            if whole then rr, release = nil, function () end
-            else rr, release = burst(archive) end
-            local z, err = zip.open(rr, archive, whole)
+            -- ★ READ-ONCE IS EARNED, NOT ASSUMED (CART-2297). A small archive (<= whole_max; an unknown size counts as
+            -- small — a substrate that cannot stat is usually one where round trips hurt most) used to be read WHOLE
+            -- on open: the many-small-entries case, 196x on a high-latency substrate. But a ROSTER opens every archive
+            -- for one manifest, and held all 149 small ones whole — 211 MB resident for one info.json each. Now the
+            -- central directory comes by ranges and the archive is read whole at its SECOND entry read (read() below).
+            -- Measured on the user's mods dir: roster 3.23 -> 2.94 s and 282 -> 48 MB resident; a cold extraction
+            -- 59.1 -> 59.3 s (noise), peak 1,743 -> 1,650 MB, graph identical.
+            local small = size == nil or size <= whole_max
+            local rr, release = burst(archive)
+            local z, err = zip.open(rr, archive)
             release()
+            if z and small then z.small = true end -- (read whole at the second entry read)
             cache[archive] = { stamp = stamp, z = z, err = err }
             return z, err
         end
@@ -406,6 +402,15 @@ M.kinds = {
                     return nil, (aerr == M.ABSENT) and M.ABSENT or M.UNAVAILABLE
                 end
                 if not z.byname[entry] then return nil, M.ABSENT end
+                -- (a small archive's second entry read reads it WHOLE, once: the read-once win where it is earned)
+                if z.small and not z.whole then
+                    z.nread = (z.nread or 0) + 1
+                    if z.nread >= 2 then
+                        local whole = backing.read_range(archive, 0)
+                        local z2 = whole and zip.open(nil, archive, whole)
+                        if z2 then cache[archive].z = z2; z = z2 end
+                    end
+                end
                 -- the local header and the entry data are two reads of one
                 -- archive, so one burst lets a handle-capable substrate open once
                 -- instead of twice. NOT when the archive is memory-backed: replacing
@@ -522,8 +527,10 @@ M.kinds = {
 -- is not "it is not there", which is the conflation the two kinds exist to
 -- prevent (a zip with no libz can list but not read).
 
-local function make(transports, spec)
+local function make(transports, spec, opts)
     local S = { spec = spec }
+    -- (opts.memo_stamps: see M.build)
+    local smemo = opts and opts.memo_stamps and {} or nil
 
     --- Which transport serves this path. Never nil: disk answers by default.
     function S.for_path(path)
@@ -606,9 +613,15 @@ local function make(transports, spec)
 
     --- The validity key for a path. Returns (nil, err) when it has none.
     function S.stamp(path)
+        if smemo then
+            local m = smemo[path]
+            if m then return m[1], m[2] end
+        end
         local t = S.for_path(path)
         if not t.stamp then return nil, M.UNAVAILABLE end
-        return t.stamp(path)
+        local st, err = t.stamp(path)
+        if smemo then smemo[path] = { st, err } end
+        return st, err
     end
 
     --- Iterator over a container's entries, yielding (name, type): the serving layer's, then (CART-2283) the entries a
@@ -697,7 +710,11 @@ end
 --- a typo must not degrade a corpus to "everything unreadable but no complaint".
 --- A kind that returns nil is SKIPPED: the substrate is genuinely unavailable
 --- (no libz), which the ops then report per-path as UNAVAILABLE.
-function M.build(spec)
+--- opts.memo_stamps: every stamp is asked of the substrate ONCE for the life of this stack (CART-2297). For a stack
+--- built for ONE pass — a warm diff — never for a long-lived one: a memoized stamp cannot see an edit made after it.
+--- The diff's stamps were 2.4 ms stats over /mnt/c, and the zip kind re-stats its archive on every entry stamp,
+--- listing and read, so one archive was stat'ed thousands of times per diff.
+function M.build(spec, opts)
     local ts = {}
     for _, e in ipairs(spec or {}) do
         local kind = M.kinds[e and e.kind]
@@ -708,7 +725,7 @@ function M.build(spec)
         local t = kind(e)
         if t then ts[#ts + 1] = t end
     end
-    local S = make(ts, spec)
+    local S = make(ts, spec, opts)
     -- LATE BINDING so a container transport can delegate to the stack it lives in:
     -- constructors run before the stack exists, so this is the only order that
     -- lets a zip read its archive through whatever serves it.

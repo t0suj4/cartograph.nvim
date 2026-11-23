@@ -205,16 +205,30 @@ test('zip: whole_max decides read-once vs per-entry ranges', function ()
             { kind = 'counttest' } }
         return s, reads
     end
-    -- threshold ABOVE the archive size: one full-container range, then no more I/O
+    local function wholes(r)
+        local n = 0
+        for _, x in ipairs(r) do if (x.off or 0) == 0 and x.len == nil then n = n + 1 end end
+        return n
+    end
+    -- threshold ABOVE the archive size: READ-ONCE, earned at the SECOND entry read (CART-2297 — a roster reads one
+    -- manifest per archive and must not hold it whole): the open and the first entry are ranged, the second entry
+    -- read pulls the whole container in one range, and after that no more I/O
     local s1, r1 = counting_stack(10 * 1024 * 1024)
     ok(s1.read('/x.czip::Pkg_1.2.3/info.json') ~= nil, 'read-once path works')
-    eq(1, #r1)                       -- exactly one backing read
-    eq(0, r1[1].off); eq(nil, r1[1].len) -- ... and it was the whole thing
-    -- threshold BELOW it: the trailer is fetched as a SUFFIX range instead
+    ok(r1[1].off < 0, 'the open fetches the trailer as a suffix range')
+    eq(0, wholes(r1), 'one entry: no whole read')
+    ok(s1.read('/x.czip::Pkg_1.2.3/control.lua') ~= nil, 'a second entry')
+    eq(1, wholes(r1), 'the second entry read reads the container whole')
+    local n1 = #r1
+    ok(s1.read('/x.czip::Pkg_1.2.3/lib/util.lua') ~= nil, 'a third')
+    eq(n1, #r1, '... and then serves from memory')
+    -- threshold BELOW it: never whole
     local s2, r2 = counting_stack(16)
     ok(s2.read('/x.czip::Pkg_1.2.3/info.json') ~= nil, 'ranged path works')
+    ok(s2.read('/x.czip::Pkg_1.2.3/control.lua') ~= nil, 'and again')
     ok(#r2 > 1, 'several ranged reads, not one slurp: ' .. #r2)
     ok(r2[1].off < 0, 'the first read is a suffix range for the trailer')
+    eq(0, wholes(r2), 'above whole_max: never read whole')
     transport.kinds.counttest = nil
     vim.fn.delete(d, 'rf')
 end)
@@ -289,13 +303,14 @@ test('zip: a memory-backed archive is NOT sent back to the substrate', function 
     -- whole_max ABOVE the archive: read once, then serve from memory
     local s = transport.build { { kind = 'zip', ext = '.bz', whole_max = 10 * 1024 * 1024 },
         { kind = 'bursttest' } }
+    -- (read-once is earned at the SECOND entry read, CART-2297: the open and the first entry are ranged bursts)
     ok(s.read('/x.bz::Pkg_1.2.3/info.json') ~= nil, 'reads')
-    local after_open = reads
-    ok(s.read('/x.bz::Pkg_1.2.3/control.lua') ~= nil, 'reads again')
+    ok(s.read('/x.bz::Pkg_1.2.3/control.lua') ~= nil, 'reads again: now memory-backed')
+    local after_promote, readers_then = reads, readers
     ok(s.read('/x.bz::Pkg_1.2.3/lib/util.lua') ~= nil, 'and again')
-    eq(after_open, reads)  -- two more entries cost ZERO substrate reads
-    eq(0, readers)         -- ... and no handle was acquired for a parse that
-                           --     would never have used it
+    ok(s.read('/x.bz::Pkg_1.2.3/info.json') ~= nil, 'and again')
+    eq(after_promote, reads)   -- further entries cost ZERO substrate reads
+    eq(readers_then, readers)  -- ... and no handle is acquired for a memory-backed read
     transport.kinds.bursttest = nil
     vim.fn.delete(d, 'rf')
 end)

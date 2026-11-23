@@ -31,14 +31,15 @@ end
 --- one, else the provider's DECLARED composition, else the disk default. Built
 --- fresh rather than memoised — a stack is cheap and a cached one would outlive
 --- the substrate it describes (an unmounted archive).
-function M.transport(data)
+--- (opts: passed to transport.build — `memo_stamps` for a stack that serves ONE pass, CART-2297)
+function M.transport(data, opts)
     local spec = (data or {}).transport
     if not spec then
         local p = M.provider(data or {})
         spec = p and p.transports
     end
     if not spec then return transport end
-    return transport.build(spec)
+    return transport.build(spec, opts)
 end
 
 --- A memoized line reader over one graph: `lines(rel)` = the file's SOURCE text (transport.read_source: `\r\n` -> `\n`)
@@ -143,7 +144,9 @@ M.register {
     -- URI root with no recipe cannot be listed at all, and says so (-> cold) instead of reading as empty.
     diff = function (meta)
         local ts = require 'cartograph.providers.treesitter'
-        local tp = M.transport(meta)
+        -- (ONE pass: each stamp asked of the substrate once — the zip kind re-stats its archive per entry, listing and
+        -- read, CART-2297)
+        local tp = M.transport(meta, { memo_stamps = true })
         local files, minified, where, extra
         if meta.roster then
             local rs = meta.roster
