@@ -619,27 +619,60 @@ test('ecosystem: nothing in the plugin runtime consults api_source', function ()
     eq({}, hits)
 end)
 
-test('ecosystem: a distilled artifact records BOTH where it came from and what it read',
+test('ecosystem: a distilled artifact records BOTH where it came from and what it read — as CONTENT, never a host path (CART-0646, CART-2275)',
     function ()
-    -- ★ TWO FACTS, AND THEY CAN DISAGREE (CART-0646). `origin` is where the vendor
-    -- publishes the document; `input` is the file this artifact was actually distilled
-    -- from. A locally edited JSON distils perfectly happily and an origin URL alone
-    -- would vouch for it, so the path is the audit trail rather than noise. The reverse
-    -- failure is what prompted this: the stamp recorded ONLY the path, so the shipped
-    -- artifacts named a tempfile from a session that had ended and a checkout in an
-    -- unrelated repo — neither of which says how to obtain the document again.
+    -- ★ TWO FACTS, AND THEY CAN DISAGREE (CART-0646). `origin` is where the vendor publishes the document; `input`
+    -- is what this artifact was actually distilled from. A locally edited JSON distils perfectly happily and an
+    -- origin URL alone would vouch for it, so the input is the audit trail rather than noise.
+    -- ★ AND THE INPUT IS ITS CONTENT (CART-2275): it had been the PATH, and the shipped 1.1 artifacts named an agent
+    -- scratchpad and /tmp/nvim.* tempfiles that a reboot cleared — an audit trail nobody could follow. A sha256 + size
+    -- names the exact bytes on any machine, and `origin` says where to fetch them and check.
     local pm = require 'cartograph.spec.profile'
-    for _, name in ipairs({ 'lua-factorio-proto-11', 'lua-factorio-proto-20' }) do
+    local seen = 0
+    for _, name in ipairs({ 'lua-factorio-api', 'lua-factorio-api-11', 'lua-factorio-api-20',
+        'lua-factorio-proto-11', 'lua-factorio-proto-20' }) do
         local p = pm.load(name)
         if p then
+            seen = seen + 1
             local st = p.stamp or {}
             ok(type(st.origin) == 'string' and st.origin:match('^https?://'),
                 name .. ' records the published ORIGIN: ' .. tostring(st.origin))
             ok(st.origin:find(tostring(p.version), 1, true),
                 'and the origin names the exact version the artifact claims')
-            ok(type(st.input) == 'string' and #st.input > 0,
-                name .. ' also records the file it was distilled FROM')
-            ok(st.source ~= nil, 'and `source` still answers with the best single one')
+            local inp = st.input
+            ok(type(inp) == 'table' and type(inp.sha256) == 'string' and inp.sha256:match('^%x+$') and #inp.sha256 == 64,
+                name .. ' records the sha256 of what it was distilled FROM: ' .. vim.inspect(inp))
+            ok(type(inp.bytes) == 'number' and inp.bytes > 0 and type(inp.file) == 'string' and not inp.file:find('/'),
+                'its size, and its file NAME — no directory: ' .. vim.inspect(inp))
+            ok(st.source ~= nil and not tostring(st.source):match('^/'), 'and `source` answers without a host path')
         end
     end
+    ok(seen > 0, 'the shipped factorio artifacts load')
+end)
+
+test('ecosystem: the distillers stamp the input\'s sha256 and name, not its path; no origin is nil, not "" (CART-2275)',
+    function ()
+    local repo = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h')
+    local dir = vim.fn.tempname(); vim.fn.mkdir(dir .. '/out', 'p')
+    local docs = {
+        { 'factoriodistill', 'runtime-api.json', 'lua-factorio-api-99',
+            '{"application":"factorio","stage":"runtime","application_version":"9.9.9","api_version":6,"classes":[],'
+            .. '"global_objects":[],"global_functions":[],"concepts":[],"defines":[],"events":[],"builtin_types":[]}' },
+        { 'prototypedistill', 'prototype-api.json', 'lua-factorio-proto-99',
+            '{"application":"factorio","stage":"prototype","application_version":"9.9.9","api_version":6,'
+            .. '"prototypes":[],"types":[]}' },
+    }
+    for _, d in ipairs(docs) do
+        local path = dir .. '/' .. d[2]
+        local fd = assert(io.open(path, 'w')); fd:write(d[4]); fd:close()
+        local r = vim.system({ vim.v.progpath, '--headless', '-u', 'NONE', '-l', repo .. '/tools/' .. d[1] .. '.lua',
+            path, '99', '', dir .. '/out' }, { text = true }):wait(60000)
+        ok(r.code == 0, d[1] .. ' ran: ' .. tostring(r.stderr))
+        local f = assert(io.open(dir .. '/out/' .. d[3] .. '.mpack', 'rb'))
+        local st = vim.mpack.decode(f:read('a')).stamp; f:close()
+        eq({ sha256 = vim.fn.sha256(d[4]), bytes = #d[4], file = d[2] }, st.input, d[1] .. ': the input is its content')
+        eq(nil, st.origin, 'a hand run states no origin')
+        eq(d[2], st.source, 'and `source` falls back to the file\'s name, not its path')
+    end
+    vim.fn.delete(dir, 'rf')
 end)

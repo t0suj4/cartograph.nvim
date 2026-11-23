@@ -25,13 +25,14 @@ local SUFFIX = (arg and arg[2]) or ''
 -- WHERE THE DOCUMENT CAME FROM, for the stamp. apifetch passes the resolved URL; a
 -- hand run leaves it nil and the stamp then records only the path it was given, which
 -- is the honest state — "we know where this file was, not where it came from".
-local ORIGIN = (arg and arg[3]) or nil
+local ORIGIN = (arg and arg[3] ~= '' and arg[3]) or nil -- ('' = no origin, so a hand run can still name arg[4])
 local RUNTIME = 'lua-factorio-api' .. (SUFFIX ~= '' and ('-' .. SUFFIX) or '')
 if vim.fn.filereadable(API) ~= 1 then
     io.write('no runtime-api.json at ' .. API .. '\n'); os.exit(2)
 end
 local fd = assert(io.open(API, 'r'))
-local api = vim.json.decode(fd:read('*a')); fd:close()
+local raw = fd:read('*a'); fd:close()
+local api = vim.json.decode(raw)
 
 -- ── type + signature rendering ───────────────────────────────────────────────
 -- a param/return TYPE is a plain string ("LocalisedString") or a complex_type
@@ -375,13 +376,17 @@ local profile = {
     -- ⚠ TWO FACTS, NOT ONE, AND THEY CAN DISAGREE. `origin` is where the document is
     -- published; `input` is the file this artifact was actually distilled from. A local
     -- file that has been edited distils perfectly happily, and an origin URL alone would
-    -- vouch for it — so the path is not noise to be replaced, it is the audit trail.
+    -- vouch for it — so WHAT was distilled is not noise to be replaced, it is the audit trail.
     -- The reverse failure is what prompted this: `source` recorded ONLY the path, so the
     -- shipped artifacts named a tempfile from a session that had ended and a checkout in
     -- an unrelated repo, and neither says where to get the document again.
     -- `origin` is absent for a hand run rather than guessed, and `source` is kept as the
-    -- best single answer (origin when known, else the path) so existing readers move.
-    stamp = { source = ORIGIN or API, origin = ORIGIN, input = API,
+    -- best single answer (origin when known, else the file's name) so existing readers move.
+    -- ★ AND `input` IS THE CONTENT, NOT THE PATH (CART-2275): the path was itself the next failure — the shipped 1.1
+    -- artifacts named an agent scratchpad and a /tmp/nvim.* tempfile that no longer exist. The sha256 keeps the audit
+    -- (an edited copy hashes differently from what `origin` publishes) on any machine.
+    stamp = { source = ORIGIN or vim.fs.basename(API), origin = ORIGIN,
+        input = require('cartograph.spec.profile').input_record(API, raw),
         application_version = api.application_version,
         api_version = api.api_version, stage = api.stage },
     -- `members` / `complete` are THIS ARTIFACT'S names, and they are deliberate: the

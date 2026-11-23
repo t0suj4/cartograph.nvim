@@ -227,7 +227,10 @@ for _, o in ipairs(list) do
             say(('  got %s (api_version %s, stage %s, %d classes)'):format(
                 tostring(real), tostring(decoded.api_version),
                 tostring(decoded.stage), #(decoded.classes or {})))
-            local tmp = vim.fn.tempname() .. '.' .. (o.src.stage or 'runtime') .. '-api.json'
+            -- (named as the vendor names it, in a fresh directory: the artifact's stamp records the input's NAME beside
+            -- its sha256, and a tempname there is noise — CART-2275)
+            local tmpd = vim.fn.tempname(); vim.fn.mkdir(tmpd, 'p')
+            local tmp = tmpd .. '/' .. ((o.src.url:format(version)):match('([^/]+)$') or ((o.src.stage or 'runtime') .. '-api.json'))
             local fd = assert(io.open(tmp, 'w')); fd:write(body); fd:close()
             local sfx = suffix_of(real)
             if not sfx then say('  cannot derive an artifact suffix'); return end
@@ -250,7 +253,7 @@ for _, o in ipairs(list) do
             -- gsub returns (string, count): io.write would print the count too
             io.write(((d.stdout or ''):gsub('^', '    ')))
             if d.code ~= 0 then say('  distiller FAILED: ' .. tostring(d.stderr)) end
-            vim.fn.delete(tmp)
+            vim.fn.delete(tmpd, 'rf')
         end
     end
 end

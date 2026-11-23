@@ -222,6 +222,15 @@ end)
 --- (an unknown runtime). Cheap: two fs_stat calls, no read/decode. NOTE: a hand
 --- profile that internally loads ANOTHER runtime's .mpack (ruby-rails → ruby-core)
 --- is not transitively covered — only its direct artifact; documented limit.
+--- (CART-2275) what a distiller's stamp records as its INPUT: the document's content, not where it sat on this host.
+--- { sha256, bytes, file = its basename }. A host path names a tempfile or a checkout no other machine has (the shipped
+--- 1.1 artifacts named an agent scratchpad that a reboot cleared); the hash still says exactly which bytes were
+--- distilled — an edited local copy hashes differently from the published document, the audit the path was kept for —
+--- and with the stamp's `origin` URL anyone can fetch the document and check it.
+function M.input_record(path, raw)
+    return { sha256 = vim.fn.sha256(raw), bytes = #raw, file = vim.fs.basename(path) }
+end
+
 function M.stamp_of(runtime)
     -- a DERIVED profile is a function of its builder module and its api artifact: both stamps, or none
     if not own_artifact(runtime) then
