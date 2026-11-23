@@ -2,6 +2,16 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-23 — an unchanged mods dir reopens warm without re-deriving its roster
+
+- `ecosystem.roster()`'s recipe (`spec.seen`) records what the roster was derived from: each mods-dir entry with its
+  stamp (a directory with its manifest's stamp), and the mod list's stamp. `ecosystem.unchanged(rs, meta, stack)`
+  tells a warm diff whether it would derive the same roster.
+  - When everything matches, archive packages keep their files and unpacked packages are walked again.
+  - When anything differs, the diff takes the full re-roster and hands back the new recipe. That covers a new,
+    missing or re-stamped archive, a changed or new manifest, and a changed mod list.
+- On the user's mods dir: the diff took 3.4 -> 0.8 s and a fresh-process warm open 5.1-5.4 -> 2.7 s; graphs identical.
+
 ## 2026-11-23 — a zipped mods dir reopens warm in 5 s, not 33 s
 
 - A warm diff asks each stamp of the substrate once (`transport.build(spec, { memo_stamps = true })`, for a stack

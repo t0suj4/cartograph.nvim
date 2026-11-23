@@ -3334,6 +3334,8 @@ local function warm_decision(root, opts)
     end
     -- (the roster re-derived by the diff: a package's base may have moved — an upgraded zip — so the loaded graph and
     -- its refresh read through the CURRENT label -> base map)
+    -- (a re-derived roster's recipe carries its new snapshot, so the saved graph's next diff can skip it, CART-2301)
+    if extra and extra.roster then m.roster = extra.roster end
     if extra and extra.roots then
         m.roots = extra.roots
         -- (each label of a roster is a boundary, CART-2295: a package added or removed changes the set, and the loaded

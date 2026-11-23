@@ -203,6 +203,69 @@ local function collect(stack, base, exts, out, prefix, depth)
     end
 end
 
+-- ── THE ROSTER'S SNAPSHOT (CART-2301) ────────────────────────────────────────────────────────────────────────────────
+-- What a roster was derived FROM, so a warm diff can tell it would derive the same one without re-deriving it (2.9 s
+-- of a 5 s warm open on the user's 196-zip mods dir, against 0.5 s to list and stat the directory). Per mods-dir entry:
+-- a file's stamp (an archive's stamp moves with any change to it), or for a DIRECTORY `dir:` + its manifest's stamp
+-- ('none' when it has none) — so a plain directory that gains a manifest, or a package whose manifest changes, counts
+-- as changed; plus the mod list's stamp (enablement decides an enabled_only roster).
+local function modlist_at(eco, dir)
+    local ml = (((eco.roots or {}).user) or {}).mod_list
+    return ml and ((dir:gsub('/[^/]+$', '')) .. '/' .. ml) or nil
+end
+local function snapshot(eco, stack, dir)
+    local ident = eco.identity or {}
+    local seen = { entries = {} }
+    for ename, ty in stack.dir(dir) do
+        if ty == 'directory' then
+            seen.entries[ename] = 'dir:' .. tostring(ident.manifest
+                and stack.stamp(dir .. '/' .. ename .. '/' .. ident.manifest) or 'none')
+        else
+            seen.entries[ename] = tostring(stack.stamp(dir .. '/' .. ename) or 'none')
+        end
+    end
+    local ml = modlist_at(eco, dir)
+    seen.modlist = ml and tostring(stack.stamp(ml) or 'none') or nil
+    return seen
+end
+
+--- THE FAST PATH OF A ROSTER'S WARM DIFF (CART-2301): the file list the roster recipe `rs` would derive now, WITHOUT
+--- re-deriving it — or (nil, why) when anything it was derived from moved, and the caller re-rosters in full. Taken
+--- only when every mods-dir entry is the same name with the same stamp and the mod list is unchanged. Then an ARCHIVE
+--- package holds exactly what it held (its files come back from the graph's recorded stamps, unchanged: `same`), and a
+--- DIRECTORY package is walked again — its files change without its directory's stamp moving.
+--- -> files (sorted), same (set of files whose recorded stamp still holds) | nil, why
+function M.unchanged(rs, meta, stack)
+    local eco = rs and M.load(rs.ecosystem)
+    if not (eco and type(rs.seen) == 'table' and type(rs.seen.entries) == 'table') then
+        return nil, 'no snapshot recorded'
+    end
+    local now = snapshot(eco, stack, rs.dir)
+    for k, v in pairs(now.entries) do
+        if rs.seen.entries[k] ~= v then return nil, k .. (rs.seen.entries[k] == nil and ' is new' or ' changed') end
+    end
+    for k in pairs(rs.seen.entries) do
+        if now.entries[k] == nil then return nil, k .. ' is gone' end
+    end
+    if now.modlist ~= rs.seen.modlist then return nil, 'the mod list changed' end
+    local roots, files, same = meta.roots or {}, {}, {}
+    for f in pairs(meta.stamps or {}) do
+        local label = f:match('^([^/]+)/')
+        if label and type(roots[label]) == 'table' then files[#files + 1] = f; same[f] = true end
+    end
+    local exts = {}
+    for _, e in ipairs(eco.source_exts or { eco.lang }) do exts[e:lower()] = true end
+    for label, base in pairs(roots) do
+        if type(base) == 'string' then
+            local rels = {}
+            collect(stack, base, exts, rels, '', 0)
+            for _, rel in ipairs(rels) do files[#files + 1] = label .. '/' .. rel end
+        end
+    end
+    table.sort(files)
+    return files, same
+end
+
 --- The packages in a directory, and the corpus shape to extract them as.
 --- opts = { dir, user, transport, enabled_only }
 --- Returns (roster, nil) or (nil, why). roster =
@@ -242,6 +305,9 @@ function M.roster(name, opts)
     local stack = opts.transport
     if not stack then stack = transport.build(M.stack_spec(eco).spec)
     elseif not stack.read then stack = transport.build(stack) end
+    -- (the snapshot is taken FIRST, before the mod list or any manifest is read or a package walked: whatever moves
+    -- after it moves the next diff's snapshot away from this one, so the next diff re-derives, CART-2301)
+    local seen = snapshot(eco, stack, dir)
 
     -- ENABLEMENT is an honesty input, never a resolution one: a disabled package is
     -- still present and still readable, so it stays in the roster and carries the
@@ -351,7 +417,9 @@ function M.roster(name, opts)
         -- HOW TO RE-DERIVE THIS ROSTER, as data (CART-2293): an extraction records it (opts.roster) and the cache
         -- persists it, so a warm open re-lists the packages — a new or upgraded zip included — instead of walking the
         -- `<scheme>://` root, which is no directory and listed nothing (every file read as deleted)
-        spec = { ecosystem = name, dir = dir, enabled_only = opts.enabled_only and true or nil },
+        -- (`seen`: what it was derived from — a later diff re-derives it only when that moved, CART-2301)
+        spec = { ecosystem = name, dir = dir, enabled_only = opts.enabled_only and true or nil,
+            seen = seen },
         -- a LIVE convenience: `roots` is the serialisable truth (a worker rebuilds
         -- abs from it, as worker.lua already does), this saves an in-process caller
         -- repeating the join every extraction

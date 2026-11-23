@@ -147,16 +147,32 @@ M.register {
         -- (ONE pass: each stamp asked of the substrate once — the zip kind re-stats its archive per entry, listing and
         -- read, CART-2297)
         local tp = M.transport(meta, { memo_stamps = true })
-        local files, minified, where, extra
+        local files, minified, where, extra, same
         if meta.roster then
             local rs = meta.roster
-            local r, why = require('cartograph.spec.ecosystem').roster(rs.ecosystem,
-                { dir = rs.dir, enabled_only = rs.enabled_only, transport = tp })
-            if not r then return nil, 'the roster cannot be re-derived: ' .. tostring(why) end
-            if r.root ~= meta.root then
-                return nil, ('the roster now roots at %s, the graph at %s'):format(r.root, tostring(meta.root))
+            local eco = require 'cartograph.spec.ecosystem'
+            -- FAST PATH (CART-2301): the mods dir lists the same entries with the same stamps it did when the roster
+            -- was derived — archive packages hold what they held, directory packages are walked again
+            local fast
+            fast, same = eco.unchanged(rs, meta, tp)
+            if fast then
+                local roots = meta.roots or {}
+                files, minified = fast, {}
+                where = function (f)
+                    local label, rest = f:match('^([^/]+)/(.*)$')
+                    local base = label and roots[label]
+                    return base and transport.join(base, rest) or (meta.root .. '/' .. f)
+                end
+            else
+                same = nil
+                local r, why = eco.roster(rs.ecosystem, { dir = rs.dir, enabled_only = rs.enabled_only, transport = tp })
+                if not r then return nil, 'the roster cannot be re-derived: ' .. tostring(why) end
+                if r.root ~= meta.root then
+                    return nil, ('the roster now roots at %s, the graph at %s'):format(r.root, tostring(meta.root))
+                end
+                -- (the fresh recipe rides back with its new snapshot: the next diff can take the fast path again)
+                files, minified, where, extra = r.files, {}, r.abs, { roots = r.roots, roster = r.spec }
             end
-            files, minified, where, extra = r.files, {}, r.abs, { roots = r.roots }
         elseif type(meta.root) == 'string' and meta.root:match('^%w+://') then
             return nil, ('%s is a URI root and the graph records no roster to re-list it'):format(meta.root)
         else
@@ -169,7 +185,7 @@ M.register {
             -- the RECORD level asking the BYTE level for a validity key: the
             -- one call that lets a non-filesystem substrate be diffed and
             -- warm-opened at all (this used to fs_stat inline)
-            local now = tp.stamp(where(f))
+            local now = (same and same[f]) and meta.stamps[f] or tp.stamp(where(f))
             if meta.stamps[f] ~= now then changed[#changed + 1] = f end
         end
         local un = {}
