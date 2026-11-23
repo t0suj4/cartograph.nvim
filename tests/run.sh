@@ -23,9 +23,9 @@ unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_A
 # 27794 of them under /tmp for roots that stopped existing long ago — ~1949
 # suite runs' worth — plus 1242 stray working-set files. 237 MB.
 #
-# So the SUITE gets its own state home, thrown away with the run. Nothing else
-# is redirected: `stdpath('cache')` still points at the real corpus cache and
-# the gate snapshots, which the suite does not write and other tools rely on.
+# So the SUITE gets its own state home, thrown away with the run. `stdpath('cache')`
+# itself still points at the real cache home (the gate snapshots, the measured test
+# times); what the suite WRITES there is redirected below, store by store.
 XDG_STATE_HOME="$(mktemp -d -t cartograph-test-state-XXXXXX)"
 export XDG_STATE_HOME
 # … with ONE exception: the content-stamped answer store (cartograph.stampcache, CART-1303/1299). A spec's derive over
@@ -38,6 +38,13 @@ export CARTOGRAPH_STAMPCACHE_DIR
 # the shipped artifacts and what it wrote itself, never what this machine happens to hold.
 CARTOGRAPH_PROFILE_ONDEMAND="$XDG_STATE_HOME/profile-ondemand"
 export CARTOGRAPH_PROFILE_ONDEMAND
+# … and the GRAPH CACHES (CART-2299). The premise above ("the suite does not write" the cache) was false: every spec that
+# cache.save()s a vim.fn.tempname() root wrote <stdpath('cache')>/cartograph/<%tmp%…>.d, wiped only when the spec
+# passed — 80,241 such dirs in the user's cache home by 2026-11-23, ~2,000 a day. cache.path() joins under this base
+# instead; workers and fresh processes a spec spawns inherit it. Gate snapshots (~/.cache/cartograph-tools, read by
+# tools/snapshot.lua) and the measured test times are not graph caches and stay where they are.
+CARTOGRAPH_GRAPH_CACHE_DIR="$XDG_STATE_HOME/graphs"
+export CARTOGRAPH_GRAPH_CACHE_DIR
 # no `exec` — the trap has to survive to clean up, and the suite's exit code
 # has to survive the trap
 trap 'rm -rf "$XDG_STATE_HOME"' EXIT

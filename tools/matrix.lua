@@ -466,7 +466,7 @@ local function run_row(name)
             local cache = require 'cartograph.cache'
             local realpath = cache.path
             local scratch = vim.fn.tempname() .. '.matrixcache'
-            local base = vim.fn.stdpath('cache') .. '/cartograph'
+            local base = cache.base() -- (the base cache.path joins under, CART-2299)
             cache.path = function (root)
                 local p, nroot = realpath(root)
                 vim.fn.mkdir(scratch, 'p')

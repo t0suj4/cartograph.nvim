@@ -2319,10 +2319,21 @@ function M.decode(s)
     return nil
 end
 
+--- WHERE GRAPH CACHES LIVE: stdpath('cache')/cartograph, or CARTOGRAPH_GRAPH_CACHE_DIR when set (CART-2299).
+--- tests/run.sh sets it to a directory under the suite's throwaway state home: every spec cache.save()s fixture roots
+--- under vim.fn.tempname(), and with the real base 80,241 such dirs had accumulated in the user's cache home since
+--- 2026-07-24 (~2,000 a day; wiped only when a spec passed). An environment variable, not a module setting, because
+--- specs spawn fresh nvim processes (a worker, a reopen in a fresh process) that must find the same caches.
+function M.base()
+    local d = vim.env.CARTOGRAPH_GRAPH_CACHE_DIR
+    if d and d ~= '' then return d end
+    return vim.fn.stdpath('cache') .. '/cartograph'
+end
+
 --- Cache directory for a project root (root normalized like extract
 --- does). Layout: <dir>/manifest.bin + <dir>/<file-key>.bin shards.
 function M.path(root)
-    local base = vim.fn.stdpath('cache') .. '/cartograph'
+    local base = M.base()
     vim.fn.mkdir(base, 'p')
     if root:match('^%w+://') then
         -- URI roots (mcp://pg) are stable identities, not paths

@@ -2,6 +2,13 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-23 — graph caches can live elsewhere (`CARTOGRAPH_GRAPH_CACHE_DIR`); the test suite no longer writes yours
+
+- `cache.base()` is where graph caches live: `$CARTOGRAPH_GRAPH_CACHE_DIR` when set, else `stdpath('cache')/cartograph`.
+  `tests/run.sh` points it at the suite's throwaway state home, so fixture graphs never land in your cache home.
+  80,241 had accumulated since 2026-07-24, about 2,000 a day. They are not pruned; that is your call.
+- ab-equivalence sides now get their own graph base too, as they already got their own cache home.
+
 ## 2026-11-23 — a zip stamps only what it holds
 
 - The zip transport's `stamp(<archive>::<name>)` now answers from the central directory. An entry, or a directory its

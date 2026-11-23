@@ -93,6 +93,9 @@ local function measure(_, p)
         local env = {}
         if p.warm ~= '1' then
             env.XDG_CACHE_HOME, env.XDG_STATE_HOME = scratch .. '/' .. tag .. '-cache', scratch .. '/' .. tag .. '-state'
+            -- (and the GRAPH cache base, which an inherited CARTOGRAPH_GRAPH_CACHE_DIR — the test suite's — would
+            -- otherwise keep SHARED across both sides: '' = unset, so it follows the side's own XDG_CACHE_HOME, CART-2299)
+            env.CARTOGRAPH_GRAPH_CACHE_DIR = ''
         end
         local t0 = vim.uv.hrtime()
         local obj, err = SF.exec({ vim.v.progpath, '--headless', '-u', 'NONE', '-l', tb, 'run', '@' .. wrapper, corpus },
@@ -261,8 +264,9 @@ return { measure = function ()
         params = function (store)
             local mine = vim.fn.stdpath('cache')
             local src = ([[return { measure = function ()
-                if vim.fn.stdpath('cache') ~= %q then return { 'isolated', 'cache' } end
-                return { 'shared' } end }]]):format(mine)
+                local base = require('cartograph.cache').base and require('cartograph.cache').base() or ''
+                if vim.fn.stdpath('cache') ~= %q and base ~= %q then return { 'isolated', 'cache' } end
+                return { 'shared' } end }]]):format(mine, require('cartograph.cache').base())
             return { ref = 'HEAD', measure = src, corpus = { store.data.root }, timeout = '120' }
         end,
         expect = { holds = true, check = function (v)

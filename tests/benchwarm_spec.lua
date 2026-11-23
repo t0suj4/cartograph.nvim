@@ -38,7 +38,7 @@ local function with_scratch_cache(f)
     local cache = require 'cartograph.cache'
     local realpath = cache.path
     local scratch = vim.fn.tempname() .. '.benchcache'
-    local base = vim.fn.stdpath('cache') .. '/cartograph'
+    local base = cache.base() -- (the base cache.path joins under, CART-2299)
     cache.path = function (root)
         local p, nroot = realpath(root)
         vim.fn.mkdir(scratch, 'p')
