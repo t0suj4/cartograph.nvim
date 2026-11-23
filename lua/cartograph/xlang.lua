@@ -14,6 +14,38 @@ local M = {}
 local callrec = require 'cartograph.callrec' -- used by verb_matches below (def'd
                                              -- before the module's other requires)
 
+--- How many lines BELOW a call its key literal may sit and still give the site a precise range. One number for
+--- every pass that anchors a site at its key (xlang's dispatch links, sql's table uses): the two used to carry
+--- their own copy of the scan, at 3 and 4 (CART-2271).
+M.KEY_WINDOW = 4
+
+--- A site-range finder over one graph: `find(c, key)` is the range of `key`'s first occurrence on the call's
+--- line or the M.KEY_WINDOW lines below it, else the call line's start. The text comes through the graph's own
+--- transport (an overlay world's or an archive's bytes, not the disk's — CART-1160) as SOURCE text, the same
+--- string the display and the extractor slice, at the path store.abs_in names (a multi-root graph's label, a
+--- container root); each file is read once per finder.
+function M.key_ranger(data)
+    local T = require('cartograph.source').transport(data)
+    local abs_in = require('cartograph.store').abs_in
+    local lines_of = {}
+    return function (c, key)
+        local file, line = callrec.file(c), callrec.line(c)
+        local lines = lines_of[file]
+        if lines == nil then
+            local src = T.read_source(abs_in(data, file))
+            lines = src and vim.split(src, '\n', { plain = true }) or false
+            lines_of[file] = lines
+        end
+        for l = line, lines and math.min(line + M.KEY_WINDOW, #lines - 1) or -1 do
+            local s, e = lines[l + 1]:find(key, 1, true)
+            if s then
+                return { start = { line = l, char = s - 1 }, ['end'] = { line = l, char = e } }
+            end
+        end
+        return { start = { line = line, char = 0 }, ['end'] = { line = line, char = 0 } }
+    end
+end
+
 --- A binding declares one boundary. `export` names the registering verb and
 --- which (logical) arg is the key; `import` either names the sending verb
 --- (chrome.send) or `any_call = true` (the exported key becomes a callable
@@ -547,26 +579,8 @@ function M.link(data, bindings, opts)
         end
         if at and fresh_site(e, at) then e.at[#e.at + 1] = at end
     end
-    -- precise site range: the key literal on the call line, when findable
-    local line_cache = {}
-    local function key_range(c, key)
-        if line_cache[callrec.file(c)] == nil then
-            local fd = io.open(data.root .. '/' .. callrec.file(c), 'r')
-            line_cache[callrec.file(c)] = fd and vim.split(fd:read('a'), '\n', { plain = true }) or false
-            if fd then fd:close() end
-        end
-        local lines = line_cache[callrec.file(c)]
-        for l = callrec.line(c), math.min(callrec.line(c) + 3, lines and #lines - 1 or callrec.line(c)) do
-            local text = lines and lines[l + 1] or ''
-            local s, e = text:find(key, 1, true)
-            if s then
-                return { start = { line = l, char = s - 1 },
-                    ['end'] = { line = l, char = e } }
-            end
-        end
-        return { start = { line = callrec.line(c), char = 0 },
-            ['end'] = { line = callrec.line(c), char = 0 } }
-    end
+    -- precise site range: the key literal on (or just below) the call line, when findable
+    local key_range = M.key_ranger(data)
 
     local stats = { links = 0, exports = 0, unresolved = 0, pinned = 0 }
     -- human declarations outrank everything: a pin names the target of a

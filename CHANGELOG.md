@@ -2,6 +2,14 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-23 — string-key and SQL site ranges read the graph's own text (graph: xlang / sql passes)
+
+- A site anchored at its key literal (a string-key dispatch link, a config pin, a SQL table use) reads the file through
+  the graph's transport at the path the graph names, not from disk at `root/file`: an overlay world's or archive's text,
+  and a multi-root (`self://loaded`) graph's files, which had always fallen back to the call line's column 0.
+- Both passes scan the call line and the 4 lines below it (xlang had scanned 3). Measured on 15 corpora: no site range
+  moved (1,447 rows identical); no xlang key sat more than 1 line below its call.
+
 ## 2026-11-22 — `why` says where a call site's fact came from, per site (agent surface, LSP `cartograph/why`)
 
 - A call row's `tier` is the SITE's rung now, not its edge's: a config-pinned site is `declared` even where another site
