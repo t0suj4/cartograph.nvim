@@ -9,6 +9,19 @@ local cache = require 'cartograph.cache'
 local eco = require 'cartograph.spec.ecosystem'
 local ts = require 'cartograph.providers.treesitter'
 
+-- every root a test saves is WIPED when the test ends, passed or failed: the suite shares the user's real cache home,
+-- and a failing test (each killed mutant of a mutation check) used to leave its fixture's cache there
+local saved_roots = {}
+local function save(data) saved_roots[#saved_roots + 1] = data.root; return cache.save(data) end
+local function wiping(fn)
+    return function ()
+        local ok_, err = pcall(fn)
+        for _, root in ipairs(saved_roots) do cache.wipe(root) end
+        saved_roots = {}
+        if not ok_ then error(err, 0) end
+    end
+end
+
 local function w(path, text)
     vim.fn.mkdir(vim.fs.dirname(path), 'p')
     local fd = assert(io.open(path, 'w')); fd:write(text); fd:close()
@@ -70,7 +83,7 @@ local function roster_extract(d)
     return r, data
 end
 
-test('a zipped roster resolves exactly as the same packages as directories: each mod a scope, each lua-factorio (CART-2295)', function ()
+test('a zipped roster resolves exactly as the same packages as directories: each mod a scope, each lua-factorio (CART-2295)', wiping(function ()
     needs_zip()
     local d = fixture()
     local r, zipped = roster_extract(d)
@@ -85,13 +98,13 @@ test('a zipped roster resolves exactly as the same packages as directories: each
     local L = require 'cartograph.spec.lua'
     eq({ 'Alpha', 'lua-factorio' }, { L.package_of('Alpha/control.lua', r.root) }, 'package_of under the roster root')
     vim.fn.delete(d, 'rf')
-end)
+end))
 
-test('a roster\'s warm open takes a NEW package\'s boundary, as a cold extract would (CART-2295)', function ()
+test('a roster\'s warm open takes a NEW package\'s boundary, as a cold extract would (CART-2295)', wiping(function ()
     needs_zip()
     local d = fixture()
     local r, data = roster_extract(d)
-    cache.save(data)
+    save(data)
     -- a third package arrives
     w(d .. '/build/Gamma_3.0.0/info.json', '{"name":"Gamma","version":"3.0.0"}')
     w(d .. '/build/Gamma_3.0.0/control.lua', 'local function g() game.print(1) end\nreturn { g = g }\n')
@@ -105,11 +118,10 @@ test('a roster\'s warm open takes a NEW package\'s boundary, as a cold extract w
     eq({ lua = 'lua-factorio' }, gamma, 'the new package is a lua-factorio boundary in the warm graph')
     eq(cold.profiles, warm.profiles, 'the same boundaries as a cold extraction')
     eq(rows(cold), rows(warm), 'and the same rows')
-    cache.wipe(r.root)
     vim.fn.delete(d, 'rf')
-end)
+end))
 
-test('a roster extracted in PARALLEL gets the same boundaries and rows as in one process (CART-2295)', function ()
+test('a roster extracted in PARALLEL gets the same boundaries and rows as in one process (CART-2295)', wiping(function ()
     needs_zip()
     local d = fixture()
     local r, inproc = roster_extract(d)
@@ -122,4 +134,4 @@ test('a roster extracted in PARALLEL gets the same boundaries and rows as in one
     eq(inproc.profiles, done.profiles)
     eq(rows(inproc), rows(done))
     vim.fn.delete(d, 'rf')
-end)
+end))

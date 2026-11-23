@@ -9,6 +9,19 @@ local cache = require 'cartograph.cache'
 local eco = require 'cartograph.spec.ecosystem'
 local ts = require 'cartograph.providers.treesitter'
 
+-- every root a test saves is WIPED when the test ends, passed or failed: the suite shares the user's real cache home,
+-- and a failing test (each killed mutant of a mutation check) used to leave its fixture's cache there
+local saved_roots = {}
+local function save(data) saved_roots[#saved_roots + 1] = data.root; return cache.save(data) end
+local function wiping(fn)
+    return function ()
+        local ok_, err = pcall(fn)
+        for _, root in ipairs(saved_roots) do cache.wipe(root) end
+        saved_roots = {}
+        if not ok_ then error(err, 0) end
+    end
+end
+
 local repo = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h')
 
 -- a FRESH nvim (same cache home) opening `root` warm: -> { note, nodes, defs = { 'file::name' = true } } or { note }
@@ -68,13 +81,13 @@ local function needs_zip()
     if not pcall(vim.treesitter.language.add, 'lua') then skip 'no lua parser' end
 end
 
-test('a mods-dir roster cache reopens WARM in a fresh process, and an upgraded zip is re-extracted where it now is (CART-2293)', function ()
+test('a mods-dir roster cache reopens WARM in a fresh process, and an upgraded zip is re-extracted where it now is (CART-2293)', wiping(function ()
     needs_zip()
     local d = mods_fixture()
     local r, data = extract_roster(d)
     local n0 = #data.nodes
     ok(n0 > 0, 'the cold graph has nodes')
-    cache.save(data)
+    save(data)
     local got = fresh_open(r.root, r.transport)
     eq(n0, got.nodes, 'every node back: ' .. tostring(got.note))
     ok(tostring(got.note):find('2 files unchanged', 1, true), got.note)
@@ -87,11 +100,10 @@ test('a mods-dir roster cache reopens WARM in a fresh process, and an upgraded z
     ok(tostring(up.note):find('1 re-extracted, 0 deleted', 1, true), up.note)
     ok(up.defs['Packed/lib.lua::extra'], 'the new def, read through the package\'s NEW base: ' .. vim.inspect(up.defs))
     ok(up.defs['Unpacked/control.lua::run'], 'the unchanged package kept')
-    cache.wipe(r.root)
     vim.fn.delete(d, 'rf')
-end)
+end))
 
-test('a roster extracted in PARALLEL records its recipe too, and reopens warm in a fresh process (CART-2293)', function ()
+test('a roster extracted in PARALLEL records its recipe too, and reopens warm in a fresh process (CART-2293)', wiping(function ()
     needs_zip()
     local d = mods_fixture()
     local r = assert(eco.roster('lua-factorio', { dir = d .. '/mods' }))
@@ -102,22 +114,21 @@ test('a roster extracted in PARALLEL records its recipe too, and reopens warm in
     ok(done, 'parallel finished')
     eq(r.spec, done.roster, 'the recipe rides the graph')
     done.root = done.root or r.root
-    cache.save(done)
+    save(done)
     local got = fresh_open(r.root, r.transport)
     eq(#done.nodes, got.nodes, tostring(got.note))
     ok(tostring(got.note):find('2 files unchanged', 1, true), got.note)
-    cache.wipe(r.root)
     vim.fn.delete(d, 'rf')
-end)
+end))
 
-test('GUARD: a warm open that would read EVERY recorded file as deleted is refused — cold, the cache left as it was, a fresh process too (CART-2293)', function ()
+test('GUARD: a warm open that would read EVERY recorded file as deleted is refused — cold, the cache left as it was, a fresh process too (CART-2293)', wiping(function ()
     if not pcall(vim.treesitter.language.add, 'lua') then skip 'no lua parser' end
     local root = vim.fn.tempname()
     w(root .. '/a.lua', 'local function f() return 1 end\nreturn { f = f }\n')
     w(root .. '/b.lua', 'local function g() return 2 end\nreturn { g = g }\n')
     local data = ts.extract(root)
     local n0 = #data.nodes
-    cache.save(data)
+    save(data)
     -- the files out of sight (moved, not edited): the diff lists none of them
     local away = vim.fn.tempname()
     vim.fn.rename(root, away); vim.fn.mkdir(root, 'p')
@@ -131,30 +142,28 @@ test('GUARD: a warm open that would read EVERY recorded file as deleted is refus
     local back = fresh_open(root)
     eq(n0, back.nodes, tostring(back.note))
     ok(tostring(back.note):find('2 files unchanged', 1, true), back.note)
-    cache.wipe(root)
     vim.fn.delete(root, 'rf')
-end)
+end))
 
-test('a URI root whose graph records no roster is cold, with the reason, never an empty warm graph (CART-2293)', function ()
+test('a URI root whose graph records no roster is cold, with the reason, never an empty warm graph (CART-2293)', wiping(function ()
     needs_zip()
     local d = mods_fixture()
     local r, data = extract_roster(d)
     -- (the graph a pre-CART-2293 extraction saved: no roster recipe, and so no roster boundaries either, CART-2295)
     data.roster, data.profiles, data.profile = nil, nil, nil
-    cache.save(data)
+    save(data)
     local warm, note = cache.open(r.root, { transport = r.transport })
     eq(nil, warm)
     ok(tostring(note):find('records no roster to re-list it', 1, true), tostring(note))
-    cache.wipe(r.root)
     vim.fn.delete(d, 'rf')
-end)
+end))
 
-test('GUARD: a splice that leaves none of a non-empty graph\'s nodes is refused and not saved — blocking and streamed (CART-2293)', function ()
+test('GUARD: a splice that leaves none of a non-empty graph\'s nodes is refused and not saved — blocking and streamed (CART-2293)', wiping(function ()
     if not pcall(vim.treesitter.language.add, 'lua') then skip 'no lua parser' end
     local root = vim.fn.tempname()
     w(root .. '/a.lua', 'local function f() return 1 end\nreturn { f = f }\n')
     w(root .. '/b.lua', 'local function g() return 2 end\nreturn { g = g }\n')
-    cache.save(ts.extract(root))
+    save(ts.extract(root))
     -- a.lua deleted, b.lua changed AND unreadable: not every file is gone, but nothing of the graph survives
     vim.fn.delete(root .. '/a.lua')
     w(root .. '/b.lua', 'local function g() return 3 end\nreturn { g = g }\n')
@@ -171,6 +180,5 @@ test('GUARD: a splice that leaves none of a non-empty graph\'s nodes is refused 
     ok(tostring(dnote):find('left none of the graph', 1, true), tostring(dnote))
     vim.uv.fs_chmod(root .. '/b.lua', 420)
     eq(2, vim.tbl_count(cache.load(root).stamps), 'the cache was left as it was')
-    cache.wipe(root)
     vim.fn.delete(root, 'rf')
-end)
+end))
