@@ -1252,4 +1252,14 @@ function M.header_macro_repair(decl)
     end
 end
 
+--- (CART-2273) record an argument's own range on its argv entry `e` — the kinds a key can come from (a literal, a
+--- macro, a concat's prefix, a name a stringifying macro reads) — so a pass anchors a key at the argument, not at a
+--- text search near the call. `line0` is the call's line; argv.pack_range says what does not fit.
+local KEY_KINDS = { lit = true, macro = true, concat = true, ['local'] = true, callable = true, func = true }
+function M.arg_range(e, a, line0)
+    if not KEY_KINDS[e.k] then return end
+    local sr, sc, er, ec = a:range()
+    e.p = require('cartograph.argv').pack_range(line0, sr, sc, er, ec)
+end
+
 return M

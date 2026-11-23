@@ -11523,6 +11523,7 @@ local MATCH_OPTS = { match_limit = 65536 }
                             and node_text(argsn, src):gsub('^["\']', ''):gsub('["\']$', '') or ''
                         args[#args + 1] = v
                         argv[#argv + 1] = v ~= '' and { k = 'lit', v = v } or { k = 'expr' }
+                        tsutil.arg_range(argv[#argv], argsn, sp.start.line)
                         argsn = nil
                     end
                     local argnodes
@@ -11760,6 +11761,7 @@ local MATCH_OPTS = { match_limit = 65536 }
                             if kw and #argv > nargv then
                                 argv[#argv].kw = kw
                             end
+                            if #argv > nargv then tsutil.arg_range(argv[#argv], a, sp.start.line) end
                         end
                     end
                     -- an import call also emits the module edge — with
@@ -12750,12 +12752,12 @@ local MATCH_OPTS = { match_limit = 65536 }
         -- base as a prefix, so scan the source upward from the use over
         -- the whole fn for the nearest PLAIN assignment (`.=` never
         -- matches); df already hedged multi-def flows
-        local line, qch, pos
+        local line, qch, pos, defl
         for l = line0, fnrow + 1, -1 do
             local cand = src_cache[file] and src_cache[file][l] or ''
             qch, pos = cand:match('%$?' .. varname .. [=[%s*=%s*(['"])()]=])
             if qch then
-                line = cand
+                line, defl = cand, l
                 break
             end
             -- php heredoc (<<<SQL … SQL;): the following lines ARE the
@@ -12766,23 +12768,26 @@ local MATCH_OPTS = { match_limit = 65536 }
                 for hl = l + 1, line0 do
                     local t2 = src_cache[file][hl] or ''
                     if t2:match('^%s*' .. hd .. '%s*;?%s*$') then
-                        return table.concat(parts, ' '), nil, hedged
+                        return table.concat(parts, ' '), nil, hedged, { l, 0 }
                     end
                     parts[#parts + 1] = t2
                 end
-                return table.concat(parts, ' '), true, hedged
+                return table.concat(parts, ' '), true, hedged, { l, 0 }
             end
         end
         if not qch then return nil end
+        -- (the 4th value, CART-2273: where the literal is DEFINED — { 0-based line, 0-based byte column of its first
+        -- character } — the site a key it carries anchors at, never a later token that happens to spell it)
+        local def = { defl - 1, pos - 1 }
         local rest = line:sub(pos)
         local close = rest:find(qch, 1, true)
-        if not close then return rest, true, hedged end -- off the line: prefix
+        if not close then return rest, true, hedged, def end -- off the line: prefix
         local v = rest:sub(1, close - 1)
         local after = rest:sub(close + 1):match('^%s*(%p?)')
         if after == '' or after == ';' or after == ',' or after == ')' then
-            return v, nil, hedged
+            return v, nil, hedged, def
         end
-        return v, true, hedged -- concatenation continues: a prefix
+        return v, true, hedged, def -- concatenation continues: a prefix
     end
 
     -- cbarg marks are RESOLUTION INPUT (same-file priority skips dispatched
@@ -12832,14 +12837,14 @@ local MATCH_OPTS = { match_limit = 65536 }
                 and psp.string_sinks[p.full or p.call.callee]
             -- a sink arg is a POSITION (int) or a KEYWORD name (string —
             -- MaD's Argument[name:]; python execute(sql=...) style)
-            local a
+            local a, ai
             if sink then
                 if type(sink.arg) == 'string' then
-                    for _, x in ipairs(p.call.argv) do
-                        if x.kw == sink.arg then a = x; break end
+                    for xi, x in ipairs(p.call.argv) do
+                        if x.kw == sink.arg then a, ai = x, xi; break end
                     end
                 else
-                    a = p.call.argv[sink.arg]
+                    a, ai = p.call.argv[sink.arg], sink.arg
                     if a and (a.kw or a.k == 'spread') then a = nil end
                     -- positional index past a spread is unknowable
                     for i = 1, math.min(sink.arg or 0, #p.call.argv) do
@@ -12851,16 +12856,18 @@ local MATCH_OPTS = { match_limit = 65536 }
                 end
             end
             if a then
-                local v, pre, hedged
+                local v, pre, hedged, def
                 if a.k == 'lit' then v = a.v
                 elseif a.k == 'concat' then v, pre = a.prefix, true
                 elseif a.k == 'local' and a.name then
-                    v, pre, hedged =
+                    v, pre, hedged, def =
                         flow_string(p.file, p.at.start.line, a.name)
                 end
                 if v and v ~= '' then
+                    -- (where the string IS, CART-2273: `ai` = the argument it was written in, `def` = { line, col } of
+                    -- the literal a local carried here — the site a key mined from it anchors at)
                     p.call.strarg = { ty = sink.ty, v = v, pre = pre or nil,
-                        hedge = hedged or nil }
+                        hedge = hedged or nil, ai = not def and ai or nil, def = def }
                     -- a hedged head must not mint a confident dispatch
                     if sink.ty == 'code' and not hedged
                         and not p.call.traced then

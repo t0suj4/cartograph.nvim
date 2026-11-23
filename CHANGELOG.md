@@ -2,13 +2,27 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-23 — a key site is the key's own argument, not a text match near the call (graph; cache v394)
+
+- A string-key dispatch link and a SQL table use anchor at the key INSIDE the argument it came from. Each key-capable
+  argument now records its own range (argv `p`, read through `argv.range(c, i)`). The anchor falls back to the
+  argument's whole range when the argument does not spell the key, and to the call's callee token when there is no
+  argument to anchor at (a config pin, an `any_call` import). A SQL string a local carries to the call anchors at the
+  literal's definition. The old search over the call line and the 4 lines below is gone.
+- Measured on 15 corpora: 332 of 1,447 site rows moved, all by class. mantisbt 257: flow-traced SQL now at its literal
+  (127 had matched an unrelated token, e.g. `bug_delete(` for the table `bug`; 130 had fallen back to column 0).
+  ejabberd 53: an iq handler registered with a `?NS_*` macro now covers the macro instead of column 0. sylius 8 and
+  rails 6: literals more than 4 lines below their call. mootools 4: `'morph'` instead of the variable `var morph`.
+  desynced 4: the import call's own `"Chat"`, not the BindAction's. Ref and node counts are unchanged.
+
 ## 2026-11-23 — string-key and SQL site ranges read the graph's own text (graph: xlang / sql passes)
 
 - A site anchored at its key literal (a string-key dispatch link, a config pin, a SQL table use) reads the file through
   the graph's transport at the path the graph names, not from disk at `root/file`: an overlay world's or archive's text,
   and a multi-root (`self://loaded`) graph's files, which had always fallen back to the call line's column 0.
 - Both passes scan the call line and the 4 lines below it (xlang had scanned 3). Measured on 15 corpora: no site range
-  moved (1,447 rows identical); no xlang key sat more than 1 line below its call.
+  moved (1,447 rows identical); no xlang key sat more than 1 line below its call. (Superseded the same day: the next
+  entry anchors at the argument itself, and there is no window.)
 
 ## 2026-11-22 — `why` says where a call site's fact came from, per site (agent surface, LSP `cartograph/why`)
 

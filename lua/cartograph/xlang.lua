@@ -14,34 +14,58 @@ local M = {}
 local callrec = require 'cartograph.callrec' -- used by verb_matches below (def'd
                                              -- before the module's other requires)
 
---- How many lines BELOW a call its key literal may sit and still give the site a precise range. One number for
---- every pass that anchors a site at its key (xlang's dispatch links, sql's table uses): the two used to carry
---- their own copy of the scan, at 3 and 4 (CART-2271).
-M.KEY_WINDOW = 4
-
---- A site-range finder over one graph: `find(c, key)` is the range of `key`'s first occurrence on the call's
---- line or the M.KEY_WINDOW lines below it, else the call line's start. The text comes through the graph's own
---- transport (an overlay world's or an archive's bytes, not the disk's — CART-1160) as SOURCE text, the same
---- string the display and the extractor slice, at the path store.abs_in names (a multi-root graph's label, a
---- container root); each file is read once per finder.
+--- A key-site finder over one graph: `site(c, key, ai, def)` is where the key a pass read from call `c` IS — the
+--- range of `key` inside the argument it came from (`ai`, its argv index: argv.range), else that argument's whole range
+--- (a key that is not its spelling — erlang's `?NS_CAPTCHA`, whose value a vocabulary supplied — or an escaped one);
+--- for a string a local carried to the call, `def` = { line, col } of the literal's own definition, and the key on
+--- that line from there; with neither, the call's own callee token. CART-2273: this had been a text search over the
+--- call line and the few lines below it, so a substring landed on an unrelated token (mantis: `bug` on
+--- `bug_delete(` four lines down) and a resolved key matched nothing. The text comes through the graph's own
+--- transport at the path store.abs_in names (CART-2271, CART-1160), and only to place a key INSIDE its argument.
 function M.key_ranger(data)
     local T = require('cartograph.source').transport(data)
     local abs_in = require('cartograph.store').abs_in
+    local atr, argvm = require 'cartograph.at', require 'cartograph.argv'
     local lines_of = {}
-    return function (c, key)
-        local file, line = callrec.file(c), callrec.line(c)
-        local lines = lines_of[file]
-        if lines == nil then
+    local function lines(file)
+        local ls = lines_of[file]
+        if ls == nil then
             local src = T.read_source(abs_in(data, file))
-            lines = src and vim.split(src, '\n', { plain = true }) or false
-            lines_of[file] = lines
+            ls = src and vim.split(src, '\n', { plain = true }) or false
+            lines_of[file] = ls
         end
-        for l = line, lines and math.min(line + M.KEY_WINDOW, #lines - 1) or -1 do
-            local s, e = lines[l + 1]:find(key, 1, true)
-            if s then
-                return { start = { line = l, char = s - 1 }, ['end'] = { line = l, char = e } }
-            end
+        return ls
+    end
+    -- the first occurrence of `key` wholly inside range r (multi-line: each line's part of it)
+    local function within(ls, r, key)
+        for l = r.start.line, r['end'].line do
+            local text = ls[l + 1]
+            if not text then return nil end
+            local from = l == r.start.line and r.start.char + 1 or 1
+            local to = l == r['end'].line and r['end'].char or #text
+            local s, e = text:find(key, from, true)
+            if s and e <= to then return { start = { line = l, char = s - 1 }, ['end'] = { line = l, char = e } } end
         end
+    end
+    return function (c, key, ai, def)
+        local r
+        if def then
+            r = { start = { line = def[1], char = def[2] }, ['end'] = { line = def[1], char = math.huge } }
+        elseif ai then
+            r = argvm.range(c, ai)
+        end
+        if r then
+            local ls = key and key ~= '' and lines(callrec.file(c))
+            local hit = ls and within(ls, r, key)
+            if hit then return hit end
+            if def then r['end'].char = def[2] end -- (the literal's extent is unknown: its start)
+            return r
+        end
+        local at = c.at
+        if at then
+            return { start = { line = atr.sl(at), char = atr.sc(at) }, ['end'] = { line = atr.el(at), char = atr.ec(at) } }
+        end
+        local line = callrec.line(c)
         return { start = { line = line, char = 0 }, ['end'] = { line = line, char = 0 } }
     end
 end
@@ -207,8 +231,10 @@ end
 
 local argv = require 'cartograph.argv'
 
+-- the argv index of logical argument i: a Lua `:` call records its receiver as argv[1] (argv.lua's header)
+local function logical_index(c, i) return i + (callrec.method(c) and 1 or 0) end
 local function logical_arg(c, i, ident)
-    local j = i + (callrec.method(c) and 1 or 0)
+    local j = logical_index(c, i)
     if j > argv.n(c) then return nil end
     -- `ident`: the key is an IDENTIFIER's own text — a stringifying macro (`#name` in `API_FCT(name)`) turns the
     -- identifier into the key string, so the name as written IS the key
@@ -579,7 +605,7 @@ function M.link(data, bindings, opts)
         end
         if at and fresh_site(e, at) then e.at[#e.at + 1] = at end
     end
-    -- precise site range: the key literal on (or just below) the call line, when findable
+    -- the site a key anchors at: inside the argument it came from (M.key_ranger, CART-2273)
     local key_range = M.key_ranger(data)
 
     local stats = { links = 0, exports = 0, unresolved = 0, pinned = 0 }
@@ -727,7 +753,7 @@ function M.link(data, bindings, opts)
                         -- the registration itself references the handler
                         local from = callrec.fn(c)
                         if from then
-                            addref(from, h, key and key_range(c, key) or nil, disc)
+                            addref(from, h, key and key_range(c, key, logical_index(c, b.export.name)) or nil, disc)
                         else
                             -- ★ A TOP-LEVEL REGISTRATION IS THE MODULE'S. Most of
                             -- them are: a factorio mod's control.lua registers its
@@ -738,7 +764,7 @@ function M.link(data, bindings, opts)
                             -- readable both ways — and it is what the callback
                             -- mirror in the resolver already emits when a call has
                             -- no enclosing function.
-                            addreg(callrec.file(c), h, key and key_range(c, key) or nil, disc)
+                            addreg(callrec.file(c), h, key and key_range(c, key, logical_index(c, b.export.name)) or nil, disc)
                         end
                         stats.registered = (stats.registered or 0) + 1
                     else
@@ -782,8 +808,9 @@ function M.link(data, bindings, opts)
             end
             for ci, c in each_candidate(allcalls, icand) do
                 if ci % 8192 == 0 then coop.tick() end
-                local hs, key
+                local hs, key, kai
                 if b.import.verb and verb_matches(c, b.import.verb) then
+                    kai = logical_index(c, key_pos(c))
                     key = logical_arg(c, key_pos(c))
                     hs = key and key ~= '' and exports[key]
                 elseif b.import.any_call and not callrec.to(c) and exports[callrec.callee(c)] then
@@ -803,7 +830,7 @@ function M.link(data, bindings, opts)
                     end
                     if callrec.fn(c) then
                         for _, h in ipairs(hs) do
-                            addref(callrec.fn(c), h, key_range(c, key), disc)
+                            addref(callrec.fn(c), h, key_range(c, key, kai), disc)
                         end
                     end
                     stats.links = stats.links + 1

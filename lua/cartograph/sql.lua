@@ -89,7 +89,9 @@ end
 ---   sites = { {call, kind}, ... } } }, queries = n }.
 function M.scan(data)
     local tables, nq = {}, 0
-    local function record(c, q, conf)
+    -- `ai` / `def`: where the SQL string IS (the argument it was written in, or the literal a local carried to the
+    -- call) — the site its tables anchor at (CART-2273)
+    local function record(c, q, conf, ai, def)
         nq = nq + 1
         for _, t in ipairs(q.tables) do
             local e = tables[t]
@@ -102,7 +104,7 @@ function M.scan(data)
                 e[q.kind == 'read' and 'reads'
                     or q.kind == 'ddl' and 'ddl' or 'writes'] + 1
             table.insert(e.sites, { call = c, kind = q.kind,
-                inferred = conf == 'content' or nil })
+                inferred = conf == 'content' or nil, ai = ai, def = def })
         end
     end
     for _, c in callrec.each(data) do
@@ -118,7 +120,7 @@ function M.scan(data)
             q = M.parse(v)
             -- a HEDGED flow (nearest-above among several defs) mines,
             -- but its edges stay ~ — a branch may have chosen
-            if q then record(c, q, c.strarg.hedge and 'content' or 'sink') end
+            if q then record(c, q, c.strarg.hedge and 'content' or 'sink', c.strarg.ai, c.strarg.def) end
         end
         if not q then
             -- content sniffing over literal args: LOW confidence by
@@ -128,7 +130,7 @@ function M.scan(data)
                 local a = argv.str(c, ai)
                 q = a ~= '' and M.parse(a)
                 if q then
-                    record(c, q, 'content')
+                    record(c, q, 'content', ai)
                     break -- one SQL string per call is the signal
                 end
             end
@@ -150,12 +152,13 @@ function M.attach(data)
     table.sort(names)
     for _, t in ipairs(names) do
         local e = scanned.tables[t]
-        local first = e.sites[1].call
+        local s1 = e.sites[1]
+        local first = s1.call
         local id = 'sql::table:' .. t:lower()
         data.nodes[#data.nodes + 1] = { id = id, name = 'table ' .. t,
             kind = 'var', sql = true, origin = 'derived', via = 'sql', file = first.file,
             order = first.line,
-            range = key_range(first, t) }
+            range = key_range(first, t, s1.ai, s1.def) }
         stats.tables = stats.tables + 1
         local per_fn = {}
         for _, site in ipairs(e.sites) do
@@ -172,7 +175,7 @@ function M.attach(data)
                     stats.edges = stats.edges + 1
                 end
                 if not site.inferred then edge.inferred = nil end
-                table.insert(edge.at, key_range(site.call, t))
+                table.insert(edge.at, key_range(site.call, t, site.ai, site.def))
             end
         end
     end

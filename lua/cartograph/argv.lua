@@ -16,7 +16,7 @@
 -- a.to (the callback upgrade's resolved target) IS query-read — xlang's
 -- find_handler reads it on refresh re-attach — so it's folded too. a.up
 -- (the upgrade marker) is resolution/merge-only (audit/relink, all pre-fold)
--- and is dropped. Query-read fields: k, name, v, prefix, kw, to, l.
+-- and is dropped. Query-read fields: k, name, v, prefix, kw, to, l, p (the argument's range, M.range).
 --
 -- ★ POSITION 1 AND THE RECEIVER (CART-0342), measured, not designed in one place: a Lua METHOD call `a:b(x)` is
 -- recorded DESUGARED — argv[1] is the receiver (k = 'expr', even when it is a plain name), argv[2..] the written
@@ -78,6 +78,37 @@ function M.str(c, i)
     return (c.args and c.args[i]) or ''
 end
 
+-- ── an argument's own range (CART-2273) ──────────────────────────────────
+-- `p` on an entry is the argument node's range RELATIVE TO ITS CALL'S LINE, packed into one number so a raw entry
+-- grows by one scalar and the fold by one column: lines below the call (6 bits), lines spanned (7), start byte
+-- column (20), end byte column (20) — 53 bits, exact in a double. An argument further down, longer or wider than that
+-- keeps no `p`, and a consumer falls back to the call's own range. Passes that anchor a site at a key read it here,
+-- never by scanning the text near the call (a substring there is not the argument, and a resolved key is not text).
+local B20, B7 = 2 ^ 20, 2 ^ 7
+function M.pack_range(call_line, sr, sc, er, ec)
+    local dl, span = sr - call_line, er - sr
+    if dl < 0 or dl >= 64 or span < 0 or span >= B7 or sc >= B20 or ec >= B20 then return nil end
+    return ((dl * B7 + span) * B20 + sc) * B20 + ec
+end
+
+-- the i-th argument's range { start = { line, char }, ['end'] = … } (0-based line, byte column), or nil
+function M.range(c, i)
+    local p
+    if c._av then
+        if i < 1 or i > c._avn then return nil end
+        p = c._av.p and c._av.p[c._av0 + i]
+    else
+        p = c.argv and c.argv[i] and c.argv[i].p
+    end
+    if not p then return nil end
+    local ec = p % B20; p = (p - ec) / B20
+    local sc = p % B20; p = (p - sc) / B20
+    local span = p % B7
+    local dl = (p - span) / B7
+    local sl = require("cartograph.callrec").line(c) + dl
+    return { start = { line = sl, char = sc }, ['end'] = { line = sl + span, char = ec } }
+end
+
 -- ── the fold: raw argv/args tables → one columnar store, tables dropped ──
 -- the fields a folded entry can carry (columns). The neutral-schema argv is
 -- OPEN — trace/other providers emit richer kinds (param/call/field) with
@@ -85,7 +116,7 @@ end
 -- outside this shape keeps its CALL raw (the accessor's dual mode serves the
 -- mix); the fold still collapses the tree-sitter majority (the 197MB win).
 local FOLDABLE = { k = true, name = true, v = true, prefix = true,
-    kw = true, to = true, l = true, up = true, bound = true, bate = true, bd = true } -- up / bound are read pre-fold (resolution), ignored; bd = the binder (M._binder)
+    kw = true, to = true, l = true, up = true, bound = true, bate = true, bd = true, p = true } -- up / bound are read pre-fold (resolution), ignored; bd = the binder (M._binder)
 local function simple(a)
     if not M.K[a.k] then return false end -- unknown kind (param/call/field/…)
     for f in pairs(a) do if not FOLDABLE[f] then return false end end
@@ -94,7 +125,7 @@ end
 
 function M.fold(data)
     if data._argvcol then return 0 end -- already folded (idempotent)
-    local col = { k = {}, name = {}, v = {}, prefix = {}, kw = {}, to = {}, l = {}, bd = {} }
+    local col = { k = {}, name = {}, v = {}, prefix = {}, kw = {}, to = {}, l = {}, bd = {}, p = {} }
     local n = 0
     for _, c in ipairs(data.calls or {}) do
         if c.argv and not c._av then
@@ -114,6 +145,7 @@ function M.fold(data)
                     col.to[n] = a.to
                     col.l[n] = a.l
                     col.bd[n] = a.bd
+                    col.p[n] = a.p
                 end
                 c._av, c._av0, c._avn = col, base, #c.argv
                 c.argv, c.args = nil, nil -- the fat tables, gone
@@ -128,7 +160,7 @@ end
 function M.bytes(data)
     local col = data._argvcol
     if not col then return 0 end
-    return #col.k * (1 + 8 * 7) -- k byte + 7 ref slots (name/v/prefix/kw/to/l/bd)
+    return #col.k * (1 + 8 * 8) -- k byte + 8 ref slots (name/v/prefix/kw/to/l/bd/p)
 end
 
 return M
