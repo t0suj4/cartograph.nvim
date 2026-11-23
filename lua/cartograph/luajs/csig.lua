@@ -314,6 +314,13 @@ function M.luals_type(t, aliases, depth)
 end
 
 --- every `---@alias NAME [type]` (and the `---| alternative` lines under it) of the meta dir -> { [name] = type }
+--- the profile's @meta directory ON THIS HOST: its sig_source ends `… at root:luals-meta`, a NAME resolved here
+--- (config.source_roots, else the lua-language-server install) — never the distilling machine's path (CART-2278)
+function M.meta_dir(prof)
+    local ref = ((prof or {}).sig_source or ''):match(' at (.+)$')
+    return ref and (require('cartograph.spec.profile').resolve_root(ref)) or nil
+end
+
 function M.aliases(meta_dir)
     local out = {}
     for _, p in ipairs(vim.fn.globpath(meta_dir, '*.lua', false, true)) do
@@ -518,7 +525,7 @@ function M.measure(opts)
         end
     end
     local prof = opts.profile
-    local meta = (prof.sig_source or ''):match(' at (.+)$')
+    local meta = M.meta_dir(prof)
     local aliases = meta and M.aliases(meta) or {}
     local function qkey(q) return (q:gsub('%.', '#', 1)) end
     local inputs, seen = {}, {}

@@ -3192,7 +3192,8 @@ end)
 test('flowtype: nvim\'s own Lua is its host model — vim.tbl_map calls the callback and builds the result (CART-1785)', function ()
     if not parser_available('lua') then skip 'no lua parser' end
     local pr = require('cartograph.spec.profile').load('nvim')
-    if not (pr and pr.sig_source and vim.uv.fs_stat(pr.sig_source .. '/lua/vim/_core/shared.lua')) then skip 'the nvim runtime the profile was distilled from is not here' end
+    local rt = pr and require('cartograph.spec.profile').resolve_root(pr.sig_source) -- (a NAME, CART-2278)
+    if not (rt and vim.uv.fs_stat(rt .. '/lua/vim/_core/shared.lua')) then skip 'the nvim runtime the profile was distilled from is not here' end
     local root = tree({ ['lua/p/init.lua'] = table.concat({
         'local A, B = {}, {}', 'function A.m(self) return 1 end', 'function B.m(self) return 2 end',
         'local a = setmetatable({}, { __index = A })', 'local _ = setmetatable({}, { __index = B }):m()',

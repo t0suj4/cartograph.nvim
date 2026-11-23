@@ -142,8 +142,10 @@ end
 
 local artifact = {
     schema = 1, runtime = 'ruby-core', lang = 'ruby', version = version,
-    stamp = { input_kind = 'export', origin = RBS_ROOT .. '/core', root = RBS_ROOT,
-        version = version, rails_source = rails_ok and GRC or nil, rails_version = rails_version },
+    -- (names, never this host's paths — CART-2278: `root:rbs@<v>` resolves to the gem dir of EXACTLY that version, since
+    -- the sigs carry line numbers; gem_rbs_collection comes from config.source_roots)
+    stamp = { input_kind = 'export', origin = ('rbs %s core/'):format(version), root = 'root:rbs@' .. version,
+        version = version, rails_source = rails_ok and 'root:gem-rbs-collection' or nil, rails_version = rails_version },
     canon = canon, sigs = sigs, rails_sigs = rails_sigs,
 }
 local blob = vim.mpack.encode(artifact)

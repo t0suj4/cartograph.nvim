@@ -145,7 +145,8 @@ end
 local function rbs_location(node)
     local ps = profile_sig(node)
     if not (ps and ps.file and ps.line) then return nil end
-    local root = require('cartograph.config').rbs_root or ps.root
+    -- (ps.root is a NAME — `root:rbs@2.8.2` — resolved on this host; a baked path is refused: CART-2278)
+    local root = require('cartograph.config').rbs_root or (require('cartograph.spec.profile').resolve_root(ps.root))
     if not root then return nil end
     local full = root .. '/' .. ps.file
     if vim.fn.filereadable(full) ~= 1 then return nil end

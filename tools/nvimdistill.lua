@@ -139,8 +139,9 @@ local prof = {
     -- MEASURED — `jit.version` ("LuaJIT 2.1.<commit time>"), or `_VERSION` for a PUC build. Finalizer errors are caught
     -- by LuaJIT 2.1 from 1c27912 on and propagate on PUC 5.1 / LuaJIT 2.0, so a dump states it
     lua_runtime = (jit and jit.version) or _VERSION,
-    stamp = ('distilled from the LuaLS annotations of %s (nvim %s)'):format(RUNTIME, version),
-    sig_kind = 'annotation', sig_source = RUNTIME,
+    -- (the runtime is a NAME this host resolves — $VIMRUNTIME — never the distilling machine's path: CART-2278)
+    stamp = ('distilled from the LuaLS annotations of the nvim runtime (nvim %s)'):format(version),
+    sig_kind = 'annotation', sig_source = 'root:nvim-runtime',
     sigs = sigs,
     -- NO free functions and NO namespace set, on purpose: `vim.*` calls are already external by the Lua spec's
     -- stdlib prefix, and this profile is read in RETURN position only (prof_ext requires the table to exist)

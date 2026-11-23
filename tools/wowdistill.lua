@@ -105,7 +105,7 @@ for _, p in ipairs(apifiles) do if vim.fn.filereadable(p) == 1 then read(p, 'api
 local prof = {
     schema = 1, runtime = 'wow', lang = 'lua', version = version,
     stamp = ('distilled from vscode-wow-api %s (Annotations/Core: Lua/ in full; documented globals, a primitive first return only)'):format(version),
-    sig_kind = 'annotation', sig_source = ANN,
+    sig_kind = 'annotation', sig_source = 'root:wow-api', -- (config.source_roots['wow-api'] on this host: CART-2278)
     sigs = sigs,
     free = {},
 }

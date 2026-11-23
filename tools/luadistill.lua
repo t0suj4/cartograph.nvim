@@ -384,12 +384,13 @@ local prof = {
     ns_class = next(ns_class) and ns_class or nil,
     -- table members another version has, by the meta's `---@version` (CART-2034): package.searchers (>5.2)
     declared_members = next(declared_members) and declared_members or nil,
-    sig_root = (n_sig > 0) and META or nil,
+    -- (the root is a NAME this host resolves — never the distilling machine's path: CART-2278)
+    sig_root = (n_sig > 0) and 'root:luals-meta' or nil,
     sig_kind = (n_sig > 0) and 'annotation' or nil,
     -- WHETHER A SOURCE WAS PRESENT AT ALL — so "this member has no signature" and
     -- "nothing was distilled" never render the same way
     sig_source = (n_sig > 0)
-        and ('lua-language-server @meta: %d file(s) at %s'):format(#meta_files, META)
+        and ('lua-language-server @meta: %d file(s) at %s'):format(#meta_files, 'root:luals-meta')
         or ('NONE — no @meta directory at ' .. (META == '' and '(unset)' or META)),
 }
 

@@ -222,6 +222,74 @@ end)
 --- (an unknown runtime). Cheap: two fs_stat calls, no read/decode. NOTE: a hand
 --- profile that internally loads ANOTHER runtime's .mpack (ruby-rails → ruby-core)
 --- is not transitively covered — only its direct artifact; documented limit.
+-- ── SOURCE ROOTS ARE NAMES, RESOLVED ON THIS HOST (CART-2278) ─────────────────────────────────────────────────────
+-- A shipped profile's signatures point INTO a runtime's sources (hover's go-to-definition, the host model's sources,
+-- csig's @alias reads), and the distillers had baked the distilling host's paths into the artifact
+-- (/home/<user>/.local/lib/lua-language-server/…, /home/<user>/git/zig/lib/std): on another machine every one degraded
+-- silently, and on this one it worked only while those directories stayed put. A root is now a REFERENCE,
+-- `root:<name>[@<version>]`, resolved where it is used: the user's config.source_roots[name] first, else the install
+-- this host has (M.ROOT_FINDERS), else a REFUSAL with its reason — never a stale path. Other values a profile carries
+-- in those fields (`node:<v>`, `unpkg`, a URL) are identifiers, not filesystem roots, and resolve to nothing.
+local function realdir_of_exe(exe)
+    local p = vim.fn.exepath(exe)
+    if p == '' then return nil end
+    return (vim.uv.fs_realpath(p) or p):match('^(.*)/bin/[^/]+$')
+end
+M.ROOT_FINDERS = {
+    -- the running Neovim's runtime (the host model reads its Lua sources)
+    ['nvim-runtime'] = function () return vim.env.VIMRUNTIME end,
+    -- lua-language-server's @meta templates: <install>/bin/lua-language-server -> <install>/meta/template
+    ['luals-meta'] = function () local b = realdir_of_exe('lua-language-server'); return b and (b .. '/meta/template') end,
+    -- OTP's library dir: <otp>/bin/erl -> <otp>/lib
+    ['otp-lib'] = function () local b = realdir_of_exe('erl'); return b and (b .. '/lib') end,
+    -- zig's standard library, as `zig env` reports it
+    ['zig-std'] = function ()
+        if vim.fn.exepath('zig') == '' then return nil end
+        local r = vim.system({ 'zig', 'env' }, { text = true }):wait(10000)
+        local ok, j = pcall(vim.json.decode, r.stdout or '')
+        return ok and type(j) == 'table' and j.lib_dir and (j.lib_dir .. '/std') or nil
+    end,
+    -- the rbs gem's directory, at EXACTLY the version the profile was distilled from (its sigs carry line numbers)
+    ['rbs'] = function (version)
+        if vim.fn.exepath('ruby') == '' then return nil end
+        local req = version and ('"= %s"'):format(version) or '">= 0"'
+        local r = vim.system({ 'ruby', '-e', ('print Gem::Specification.find_by_name("rbs", %s).gem_dir'):format(req) },
+            { text = true }):wait(10000)
+        return r.code == 0 and r.stdout ~= '' and r.stdout or nil
+    end,
+    -- (no finder: 'wow-api' — a vscode-wow-api checkout — and 'gem-rbs-collection' come from config only)
+}
+local root_memo = {}
+--- `ref` -> an existing directory on THIS host, or nil and why. `ref` is `root:<name>[@<version>]`; a baked absolute
+--- path is refused by name (re-distill), and an identifier (`node:20`, `unpkg`, a URL) is no filesystem root.
+function M.resolve_root(ref)
+    if type(ref) ~= 'string' or ref == '' then return nil, 'no source root' end
+    local name, version = ref:match('^root:([%w_%-]+)@?(.*)$')
+    if not name then
+        if ref:match('^[/~]') then
+            return nil, ('a host path baked into the profile (%s), refused: re-distill it'):format(ref)
+        end
+        return nil, ('%s names no filesystem root'):format(ref)
+    end
+    version = version ~= '' and version or nil
+    local cfg = ((require('cartograph.config').source_roots) or {})[name]
+    local key = ref .. '\31' .. tostring(cfg)
+    local hit = root_memo[key]
+    if hit == nil then
+        local dir = cfg and vim.fn.expand(cfg) or (M.ROOT_FINDERS[name] and M.ROOT_FINDERS[name](version))
+        if dir and vim.fn.isdirectory(dir) == 1 then
+            hit = dir
+        else
+            hit = { why = dir and ('source root %s: %s is not a directory'):format(name, dir)
+                or ('source root %s: not configured (config.source_roots[%q]) and no install found'):format(name, name) }
+        end
+        root_memo[key] = hit
+    end
+    if type(hit) == 'table' then return nil, hit.why end
+    return hit
+end
+M._root_memo = root_memo
+
 --- (CART-2275) what a distiller's stamp records as its INPUT: the document's content, not where it sat on this host.
 --- { sha256, bytes, file = its basename }. A host path names a tempfile or a checkout no other machine has (the shipped
 --- 1.1 artifacts named an agent scratchpad that a reboot cleared); the hash still says exactly which bytes were

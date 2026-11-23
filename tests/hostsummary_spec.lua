@@ -7,7 +7,8 @@ local HS = require 'cartograph.hostsummary'
 
 local function runtime_here()
     local pr = require('cartograph.spec.profile').load('nvim')
-    return pr and pr.sig_source and vim.uv.fs_stat(pr.sig_source .. '/lua/vim/_core/shared.lua') and true or false
+    local rt = pr and require('cartograph.spec.profile').resolve_root(pr.sig_source) -- (a NAME, CART-2278)
+    return rt and vim.uv.fs_stat(rt .. '/lua/vim/_core/shared.lua') and true or false
 end
 
 local function tree(files)

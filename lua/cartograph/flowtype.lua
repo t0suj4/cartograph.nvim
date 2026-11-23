@@ -104,6 +104,9 @@ function M.hostmodel_sources(runtime, sig_source, have)
     local ok, cfg = pcall(dofile, (HOSTDIR or '') .. '/spec/hostmodel/sources.lua')
     local out = {}
     if not ok or type(cfg) ~= 'table' or type(sig_source) ~= 'string' then return out end
+    -- (the profile names its runtime, `root:nvim-runtime`; this host says where it is — CART-2278)
+    sig_source = require('cartograph.spec.profile').resolve_root(sig_source)
+    if not sig_source then return out end
     for _, rel in ipairs(cfg[runtime] or {}) do
         if not (have and have[rel]) then
             local fd = io.open(sig_source .. '/' .. rel, 'rb')

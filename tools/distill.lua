@@ -193,7 +193,7 @@ local function distill(rt)
         schema = 1, runtime = rt.runtime, lang = rt.lang,
         version = git_rev(rt.version_root), stamp = iso(),
         types = types, free = free, namespaces = {}, vocab = vocab,
-        sigs = sigs, sig_root = sigs and rt.std_root or nil,
+        sigs = sigs, sig_root = sigs and 'root:zig-std' or nil, -- (resolved on the host that reads it: CART-2278)
         sig_kind = sigs and 'zig' or nil,
     }
     return profile, {

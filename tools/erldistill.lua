@@ -235,7 +235,7 @@ local prof = {
     -- Derived from what the artifact IS instead.
     stamp = ('otp-%s-%dm-%de-%db'):format(release, nmod, nexp, nbeh),
     sig_kind = 'erlang',
-    sig_root = '/usr/lib/erlang/lib',
+    sig_root = 'root:otp-lib', -- (this host's OTP lib dir, resolved where used: CART-2278)
     types = {},          -- erlang has no namespaced type surface of this shape
     namespaces = namespaces,
     nsset = nsset,

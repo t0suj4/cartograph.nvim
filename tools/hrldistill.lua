@@ -180,6 +180,14 @@ if nvals == 0 then
     os.exit(2)
 end
 
+local input_hash
+do
+    local parts = {}
+    for _, f in ipairs(files) do
+        local fd0 = assert(io.open(f, 'rb')); parts[#parts + 1] = f:sub(#from + 2) .. '\0' .. fd0:read('a') .. '\0'; fd0:close()
+    end
+    input_hash = vim.fn.sha256(table.concat(parts))
+end
 local names = {}
 for k in pairs(vals) do names[#names + 1] = k end
 table.sort(names)
@@ -190,7 +198,10 @@ fd:write(vim.mpack.encode({
     -- not a wall clock: the artifact is checked in, and a timestamp would make it
     -- differ on every run for no content reason (the erldistill lesson)
     stamp = ('erlmacros-%d-%d'):format(nvals, nrefused),
-    source = from:gsub('^' .. vim.pesc(vim.env.HOME or ''), '~'),
+    -- (provenance: WHAT was read, not where it sat on this host — the directory's last two segments and the sha256 of
+    -- every header, name and bytes, in order: CART-2278)
+    source = from:match('([^/]+/[^/]+)$') or from:match('([^/]+)$'),
+    input = { sha256 = input_hash, files = #files },
     names = names, values = vals,
     -- ⚠ THE HONEST HALF: how many defines this could NOT evaluate. A consumer that
     -- reads `values` without reading this believes the table is complete.

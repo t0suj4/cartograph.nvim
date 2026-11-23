@@ -44,9 +44,15 @@ M.algebra_path = nil
 
 -- go-to-def into an environment profile's source (RBS/stdlib): overrides the
 -- root the profile's distilled symbol locations are relative to. nil = use the
--- artifact's baked root hint; when neither resolves to a readable file, go-to-def
--- on a minted profile symbol is an honest frontier (never a fabricated location).
+-- artifact's root (now a NAME resolved on this host: source_roots below, CART-2278); when neither resolves to a
+-- readable file, go-to-def on a minted profile symbol is an honest frontier (never a fabricated location).
 M.rbs_root = nil
+
+-- where a profile's SOURCE ROOT lives on this host, by name (CART-2278): a shipped profile records `root:<name>`, never
+-- the distilling machine's path. Unset names are discovered from an install where one can be (nvim-runtime,
+-- luals-meta, otp-lib, zig-std, rbs); 'wow-api' (a vscode-wow-api checkout's Annotations/Core) and
+-- 'gem-rbs-collection' (its gems/ dir) come only from here. e.g. { ['zig-std'] = '~/git/zig/lib/std' }
+M.source_roots = {}
 
 -- where an installed PACKAGE ECOSYSTEM lives, keyed by ecosystem name — the roots
 -- spec/ecosystem/<name>.lua declares candidates for. An override always wins over

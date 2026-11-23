@@ -2,6 +2,17 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-23 — profile source roots are names resolved on your machine (config: `source_roots`)
+
+- Shipped profiles no longer carry the distilling machine's paths. A source root is `root:<name>[@version]`, resolved
+  where it is used: `config.source_roots[name]` first, else a discovered install — `nvim-runtime` ($VIMRUNTIME),
+  `luals-meta` (the lua-language-server install's meta/template), `otp-lib` (the `erl` install's lib/), `zig-std`
+  (`zig env`), `rbs` (the gem at exactly the distilled version) — else it REFUSES with the reason (hover's location
+  is then an honest frontier). `wow-api` and `gem-rbs-collection` come from config only.
+- lsp go-to-definition into a profile, flowtype's host model, hostsummary, csig and ruby-rails read through it.
+- erl-macros' provenance is `xmpp/include` plus the sha256 of its headers, not a path. luajit, nvim, otp-api, wow,
+  zig-std and ruby-core changed only these fields (all other content identical); the distillers now write names.
+
 ## 2026-11-23 — a keyed PHP array is not an array callable (graph; cache v397)
 
 - An array argument is a `callable` only as `[$obj_or_class, 'method']`: exactly two positional elements, the second a
