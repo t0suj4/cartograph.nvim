@@ -135,17 +135,38 @@ M.register {
     -- diff by walking the tree with extraction's own rules and comparing
     -- stamps; new files are 'changed' (no stamp), bundles count only when
     -- they appear or vanish (content churn is the frontier machinery's)
+    --
+    -- ★ A ROSTER CORPUS (CART-2293) — a mods dir of zips — has a `<scheme>://` root that is no directory: walking it
+    -- listed nothing, so every recorded file came back DELETED and the warm open served (and saved) an empty graph.
+    -- Its files are re-listed by re-deriving the roster from the recipe the graph recorded (a new or upgraded package
+    -- included), stamped where the roster now puts them; the new label -> base map rides back as the third value. A
+    -- URI root with no recipe cannot be listed at all, and says so (-> cold) instead of reading as empty.
     diff = function (meta)
         local ts = require 'cartograph.providers.treesitter'
         local tp = M.transport(meta)
-        local files, minified = ts.list_files(meta.root, nil, tp)
+        local files, minified, where, extra
+        if meta.roster then
+            local rs = meta.roster
+            local r, why = require('cartograph.spec.ecosystem').roster(rs.ecosystem,
+                { dir = rs.dir, enabled_only = rs.enabled_only, transport = tp })
+            if not r then return nil, 'the roster cannot be re-derived: ' .. tostring(why) end
+            if r.root ~= meta.root then
+                return nil, ('the roster now roots at %s, the graph at %s'):format(r.root, tostring(meta.root))
+            end
+            files, minified, where, extra = r.files, {}, r.abs, { roots = r.roots }
+        elseif type(meta.root) == 'string' and meta.root:match('^%w+://') then
+            return nil, ('%s is a URI root and the graph records no roster to re-list it'):format(meta.root)
+        else
+            files, minified = ts.list_files(meta.root, nil, tp)
+            where = function (f) return meta.root .. '/' .. f end
+        end
         local changed, deleted, on_disk = {}, {}, {}
         for _, f in ipairs(files) do
             on_disk[f] = true
             -- the RECORD level asking the BYTE level for a validity key: the
             -- one call that lets a non-filesystem substrate be diffed and
             -- warm-opened at all (this used to fs_stat inline)
-            local now = tp.stamp(meta.root .. '/' .. f)
+            local now = tp.stamp(where(f))
             if meta.stamps[f] ~= now then changed[#changed + 1] = f end
         end
         local un = {}
@@ -162,9 +183,16 @@ M.register {
         end
         table.sort(changed)
         table.sort(deleted)
-        return changed, deleted
+        return changed, deleted, extra
     end,
     refresh_slice = function (data, rels, fileset)
+        -- (a roster corpus re-extracts exactly those files, located through its roots — its root is no directory to
+        -- walk a sub-tree of, CART-2293)
+        if data.roots then
+            return require('cartograph.providers.treesitter').extract(data.root,
+                { files = rels, roots = data.roots, roster = data.roster, fileset = fileset, skip_idpass = true,
+                    transport = M.transport(data) })
+        end
         return require('cartograph.providers.treesitter').extract(data.root,
             { subdirs = rels, fileset = fileset, skip_idpass = true,
                 transport = M.transport(data) })

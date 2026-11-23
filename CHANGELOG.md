@@ -2,6 +2,17 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-23 — a mods-dir roster (zipped mods) reopens warm; a warm open never serves or saves an emptied graph
+
+- `ecosystem.roster()` returns `spec` (ecosystem, dir, enabled_only). Pass it to extraction as `roster` (with `roots`)
+  and the cache records it: a warm open re-derives the roster — a new or upgraded zip included — and re-extracts only
+  what changed. On the user's Factorio mods dir (196 zips, 5663 files, 51,407 nodes): warm 33 s, every node back,
+  where it used to serve 0 nodes and save that. `treesitter.extract` also takes `roots` (label -> dir or
+  `{container, prefix}`) in place of an `abs` function.
+- A warm open that would read every recorded file as deleted, or whose splice leaves none of the graph's parsed nodes,
+  is refused with the reason: cold, the cache untouched. A `<scheme>://` root whose cache records no roster is cold.
+  `cache.open_async`'s `on_done` then receives `(nil, why)`; the cockpit re-opens cold.
+
 ## 2026-11-23 — profile source roots are names resolved on your machine (config: `source_roots`)
 
 - Shipped profiles no longer carry the distilling machine's paths. A source root is `root:<name>[@version]`, resolved

@@ -9972,7 +9972,15 @@ function M.extract(root, opts)
     if not root:match('^%w+://') then
         root = vim.fn.fnamemodify(vim.fn.expand(root), ':p'):gsub('/+$', '')
     end
-    local abs = (opts and opts.abs) or function (f) return root .. '/' .. f end
+    -- a ROSTER corpus (CART-2293): `opts.roots` maps each label to its base (a directory, or {container, prefix}
+    -- inside an archive) — the serialisable form of opts.abs, so a warm refresh can rebuild it from the graph
+    local roots = opts and type(opts.roots) == 'table' and opts.roots or nil
+    local abs = (opts and opts.abs) or (roots and function (f)
+        local label, rest = f:match('^([^/]+)/(.*)$')
+        local base = label and roots[label]
+        if base == nil then return '/' .. (rest or f) end
+        return transport.join(base, rest)
+    end) or function (f) return root .. '/' .. f end
     -- WHERE BYTES COME FROM, threaded exactly like opts.abs above (which says
     -- how to LOCATE a file; this says how to READ one). A declarative spec
     -- rebuilds into a live stack — opts.transport may be either, since a stack
@@ -10037,6 +10045,8 @@ function M.extract(root, opts)
         -- the stack this extraction READ THROUGH, declaratively, so every later reader of the graph reads the same
         -- world (CART-2282: an overlay's defs were extracted and every reader after the extract read the disk)
         transport = require('cartograph.source').recordable(opts and opts.transport),
+        -- (a roster corpus: its label -> base map and the recipe that re-derives it, for the cache's warm diff, CART-2293)
+        roots = roots, roster = opts and opts.roster,
         capabilities = { calls = true, litdata = true, df = 'lite' },
         -- CARRIED ON THE GRAPH so a later re-parse agrees with the build (CART-0410).
         -- Analysis re-parses (expr, lens, optimize) run long after extraction and often

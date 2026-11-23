@@ -2748,6 +2748,9 @@ local function manifest_of(data, sizes)
         -- the stack the graph reads through (an archive, a mods dir): a warm open diffs and reads through it too — never an
         -- OVERLAY's in-memory texts (source.persistable, CART-2282)
         transport = require('cartograph.source').persistable(data.transport),
+        -- a ROSTER corpus (a mods dir of zips): its label -> base map and the recipe that re-derives it. Its root is a
+        -- `<scheme>://` URI that no walk can list, so without these a warm diff saw every file as deleted (CART-2293)
+        roots = data.roots, roster = data.roster,
         -- INDEX-ONLY marker ([[cartograph-thin-index]] warm serving): a thin cache
         -- (defs only, no call graph) MUST stay marked across the round-trip so a warm
         -- reopen still reports is_index_only() — else the honesty guards (LSP caps
@@ -3034,6 +3037,7 @@ local function empty_data(m)
         h_lang = m.h_lang, lua_dialect = m.lua_dialect,
         pos_base = m.pos_base, -- (CART-2086)
         transport = m.transport, -- (CART-2282)
+        roots = m.roots, roster = m.roster, -- (CART-2293)
         -- carry the thin-index marker back so is_index_only() holds on a warm reopen
         index_only = m.index_only,
         nodes = {}, edges = {}, calls = {}, names = {} }
@@ -3302,10 +3306,22 @@ local function warm_decision(root, opts)
     local p = src.provider(m)
     -- warm-openable <=> the source can diff and re-extract slices
     if not (p and p.diff and p.refresh_slice) then return nil end
-    local changed, deleted = p.diff(m)
+    local changed, deleted, extra = p.diff(m)
     if not changed then
         return nil, 'diff unavailable (' .. tostring(deleted) .. ') — cold'
     end
+    -- ★ A DIFF THAT LOST EVERY RECORDED FILE IS NOT A WARM OPEN (CART-2293). A roster corpus's diff walked its URI root,
+    -- listed nothing, and the splice served — then SAVED — an empty graph that every later open took as current. Gone
+    -- for real or not seen at all, nothing of the cache would survive: the cold extraction is the answer, and the cache
+    -- stays as it was.
+    local recorded = vim.tbl_count(m.stamps or {})
+    if recorded > 0 and #deleted >= recorded then
+        return nil, ('every one of the %d recorded files reads as deleted — cold, the cache left as it was')
+            :format(recorded)
+    end
+    -- (the roster re-derived by the diff: a package's base may have moved — an upgraded zip — so the loaded graph and
+    -- its refresh read through the CURRENT label -> base map)
+    if extra and extra.roots then m.roots = extra.roots end
     if plan and #plan.files > 0 then
         local seen = {}
         for _, f in ipairs(changed) do seen[f] = true end
@@ -3344,7 +3360,22 @@ local function finalize_warm(data, bad, changed, deleted, total, tag)
     if #changed == 0 and #deleted == 0 then
         return ('%s — %d files unchanged'):format(tag, total)
     end
-    local stats = require('cartograph.refresh').splice(data, changed, deleted)
+    -- ★ A SPLICE THAT EMPTIES THE GRAPH IS NEVER SAVED OR SERVED WARM (CART-2293): -> nil, why, and the caller goes cold
+    -- with the cache as it was. (Not every file deleted — warm_decision refuses that — but every surviving file re-read
+    -- as nothing: unreadable through the transport the graph records, a zip with no libz.) Counted over PARSED nodes:
+    -- an unreadable file still leaves an `unparsed` stub, and the manifest's minted externals are no part of the tree.
+    local function own(d)
+        local n = 0
+        for _, x in ipairs(d.nodes or {}) do if not (x.external or x.unparsed) then n = n + 1 end end
+        return n
+    end
+    local before = own(data)
+    local stats, serr = require('cartograph.refresh').splice(data, changed, deleted)
+    if not stats then return nil, ('%s refused — %s; cold, the cache left as it was'):format(tag, tostring(serr)) end
+    if before > 0 and own(data) == 0 then
+        return nil, ('%s refused — the splice (%d re-extracted, %d deleted) left none of the graph\'s %d parsed nodes;'
+            .. ' cold, the cache left as it was'):format(tag, #changed, #deleted, before)
+    end
     -- (a rebound graph: the manifest's MINTED externals came back for the old boundaries — `node::JSON.stringify` minted
     -- for a boundary that is gone. A cold extract mints only what a call resolves to, so after the splice a minted
     -- external nothing references is the old boundaries' leftover, CART-2132)
@@ -3384,9 +3415,10 @@ function M.open(root, opts)
     local data, bad = M.load(root, m)
     if not data then return nil end
     apply_rebound(data, plan)
-    local note = finalize_warm(data, bad, changed, deleted,
+    local note, why = finalize_warm(data, bad, changed, deleted,
         vim.tbl_count(m.stamps), plan and ('warm open (boundaries changed: %d file(s) under a new profile)')
             :format(#plan.files) or 'warm open')
+    if not note then return nil, why end -- (refused: cold, CART-2293)
     return data, note
 end
 
@@ -3460,9 +3492,12 @@ function M.open_async(root, cb, opts)
     local total = vim.tbl_count(m.stamps)
     local files = M.load_async(root, cb.on_chunk, function (data, bad)
         apply_rebound(data, plan)
-        cb.on_done(data, finalize_warm(data, bad, changed, deleted, total,
+        local note, why = finalize_warm(data, bad, changed, deleted, total,
             plan and ('warm open (streamed; boundaries changed: %d file(s) under a new profile)'):format(#plan.files)
-                or 'warm open (streamed)'))
+                or 'warm open (streamed)')
+        -- a refused splice (CART-2293) hands the caller NO graph and the reason: it re-opens cold
+        if not note then return cb.on_done(nil, why) end
+        cb.on_done(data, note)
     end, m)
     if not files then return false end
     if cb.on_stub then cb.on_stub(files) end

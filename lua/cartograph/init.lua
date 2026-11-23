@@ -56,7 +56,7 @@ end
 --- Open the cockpit on a graph dump (neutral-schema JSON produced by the
 --- provider). ONE hardcoded layout for now: symbols left, source right.
 ---@param dump_path string
----@param opts { subdirs:string[]? }?  subtree scope for directory extraction
+---@param opts { subdirs:string[]?, cold:boolean? }?  subtree scope for directory extraction; cold = skip the cache read
 function M.open(dump_path, opts)
     local store   = require 'cartograph.store'
     local symbols = require 'cartograph.panes.symbols'
@@ -311,7 +311,7 @@ function M.open(dump_path, opts)
         -- one loads synchronously (no flicker). Subtree slices bypass the
         -- cache entirely (a slice would poison the full-tree entry).
         local data, note, warm_async
-        if not (opts and opts.subdirs) then
+        if not (opts and (opts.subdirs or opts.cold)) then
             local cache = require 'cartograph.cache'
             if cache.warm_streamable(target) then
                 -- a large cached corpus streams like the cold path: browser
@@ -329,6 +329,12 @@ function M.open(dump_path, opts)
                         store.ingest_step(acc)
                     end,
                     on_done = function (acc, n)
+                        -- a refused warm splice (it would have emptied the graph, CART-2293): no graph, the reason, and
+                        -- the open again COLD — the cache was left as it was, and the cold extraction replaces it
+                        if not acc then
+                            vim.notify('cartograph: ' .. tostring(n), vim.log.levels.WARN)
+                            return M.open(dump_path, vim.tbl_extend('force', opts or {}, { cold = true }))
+                        end
                         acc.partial = nil -- streaming done; finish() is authoritative
                         if n then vim.notify('cartograph: ' .. n, vim.log.levels.INFO) end
                         preserve(function () finish(acc) end)

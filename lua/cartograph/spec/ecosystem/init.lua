@@ -342,6 +342,10 @@ function M.roster(name, opts)
         root = (eco.roster_scheme or 'pkg') .. '://' .. dir,
         roots = roots, files = files,
         transport = M.stack_spec(eco).spec, packages = packages, dir = dir,
+        -- HOW TO RE-DERIVE THIS ROSTER, as data (CART-2293): an extraction records it (opts.roster) and the cache
+        -- persists it, so a warm open re-lists the packages — a new or upgraded zip included — instead of walking the
+        -- `<scheme>://` root, which is no directory and listed nothing (every file read as deleted)
+        spec = { ecosystem = name, dir = dir, enabled_only = opts.enabled_only and true or nil },
         -- a LIVE convenience: `roots` is the serialisable truth (a worker rebuilds
         -- abs from it, as worker.lua already does), this saves an in-process caller
         -- repeating the join every extraction
