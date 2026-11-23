@@ -32,6 +32,42 @@ local function fresh_open(root, transport)
 local root, tp = arg[1], vim.json.decode(arg[2])
 local data, note = require('cartograph.cache').open(root, { transport = tp ~= vim.NIL and tp or nil })
 local out = { note = note }
+if not data and not note then
+    -- (CART-2300: a SILENT cold — name the gate. The manifest as written, against what this process derives now)
+    local cache = require 'cartograph.cache'
+    local dir, nroot = cache.path(root)
+    local fd = io.open(dir .. '/manifest.bin', 'rb')
+    local d = { dir = dir, exists = fd ~= nil, base = cache.base(), env = vim.env.CARTOGRAPH_GRAPH_CACHE_DIR }
+    if fd then
+        local m = cache.decode(fd:read('a')); fd:close()
+        d.version = m.version == cache.VERSION or (tostring(m.version) .. ' vs ' .. cache.VERSION)
+        d.root = m.root == nroot or (tostring(m.root) .. ' vs ' .. nroot)
+        local mine, theirs = {}, {}
+        -- (a part's VALUE may hold ';' — parsers = 'nvim X; N parsers H' — so a fragment with no name joins the last part)
+        local function parts(key, into)
+            local last
+            for frag in tostring(key):gmatch('[^;]+') do
+                local k, v = frag:match('^([%w_]+)=(.*)$')
+                if k then into[k] = v; last = k elseif last then into[last] = into[last] .. ';' .. frag end
+            end
+        end
+        parts(cache._artifact_key(), mine); parts(m.ecosystem_stamp, theirs)
+        d.rtp = vim.o.runtimepath
+        d.key = {}
+        for k, v in pairs(mine) do if theirs[k] ~= v then d.key[k] = tostring(theirs[k]) .. ' -> ' .. v end end
+        for k, v in pairs(theirs) do if mine[k] == nil then d.key[k] = v .. ' -> (none)' end end
+        local cp, cs, cb = require('cartograph.boundary').identity(nroot, m.transport, m.roster, m.roots)
+        d.profile = (m.profile == cp and m.profile_stamp == cs and m.boundaries == cb)
+            or vim.inspect({ m.profile, m.profile_stamp, m.boundaries, cp, cs, cb })
+        local okd, ld = pcall(require, 'cartograph.luadialect')
+        if okd then
+            local rec = type(m.lua_dialect) == 'table' and m.lua_dialect.version or nil
+            d.dialect = rec == ld.resolve(nroot) or (tostring(rec) .. ' vs ' .. tostring(ld.resolve(nroot)))
+        end
+        d.index_only = m.index_only
+    end
+    out.note = 'SILENT cold; diag: ' .. vim.inspect(d, { newline = ' ', indent = '' })
+end
 if data then
     out.nodes, out.defs = #data.nodes, {}
     for _, n in ipairs(data.nodes) do if n.kind == 'function' then out.defs[n.file .. '::' .. n.name] = true end end

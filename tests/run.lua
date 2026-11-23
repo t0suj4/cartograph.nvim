@@ -19,6 +19,39 @@ if not st:match('cartograph%-test%-state') then
         :format(st))
 end
 
+-- ★ NO SPEC MOVES OR WRITES A FILE THE VALIDITY KEYS READ, NOT EVEN FOR A MOMENT (CART-2300). The cache's validity
+-- key carries the engine tree (lua/cartograph, by content) and every profile artifact's stamp (mtime + size), and the
+-- suite runs in parallel worker processes over ONE checkout. validity_spec moved lua-factorio.lua's mtime forward and
+-- put it back: correct for itself, but a graph another worker saved on one side of that window and reopened on the
+-- other read as stale — a SILENT cold that failed warmroster_spec in ~6 of 15 full runs and blocked commits. "Restore
+-- afterwards" fences this process, not the ones running beside it. So the runner refuses, by name: vim.uv.fs_utime on
+-- any path inside the checkout, and opening a file under its lua/ for writing. A spec works on a private copy.
+do
+    local here = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h')
+    local function inside(p, sub)
+        if type(p) ~= 'string' then return false end
+        local abs = vim.uv.fs_realpath(p) or vim.fn.fnamemodify(p, ':p')
+        local top = sub and (here .. '/' .. sub) or here
+        return abs:sub(1, #top + 1) == top .. '/'
+    end
+    local utime = vim.uv.fs_utime
+    vim.uv.fs_utime = function (path, ...)
+        if inside(path) then
+            error(('fs_utime on %s, inside the checkout: every parallel worker sees a moved stamp — use a private copy'
+                .. ' (CART-2300)'):format(path), 2)
+        end
+        return utime(path, ...)
+    end
+    local open = io.open
+    io.open = function (path, mode, ...)
+        if mode and mode:find('[wa+]') and inside(path, 'lua') then
+            error(('io.open(%q, %q) writes under the checkout\'s lua/ (the engine the validity keys hash) — use a'
+                .. ' private copy (CART-2300)'):format(path, mode), 2)
+        end
+        return open(path, mode, ...)
+    end
+end
+
 -- (the suite is a batch process of ours: LuaJIT's trace budgets, see jittune. OPTIONAL: a runner started from a
 -- fixture — prun_spec's — has no cartograph on its path, and an error here would leave `-c luafile` hanging open)
 local okj, jt = pcall(require, 'cartograph.jittune')
@@ -245,6 +278,26 @@ for _, t in ipairs(reg) do
     _G.__run_log[#_G.__run_log + 1] = (t.spec or '?') .. ' :: ' .. t.name -- (flake_dump's ran_before)
     local t0 = times and vim.uv.hrtime()
     local good, err = pcall(t.fn)
+    -- ★ A TEST TAKES BACK THE VALIDITY CONTRIBUTORS IT REGISTERED (CART-2300). A contributor defined in a spec file and
+    -- still registered rides every artifact key this worker computes afterwards — so every cache it saves — while a
+    -- fresh process computes the key without it: a SILENT cold for whichever spec prun packs next. The test fails,
+    -- naming it, and the runner removes it so the leak does not spread to the specs after it.
+    local V = package.loaded['cartograph.validity']
+    if V and V.contributor then
+        local leaked = {}
+        for _, n in ipairs(V.contributors()) do
+            local f = V.contributor(n)
+            local src = f and debug.getinfo(f, 'S').source or ''
+            if src:match('_spec%.lua$') then leaked[#leaked + 1] = n; V.contribute(n, nil) end
+        end
+        if #leaked > 0 then
+            local msg = ('left validity contributor(s) registered: %s — every key this worker computes after it carries'
+                .. ' them, a fresh process\'s does not (CART-2300); remove them with validity.contribute(name, nil)')
+                :format(table.concat(leaked, ', '))
+            if good then good, err = false, msg
+            elseif not (type(err) == 'table') then err = tostring(err) .. '\n' .. msg end
+        end
+    end
     if times then
         times[#times + 1] = { ms = (vim.uv.hrtime() - t0) / 1e6, spec = t.spec or '?', name = t.name,
             status = good and 'ok' or type(err) == 'table' and (err.__pending and 'pend' or err.__skip and 'skip') or 'FAIL' }

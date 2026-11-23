@@ -63,17 +63,27 @@ end)
 -- profile. Contributors register themselves; cache.lua folds whatever registered.
 
 test('validity: artifact_key folds contributors and is ORDER-STABLE', function ()
-    validity.contribute('zzz_test', function () return 'Z' end)
-    validity.contribute('aaa_test', function () return 'A' end)
-    local k1 = validity.artifact_key()
-    ok(k1:find('aaa_test=A', 1, true) < k1:find('zzz_test=Z', 1, true),
-        'sorted by name, so load order cannot change the key: ' .. k1)
-    -- an unstable key would invalidate every cache on every start, which is
-    -- indistinguishable from having no cache at all
-    eq(k1, validity.artifact_key())
-    validity.contribute('zzz_test', function () return nil end)
-    ok(not validity.artifact_key():find('zzz_test', 1, true),
-        'a contributor returning nil contributes nothing')
+    -- ★ TAKEN BACK, PASS OR FAIL (CART-2300): this test left `aaa_test` returning 'A'. Every graph its worker saved
+    -- afterwards carried `aaa_test=A` in its key, and a FRESH process (warmroster_spec's reopens) computed the key
+    -- without it: a silent cold in ~6 of 15 full runs, whenever prun packed this spec before that one.
+    local okt, err = pcall(function ()
+        validity.contribute('zzz_test', function () return 'Z' end)
+        validity.contribute('aaa_test', function () return 'A' end)
+        local k1 = validity.artifact_key()
+        ok(k1:find('aaa_test=A', 1, true) < k1:find('zzz_test=Z', 1, true),
+            'sorted by name, so load order cannot change the key: ' .. k1)
+        -- an unstable key would invalidate every cache on every start, which is
+        -- indistinguishable from having no cache at all
+        eq(k1, validity.artifact_key())
+        validity.contribute('zzz_test', function () return nil end)
+        ok(not validity.artifact_key():find('zzz_test', 1, true),
+            'a contributor returning nil contributes nothing')
+    end)
+    validity.contribute('zzz_test', nil)
+    validity.contribute('aaa_test', nil)
+    assert(okt, err)
+    ok(not tostring(validity.artifact_key()):find('_test=', 1, true), 'and removed: the key is as before')
+    eq(nil, validity.contributor('aaa_test'))
 end)
 
 test('validity: the real artifact kinds are registered', function ()
@@ -105,29 +115,48 @@ test('validity: an edited artifact is re-read, not served from either cache',
     local dir = vim.fn.fnamemodify(debug.getinfo(prof.stamp_of, 'S').source:sub(2), ':p:h')
     local art = dir .. '/lua-factorio.lua'
     if vim.fn.filereadable(art) ~= 1 then skip 'profile artifact not present' end
+    local st0 = assert(vim.uv.fs_stat(art))
+    eq(('lua:%d:%d'):format(st0.mtime.sec, st0.size), prof.stamp_of('lua-factorio'),
+        'the stamp is THIS file\'s, read where the loader reads')
     local p1 = prof.load('lua-factorio')
     ok(p1 ~= nil, 'loads')
     eq(p1, prof.load('lua-factorio')) -- stable while unchanged: the SAME table
-    -- MOVE THE STAMP WITHOUT LEAVING THE TREE PERTURBED. mtime is what this project's
-    -- cache validity keys on, so a permanent bump on a TRACKED artifact would
-    -- invalidate this checkout's warm graph cache as a side effect of running the
-    -- suite. Set it forward, observe the recompute, put it back. (fs_utime over
-    -- `touch`: no subprocess, and an explicit offset — `touch` writes the current
-    -- second, which does not move a stamp on a file already written this second.)
-    local st0 = assert(vim.uv.fs_stat(art))
-    local was = st0.mtime.sec + st0.mtime.nsec / 1e9
-    local atime = st0.atime.sec + st0.atime.nsec / 1e9
-    -- luv's sync fs calls RETURN nil+err, they do not raise: check the value
-    if not vim.uv.fs_utime(art, atime, was + 5) then skip 'cannot set mtime here' end
-    local p2 = prof.load('lua-factorio')
-    vim.uv.fs_utime(art, atime, was)  -- restore BEFORE asserting, so a red test
-                                      -- still leaves the artifact as it found it
-    ok(p2 ~= nil and p1 ~= p2, 'a moved stamp yields a FRESH table')
+    -- ★ NO TRACKED FILE IS TOUCHED, NOT EVEN FOR A MOMENT (CART-2300). This test used to move lua-factorio.lua's
+    -- mtime forward and put it back. Every prun worker shares that file, and the cache's validity key carries
+    -- `lua-factorio:lua:<mtime>:<size>`, so a graph saved on one side of that window and reopened on the other read as
+    -- stale: a SILENT cold, which failed warmroster_spec's fresh-process reopens in ~6 of 15 full runs and blocked
+    -- commits. "Restored afterwards" fenced this process, not the others running beside it.
+    -- So the stamp moves IN-PROCESS (load's memo asks M.stamp_of at call time): the .lua path, with its eviction of
+    -- Lua's own module cache, recomputes exactly as it would for an edit.
+    local real = prof.stamp_of
+    prof.stamp_of = function (rt) local v = real(rt); return rt == 'lua-factorio' and (v .. '|moved') or v end
+    local okm, p2 = pcall(prof.load, 'lua-factorio')
+    prof.stamp_of = real
+    assert(okm, p2)
+    ok(p2 ~= nil and p1 ~= p2, 'a moved stamp yields a FRESH table (the module cache evicted)')
     eq(1, p2.schema)                  -- ... and a valid one
-    -- THE SIDE-EFFECT FENCE: the tree under test is left exactly as found. This is
-    -- the half that made a parallel worktree run unsafe, not the red cell.
-    eq(st0.mtime.sec, assert(vim.uv.fs_stat(art)).mtime.sec,
-        'the artifact mtime is restored — a suite run mutates no tracked file')
+    -- ... and a REAL file's mtime moves the stamp: an artifact in a PRIVATE on-demand directory (the shared one is
+    -- listed by portability and classmatch in other workers), its mtime moved by fs_utime
+    local priv = vim.fn.tempname()
+    vim.fn.mkdir(priv, 'p')
+    local src = assert(io.open(dir .. '/cruby.mpack', 'rb')); local blob = src:read('a'); src:close()
+    local name = 'zz-validity-reread'
+    local fd = assert(io.open(priv .. '/' .. name .. '.mpack', 'wb')); fd:write(blob); fd:close()
+    local saved_od = prof.ONDEMAND
+    prof.ONDEMAND = priv
+    local okf, err = pcall(function ()
+        local q1 = assert(prof.load(name), 'the on-demand copy loads')
+        eq(q1, prof.load(name))
+        local st = assert(vim.uv.fs_stat(priv .. '/' .. name .. '.mpack'))
+        assert(vim.uv.fs_utime(priv .. '/' .. name .. '.mpack', st.atime.sec, st.mtime.sec + 5))
+        local q2 = prof.load(name)
+        ok(q2 ~= nil and q2 ~= q1, 'a moved file mtime yields a FRESH table')
+    end)
+    prof.ONDEMAND = saved_od
+    vim.fn.delete(priv, 'rf')
+    assert(okf, err)
+    -- THE SIDE-EFFECT FENCE: the tracked artifact is exactly as found
+    eq(st0.mtime.sec, assert(vim.uv.fs_stat(art)).mtime.sec, 'no tracked file was touched')
 end)
 
 -- ── BUG 2: a tree that changed between extractions was invisible ─────────────

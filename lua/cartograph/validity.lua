@@ -116,11 +116,16 @@ local contributors = {}
 
 --- Register a validity contributor. `fn()` returns a string (or nil to
 --- contribute nothing — an absent artifact kind is not a mismatch).
+-- (fn = nil REMOVES the contributor: a test registers one to exercise the fold and must take it back — a leftover
+-- one rides every key computed afterwards in that process, and a fresh process computes the key without it, CART-2300)
 function M.contribute(name, fn)
-    assert(type(name) == 'string' and type(fn) == 'function',
-        'validity.contribute: needs (name, fn)')
+    assert(type(name) == 'string' and (fn == nil or type(fn) == 'function'),
+        'validity.contribute: needs (name, fn | nil)')
     contributors[name] = fn
 end
+
+--- the function registered under `name`, or nil (the test runner reads where it was defined, CART-2300)
+function M.contributor(name) return contributors[name] end
 
 --- The composed artifact key, or nil when nothing contributes. Sorted by name so
 --- the string is stable across load orders — an unstable key would invalidate
