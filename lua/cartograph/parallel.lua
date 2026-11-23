@@ -533,9 +533,11 @@ function M.extract(root, o)
     -- the BOUNDARIES likewise (CART-2108): detected ONCE here, shipped to every worker — a polyglot root's per-file
     -- profile assignment is a property of the whole tree, and the parent's relink reads it from the merged graph.
     -- A trivial root ships none and stays exactly as before
-    if o.profiles == nil and o.profile == nil and not o.roots and type(root) == 'string' then
+    -- (a declared ROSTER — a mods dir — has its packages as boundaries, CART-2295; any other multi-root corpus,
+    -- self://, still ships none)
+    if o.profiles == nil and o.profile == nil and (o.roster or not o.roots) and type(root) == 'string' then
         local Bd = require 'cartograph.boundary'
-        local B = Bd.detect(root, { transport = tstack }) -- (in the stack's world: CART-2284)
+        local B = Bd.detect(root, { transport = tstack, roster = o.roster, roots = o.roots }) -- (in the stack's world: CART-2284)
         if not B.trivial then o.profiles = Bd.to_data(B) end
     end
 

@@ -128,7 +128,12 @@ return {
     -- This was implicit before — the shared boundary test hardcoded `info.json`
     -- alongside `.toc` — and dropping it from the declaration was caught
     -- immediately by `factorio: info.json dirs are scope boundaries too`.
-    boundary = { per_package = true },
+    -- `profile`: the L2 environment every package of a ROSTER runs under (CART-2295). A mods dir of zips has a
+    -- `mods://` root no shape probe can read, and its labels ARE its packages (each admitted by this ecosystem's
+    -- manifest), so each label is a boundary carrying this profile — the one shapes.lua's `factorio-mod` gives an
+    -- unpacked mod. Declared, not probed: probing a zipped package re-read every archive on each warm open, and a
+    -- package's base moves when it is upgraded.
+    boundary = { per_package = true, profile = 'lua-factorio' },
 
     -- the URI SCHEME a roster of this ecosystem carries as its root. Declared
     -- because it is load-bearing evidence, not decoration: spec/lua.lua applies

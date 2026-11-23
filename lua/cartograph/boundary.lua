@@ -52,7 +52,24 @@ function M.detect(root, opts)
         if uplang then rb.langs[uplang] = up.profile end
         B.root_profile = up.profile
     end
-    for _, row in ipairs((type(root) == 'string' and shapes.profiles_below(root, M.DEPTH, nil, tp)) or {}) do
+    local below = (type(root) == 'string' and shapes.profiles_below(root, M.DEPTH, nil, tp)) or {}
+    -- ★ A ROSTER (CART-2295) — a mods dir of zips — has a `<scheme>://` root no probe can read, and its labels ARE its
+    -- packages, each admitted by its ecosystem's manifest. opts.roster (the recipe, ecosystem named) + opts.roots
+    -- (label -> base): each label is a boundary carrying the profile the ecosystem declares for its packages
+    -- (`boundary.profile`) — the one an unpacked package's shape gives it. Only for a declared roster: self:// is a
+    -- labelled corpus too, and gets none.
+    if opts and type(opts.roster) == 'table' and type(opts.roots) == 'table' then
+        local eco = require('cartograph.spec.ecosystem').load(opts.roster.ecosystem)
+        local rt = eco and (eco.boundary or {}).profile
+        if rt then
+            local labels = vim.tbl_keys(opts.roots)
+            table.sort(labels)
+            for _, label in ipairs(labels) do
+                below[#below + 1] = { dir = label, name = opts.roster.ecosystem, profile = rt }
+            end
+        end
+    end
+    for _, row in ipairs(below) do
         local b = get(row.dir, 'computed')
         b.markers[#b.markers + 1] = row.name
         local lang = lang_of_runtime(row.profile)
@@ -129,8 +146,8 @@ end
 
 --- the root's PROFILE IDENTITY for the cache gate -> name, stamp, key. TRIVIAL: today's (upward name, its stamp),
 --- no key. POLYGLOT: the summary, the runtimes' joined stamps, the canonical key
-function M.identity(root, tp)
-    return M.identity_of(M.detect(root, { transport = tp }))
+function M.identity(root, tp, roster, roots)
+    return M.identity_of(M.detect(root, { transport = tp, roster = roster, roots = roots }))
 end
 function M.identity_of(B)
     if B.trivial then

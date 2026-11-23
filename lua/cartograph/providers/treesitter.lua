@@ -10091,7 +10091,9 @@ function M.extract(root, opts)
     if opts and opts.profiles then
         bounds = require('cartograph.boundary').from_data(opts.profiles)
     elseif not (opts and opts.profile ~= nil) and type(root) == 'string' then
-        local Bd = require('cartograph.boundary').detect(root, { transport = tp })
+        -- (a declared ROSTER's packages are its boundaries, CART-2295)
+        local Bd = require('cartograph.boundary').detect(root, { transport = tp, roster = opts and opts.roster,
+            roots = roots })
         if not Bd.trivial then bounds = Bd end
     end
     if bounds then

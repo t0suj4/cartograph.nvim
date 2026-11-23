@@ -139,7 +139,8 @@ test('a URI root whose graph records no roster is cold, with the reason, never a
     needs_zip()
     local d = mods_fixture()
     local r, data = extract_roster(d)
-    data.roster = nil -- (the graph a pre-CART-2293 extraction saved)
+    -- (the graph a pre-CART-2293 extraction saved: no roster recipe, and so no roster boundaries either, CART-2295)
+    data.roster, data.profiles, data.profile = nil, nil, nil
     cache.save(data)
     local warm, note = cache.open(r.root, { transport = r.transport })
     eq(nil, warm)

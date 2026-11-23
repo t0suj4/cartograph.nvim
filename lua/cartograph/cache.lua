@@ -2388,10 +2388,12 @@ end
 -- gated too — a marker added or removed below, or a runtime's artifact edited, is a clean miss
 -- (`tp`: the stack the graph is read through — the profile is detected in THAT world, as the extraction detected it:
 -- CART-2284. The manifest's recorded transport, which CART-2285's gate has already matched to the request.)
-local function profile_id(nroot, tp)
+-- (`g`: the graph or manifest — its transport, and for a declared ROSTER its roots, whose packages are its boundaries:
+-- the identity is re-derived exactly as the extraction derived it, CART-2295)
+local function profile_id(nroot, g)
     local ok_b, bnd = pcall(require, 'cartograph.boundary')
     if not ok_b then return nil, nil, nil end
-    return bnd.identity(nroot, tp)
+    return bnd.identity(nroot, g.transport, g.roster, g.roots)
 end
 
 --- Was this graph built with a PROFILE OVERRIDE (CART-0217)? True when what the
@@ -2410,7 +2412,7 @@ end
 --- guard that will be forgotten.
 local function profile_overridden(data)
     local _, nroot = M.path(data.root)
-    return data.profile ~= (select(1, profile_id(nroot, data.transport)))
+    return data.profile ~= (select(1, profile_id(nroot, data)))
 end
 
 --- Every DECLARATIVE ARTIFACT the graph's resolution consulted, as one key. No
@@ -2452,7 +2454,7 @@ local function read_manifest(root)
         -- stamp) must equal what this cache was built with, else its minted/disposed
         -- resolution is stale ([[cartograph-repo-shapes]] stamping gap). A mismatch
         -- = a clean cache miss → cold re-extract. Profileless roots: nil == nil.
-        local cur_prof, cur_stamp, cur_bounds = profile_id(nroot, m.transport)
+        local cur_prof, cur_stamp, cur_bounds = profile_id(nroot, m)
         -- (a POLYGLOT root on both sides whose boundaries changed is not a whole miss: boundary phase 2, CART-2132 — the
         -- files whose profile changed re-extract warm. The stale manifest rides as a THIRD value, only after every other
         -- gate below passed; a non-nil FIRST value still means "fully valid" to every caller)
@@ -3321,7 +3323,19 @@ local function warm_decision(root, opts)
     end
     -- (the roster re-derived by the diff: a package's base may have moved — an upgraded zip — so the loaded graph and
     -- its refresh read through the CURRENT label -> base map)
-    if extra and extra.roots then m.roots = extra.roots end
+    if extra and extra.roots then
+        m.roots = extra.roots
+        -- (each label of a roster is a boundary, CART-2295: a package added or removed changes the set, and the loaded
+        -- graph takes the current one — a new package's files are already `changed`, a removed one's `deleted`)
+        if m.roster and m.profiles then
+            local bnd = require 'cartograph.boundary'
+            local _, nroot = M.path(root)
+            local B = bnd.detect(nroot, { transport = m.transport, roster = m.roster, roots = m.roots })
+            if bnd.key(B) ~= m.boundaries then
+                plan = { B = B, files = plan and plan.files or {}, was = m.boundaries }
+            end
+        end
+    end
     if plan and #plan.files > 0 then
         local seen = {}
         for _, f in ipairs(changed) do seen[f] = true end

@@ -2,6 +2,15 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-23 — each zipped mod of a roster is its own scope and runs under lua-factorio (graph)
+
+- In a mods-dir roster (`mods://<dir>`, extracted with `roster`), every package is a resolution boundary with the
+  lua-factorio profile, as the same mod unpacked always was. Names no longer resolve across mods, and Factorio's API
+  calls classify against the profile. The profile comes from the ecosystem's new `boundary.profile` declaration.
+- Measured on the user's mods dir (198 packages): refs 33,909 -> 30,111, use 35,749 -> 30,770, reg 1,139 -> 1,030,
+  nodes +57, imports unchanged. On three Space Exploration mods, the zips and the same mods as directories now agree on
+  every edge and call row (72 ref rows differed before).
+
 ## 2026-11-23 — a mods-dir roster (zipped mods) reopens warm; a warm open never serves or saves an emptied graph
 
 - `ecosystem.roster()` returns `spec` (ecosystem, dir, enabled_only). Pass it to extraction as `roster` (with `roots`)

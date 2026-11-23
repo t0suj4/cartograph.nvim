@@ -1393,10 +1393,25 @@ local pkg_dir = validity.memo { name = 'package-dir', epoch = 'extract',
         return false
     end }
 
+-- ★ A ROSTER ROOT (CART-2295): `<scheme>://<dir>` with the scheme a per-package ecosystem declares (`roster_scheme`).
+-- Its labels ARE its packages — the roster admitted each by its manifest — so a label is that ecosystem's package
+-- outright, as factorio_mods above already reads it. Asking pkg_dir instead stamped `<uri>/<label>/info.json`, a path no
+-- transport serves: no zipped mod was a scope, and names resolved across mods. -> the ecosystem's name, or nil.
+local ROSTER_ECO = {}
+for i in ipairs(BOUNDED) do
+    local e = require('cartograph.spec.ecosystem').load(BOUNDN[i])
+    if e and e.roster_scheme then ROSTER_ECO[e.roster_scheme] = BOUNDN[i] end
+end
+local function roster_eco(root)
+    local scheme = type(root) == 'string' and root:match('^(%w+)://')
+    return scheme and ROSTER_ECO[scheme] or nil
+end
+
 local function toc_scope(file, _, root, tp)
     local seg = file:match('^([^/]+)/')
     -- multi-root corpora (self://) pass a table root: never an addon tree
     if not seg or type(root) ~= 'string' then return '' end
+    if roster_eco(root) then return seg end
     local hit = pkg_dir(root .. '\31' .. seg, root .. '/' .. seg, seg, tp)
     return hit and seg or ''
 end
@@ -1407,6 +1422,8 @@ end
 local function package_of(file, root, tp)
     local seg = type(file) == 'string' and file:match('^([^/]+)/')
     if not seg or type(root) ~= 'string' then return nil end
+    local reco = roster_eco(root)
+    if reco then return seg, reco end
     local eco = pkg_dir(root .. '\31' .. seg, root .. '/' .. seg, seg, tp)
     if not eco then return nil end
     return seg, eco
