@@ -329,6 +329,8 @@ end
 --- Resolve the handler of an export call: a resolved function argv first,
 --- then a textual scan of the call's source for a qualified/plain function
 --- name (the &Class::Method inside base::BindRepeating spans lines).
+local HANDLER_SHAPES = { '&([%w_]+::[%w_]+)', '([%w_]+::[%w_]+)', [=[%[[^%]]-,%s*['"]([%w_]+)['"]%s*%]]=],
+    [=[array%s*%([^%)]-,%s*['"]([%w_]+)['"]]=], '&([%w_]+)' }
 local function find_handler(c, lines_of, exact, export, tails, disc)
     -- ★ A DISCOVERED BINDING LINKS ONLY THROUGH THE GRAPH'S OWN RESOLUTION OF THE ARGUMENT (CART-2084). Discovery
     -- REPORTS a registry from call shapes; to LINK, the handler argument must be a function VALUE the extractor's
@@ -420,16 +422,24 @@ local function find_handler(c, lines_of, exact, export, tails, disc)
             return exact[a.name][1].id
         end
     end
-    local text = M.call_text(nil, c, lines_of(callrec.file(c)) or {})
-    -- array callables ([$obj, 'method'] / array($obj, 'method')) name the
-    -- METHOD; qualified and &-references name the function
-    for _, pat in ipairs({ '&([%w_]+::[%w_]+)', '([%w_]+::[%w_]+)',
-        [=[%[[^%]]-,%s*['"]([%w_]+)['"]%s*%]]=],
-        [=[array%s*%([^%)]-,%s*['"]([%w_]+)['"]]=],
-        '&([%w_]+)' }) do
-        for name in text:gmatch(pat) do
-            local hit = exact[name]
-            if hit and #hit == 1 then return hit[1].id end
+    -- the shapes a handler takes in an argument the steps above did not resolve — `&fn`, `&Cls::m`, `Cls::m`, an
+    -- array callable ([$obj, 'method'] / array($obj, 'method')) naming the METHOD — read from that argument's OWN
+    -- bytes (argv.text), the declared handler argument when the binding names one. CART-2277: this had scanned the
+    -- call's whole line and the lines below it, so the call's own callee (`User::checkPermission(`) or a neighbour's
+    -- argument read as the handler.
+    local ls = lines_of(callrec.file(c))
+    if not ls then return nil end
+    local fi = export.fn and (export.fn + (callrec.method(c) and 1 or 0)) or nil
+    for i = 1, argv.n(c) do
+        local a = argv.at(c, i)
+        local text = (not fi or i == fi) and argv.text(c, i, ls)
+        if text then
+            for _, pat in ipairs(HANDLER_SHAPES) do
+                for name in text:gmatch(pat) do
+                    local hit = exact[name]
+                    if hit and #hit == 1 then return hit[1].id end
+                end
+            end
         end
     end
     return nil

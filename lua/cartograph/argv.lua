@@ -109,6 +109,22 @@ function M.range(c, i)
     return { start = { line = sl, char = sc }, ['end'] = { line = sl + span, char = ec } }
 end
 
+-- the i-th argument's own source bytes, cut from `ls` (its file's lines, a source.line_reader result) by M.range;
+-- nil when it has no range or the lines do not reach it (CART-2277: a shape is read from the argument, not the line)
+function M.text(c, i, ls)
+    local r = ls and M.range(c, i)
+    if not r then return nil end
+    local parts = {}
+    for l = r.start.line, r['end'].line do
+        local t = ls[l + 1]
+        if not t then return nil end
+        local from = l == r.start.line and r.start.char + 1 or 1
+        local to = l == r['end'].line and r['end'].char or #t
+        parts[#parts + 1] = t:sub(from, to)
+    end
+    return table.concat(parts, '\n')
+end
+
 -- ── the fold: raw argv/args tables → one columnar store, tables dropped ──
 -- the fields a folded entry can carry (columns). The neutral-schema argv is
 -- OPEN — trace/other providers emit richer kinds (param/call/field) with

@@ -2,6 +2,18 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-23 — registries, handlers and django routes read the argument, not the call's line (graph; cache v395)
+
+- xlang's handler fallback, greenspun's deep tier (`:CartographDiscover!`), its key-prefix fallback and django's route
+  names read a call's source through the graph's transport (an overlay, an archive, a `self://loaded` graph) and only
+  from the ARGUMENT in question (every argv entry now carries its range). A neighbouring call on the same line no
+  longer lends this call its closure, prefix or `name=`.
+- django takes only the `name=` keyword: `app_name=` and a string that merely contains `name="…"` no longer make a
+  route (rails/discourse lost one phantom route; python/oscar keeps its 161).
+- Deep-only registries that were phantoms of a neighbouring closure are gone (sylius 10, e.g. `setDefault`; grocy
+  `orderBy`; desynced `StabilityAdd`; factorio `get_custom_event_id`). A closure inside an options table
+  (`{ callback = function () … end }`) still counts. Link results and default bindings are unchanged on 14 corpora.
+
 ## 2026-11-23 — a key site is the key's own argument, not a text match near the call (graph; cache v394)
 
 - A string-key dispatch link and a SQL table use anchor at the key INSIDE the argument it came from. Each key-capable

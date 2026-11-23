@@ -47,7 +47,6 @@ function M.attach(data)
         data.edges = edges
     end
 
-    local xlang = require 'cartograph.xlang'
     local root = data.root
     local file_lines = require('cartograph.source').line_reader(data) -- (through the transport, CART-2277)
 
@@ -75,9 +74,13 @@ function M.attach(data)
         unregistered = {}, unused = {}, duplicate = {} }
     for _, c in callrec.each(data) do
         if REGISTER[callrec.callee(c):match('([%w_]+)$') or ''] then
-            local ls = file_lines(callrec.file(c))
-            local text = ls and xlang.call_text(data, c, ls) or ''
-            local name = text:match('name%s*=%s*["\']([%w_:%-]+)["\']')
+            -- the `name=` KEYWORD argument, exactly (CART-2277: a regex over the call's text also took `app_name=` /
+            -- `pattern_name=`, and a neighbouring call's on the same line)
+            local name
+            for i = 1, argv.n(c) do
+                local a = argv.at(c, i)
+                if a.kw == 'name' and a.k == 'lit' and a.v and a.v:match('^[%w_:%-]+$') then name = a.v end
+            end
             if name then
                 local ns = ns_of(callrec.file(c))
                 local full = ns and (ns .. ':' .. name) or name

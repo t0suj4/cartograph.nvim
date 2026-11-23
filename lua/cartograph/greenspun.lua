@@ -193,9 +193,36 @@ local function read_lines(data, file, cache)
     cache._lines = cache._lines or require('cartograph.source').line_reader(data)
     return cache._lines(file)
 end
+-- (CART-2277) each written argument is read from its OWN bytes (argv.text — a literal key never has a callable shape): the
+-- call's whole line had been scanned, so a callable in a NEIGHBOURING call on the line counted for this one. A graph
+-- whose arguments carry no ranges (another provider's) keeps the call-text fallback.
+-- the same shapes as a WHOLE argument (CART-2277): with one argument's own bytes in hand, a shape must BE the argument
+-- — a PHP array literal's `'key' => $v` is no arrow function, and a closure nested inside a larger expression is that
+-- expression's business
+local ARG_CALLABLE = {
+    [=[^%[[^%]]-,%s*['"][%w_]+['"]%s*%]$]=], [=[^array%s*%([^%)]-,%s*['"][%w_]+['"]%s*%)$]=], -- [$obj, 'm'] / array($obj, 'm')
+    '^&[%w_:]+$',                                    -- ruby block-pass / C address-of
+    '^[%w_%s]*function%s*[%w_]*%s*%(',               -- function (...) { }, async function f(...), static function (...)
+    '^fn%s*%(',                                      -- php arrow fn (...) =>
+    '^async%s', '^%b()%s*=>', '^[%w_$]+%s*=>',       -- js arrows: (a, b) => …, x => …
+}
 local function deep_callable(data, c, cache)
     local lines = read_lines(data, callrec.file(c), cache)
     if not lines then return false end
+    local ranged = false
+    for i = 1, argv.n(c) do
+        local text = argv.text(c, i, lines) -- (a `:` call's receiver slot has no range: argv.lua's header)
+        if text then
+            ranged = true
+            for _, pat in ipairs(ARG_CALLABLE) do
+                if text:find(pat) then return true end
+            end
+            -- (a table the argument list builds that carries a closure — `{ callback = function () … end }`, the
+            -- options-table registration idiom — is a callable argument too)
+            if argv.at(c, i).k == 'ctor' and text:find('function%s*%(') then return true end
+        elseif argv.range(c, i) then ranged = true end
+    end
+    if ranged then return false end
     local text = require('cartograph.xlang').call_text(data, c, lines)
     for _, pat in ipairs(CALLABLE_PATS) do
         if text:find(pat) then return true end
@@ -205,9 +232,14 @@ end
 
 -- deep tier: a non-literal key built by concatenation yields a PREFIX
 -- family ('save_' . $type covers every key starting save_)
-local function deep_prefix(data, c, cache)
+-- (CART-2277) the key argument `i`'s OWN bytes when it has a range — python's `'save_' + t` is an expression to the
+-- classifier and a prefix here; the call's whole text only for a graph whose arguments carry no ranges
+local function deep_prefix(data, c, cache, i)
     local lines = read_lines(data, callrec.file(c), cache)
     if not lines then return nil end
+    if argv.range(c, i) then
+        return (argv.text(c, i, lines) or ''):match([=[^['"]([%w_%-]+)['"]%s*[%.%+]]=])
+    end
     local text = require('cartograph.xlang').call_text(data, c, lines)
     return text:match([=[['"]([%w_%-]+)['"]%s*[%.%+]]=])
 end
@@ -963,7 +995,7 @@ function M.audit(data, bindings, opts)
                         if a and a.k == 'concat' and a.prefix then
                             pfx = a.prefix
                         elseif cache then
-                            pfx = deep_prefix(data, c, cache)
+                            pfx = deep_prefix(data, c, cache, ipos + shift)
                         end
                         if pfx then
                             prefixes[#prefixes + 1] = pfx

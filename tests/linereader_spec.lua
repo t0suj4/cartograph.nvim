@@ -110,3 +110,119 @@ test('symfony: routes are read from the graph\'s text, not the disk (CART-2277)'
     for _, n in ipairs(data.nodes) do have[n.id] = true end
     ok(have['sfroute::blog_index'] and not have['sfroute::renamed_index'], 'the overlay\'s route name')
 end)
+
+-- ── part 2: a shape is read from the ARGUMENT's own bytes (argv.text), not the call's line ──────────────────────────
+-- call_text took the call's whole line and the lines below it, so every call on a line shared one text: a NEIGHBOUR's
+-- argument read as this call's handler, callable or key prefix, and the call's own callee (`User::checkPermission(`)
+-- matched the handler shapes.
+
+test('find_handler: a handler shape in a NEIGHBOURING call on the line is not this call\'s handler (CART-2277)', function ()
+    if not parser_available('c') then skip 'no c parser' end
+    local root = project { ['a.c'] = table.concat({
+        'void on_a(void) {}', 'void on_b(void) {}', 'int get(void) { return 0; }',
+        'void setup(void) { reg("k", get()); use(&on_b); reg("j", &on_a); reg("m", get(), &on_b); }',
+        'void x(void) { send("k"); send("j"); send("m"); }', '' }, '\n') }
+    local data = ts.extract(root)
+    local st = require('cartograph.xlang').link(data, { { export = { verb = 'reg', name = 1, fn = 2 },
+        import = { verb = 'send', name = 1 } } })
+    vim.fn.delete(root, 'rf')
+    eq(nil, st.keys.k, '`get()` names no handler; use(&on_b) beside it is another call\'s argument: ' .. vim.inspect(st.keys))
+    ok(st.keys.j and st.keys.j[1]:match('on_a'), 'and `&on_a` in its own argument still is: ' .. vim.inspect(st.keys))
+    eq(nil, st.keys.m, 'the binding names argument 2: a shape in argument 3 is not the handler')
+end)
+
+test('greenspun deep tier: a NEIGHBOUR\'s callable on the line does not make this call\'s argument one (CART-2277)', function ()
+    if not parser_available('ruby') then skip 'no ruby parser' end
+    local g = require 'cartograph.greenspun'
+    local root = project { ['m.rb'] = table.concat({
+        "reg('alpha', x); go(&on_alpha)", "reg('beta', y); go(&on_beta)", "reg('gamma', z); go(&on_gamma)",
+        "get('alpha')", "get('beta')", '' }, '\n') }
+    local data = ts.extract(root)
+    data.root = root
+    local rows = g.match_pattern(g.PATTERNS.registry, data, { deep = true })
+    vim.fn.delete(root, 'rf')
+    for _, b in ipairs(rows or {}) do
+        ok(b.export.verb ~= 'reg', 'reg\'s arguments are plain names; the block-passes are go()\'s: ' .. vim.inspect(b))
+    end
+end)
+
+test('greenspun deep audit: a NEIGHBOUR\'s concatenation is not this dispatch\'s key prefix (CART-2277)', function ()
+    if not parser_available('php') then skip 'no php parser' end
+    local g = require 'cartograph.greenspun'
+    local root = project { ['r.php'] = table.concat({
+        '<?php',
+        "register_thing('alpha', array('Worker', 'work'));",
+        "register_thing('beta', array('Worker', 'work'));",
+        "register_thing('save_post', array('Worker', 'work'));",
+        "register_thing('save_page', array('Worker', 'work'));",
+        "register_thing('zeta', array('Worker', 'work'));",
+        "fire_thing('alpha');",
+        "fire_thing('beta');",
+        "fire_thing($k); other('save_' . $x);",     -- fire_thing's key is a name; the prefix is other()'s
+        'class Worker { function work() {} }', '' }, '\n') }
+    local data = ts.extract(root)
+    data.root = root
+    local b
+    for _, x in ipairs(g.registries(data)) do if x.export.verb == 'register_thing' then b = x end end
+    ok(b, 'the registry is found')
+    local blob = ''
+    for _, f in ipairs(g.audit(data, { b }, { deep = true })) do blob = blob .. f.message .. '\n' end
+    vim.fn.delete(root, 'rf')
+    ok(not blob:find('prefix famil', 1, true), 'no prefix family from the neighbour: ' .. blob)
+end)
+
+test('django: only the `name=` keyword names a route — not `app_name=`, not a neighbour\'s (CART-2277)', function ()
+    if not parser_available('python') then skip 'no python parser' end
+    local root = project { ['apps.py'] = table.concat({
+        'namespace = "shop"', '', '',
+        'def urls():',
+        '    return [',
+        '        path("", index_view, app_name="ghost"),',
+        '        path("b/", basket_view), dict(name="neighbour"),',
+        '        path("c/", c_view, name="real"),',
+        '        path("d/", d_view, name="has space"),',  -- not a URL name
+        '    ]', '' }, '\n') }
+    local data = ts.extract(root)
+    local dj = require('cartograph.django').attach(data)
+    vim.fn.delete(root, 'rf')
+    local names = {}
+    for _, n in ipairs(data.nodes) do if n.id:match('^route::') then names[#names + 1] = n.id end end
+    table.sort(names)
+    eq({ 'route::shop:real' }, names)
+    eq(1, dj.routes)
+end)
+
+test('greenspun deep tier: a callable SHAPE is the whole argument — closures and arrows are, a `=>` inside one is not (CART-2277)', function ()
+    local g = require 'cartograph.greenspun'
+    local function deep_verbs(files)
+        local root = project(files)
+        local data = ts.extract(root)
+        data.root = root
+        local v = {}
+        for _, b in ipairs(g.match_pattern(g.PATTERNS.registry, data, { deep = true }) or {}) do v[b.export.verb] = b end
+        vim.fn.delete(root, 'rf')
+        return v
+    end
+    if parser_available('javascript') then
+        local v = deep_verbs { ['m.js'] = table.concat({
+            "on('alpha', (e) => e);", "on('beta', function (e) { return e; });", "on('gamma', async e => e);",
+            "emit('alpha');", "emit('beta');", '' }, '\n') }
+        ok(v.on and v.on.deep, 'js closures as whole arguments are callables: ' .. vim.inspect(v.on))
+    end
+    if parser_available('lua') then
+        local v = deep_verbs { ['m.lua'] = table.concat({
+            "hook('alpha', { callback = function () end })", "hook('beta', { callback = function () end })",
+            "hook('gamma', { callback = function () end })", "fire('alpha')", "fire('beta')", '' }, '\n') }
+        ok(v.hook and v.hook.deep, 'a table carrying a closure (the options-table idiom) is a callable argument: ' .. vim.inspect(v.hook))
+    end
+    if parser_available('php') then
+        local v = deep_verbs { ['r.php'] = table.concat({
+            '<?php',
+            "page('alpha', wrap(['user' => $u]));",
+            "page('beta', wrap(['user' => $v]));",
+            "page('gamma', wrap(['user' => $w]));",
+            "page('delta', fn ($x) => $x);",
+            "show('alpha');", "show('beta');", '' }, '\n') }
+        eq(nil, v.page, 'a `=>` inside an argument (an array literal\'s key) is no arrow function: one closure in four sites is not a registry')
+    end
+end)
