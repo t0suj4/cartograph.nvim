@@ -931,8 +931,11 @@ function M.extract(root, opts)
     -- ── imports (Forth include/require/fload) ──
     local impEdge = {}
     local imported = {} -- files with an incoming import (root detection)
-    for file, pf in pairs(perfile) do
-        for _, imp in ipairs(pf.imports or {}) do
+    -- (in FILE ORDER, not pairs(perfile): a hash walk made the import edges' order differ run to run — two extracts of
+    -- one tree byte-different, edge order only; CART-2236, found by CART-2181's byte-identity check)
+    for _, file in ipairs(files) do
+        local pf = perfile[file]
+        for _, imp in ipairs(pf and pf.imports or {}) do
             local path = imp.path
             local dir = file:match('^(.*)/[^/]*$')
             local cand = dir and (dir .. '/' .. path) or path
