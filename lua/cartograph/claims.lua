@@ -45,11 +45,28 @@
 -- the sense that leaving it off is itself a finding):
 --   the opening line is a comment carrying  @claim <id>: <the sentence>
 --   a later comment line in the same block  check: <a Lua expression>
--- The expression is evaluated in the ordinary global environment (require and
--- vim are reachable) and must return a truthy value. It should call the
--- MECHANISM'S OWN predicate rather than reimplement it — a check that
--- reimplements what it checks drifts from it, which is the failure class this
--- whole file exists to fence.
+-- The expression must return a truthy value. It should call the MECHANISM'S OWN
+-- predicate rather than reimplement it — a check that reimplements what it checks
+-- drifts from it, which is the failure class this whole file exists to fence.
+--
+-- ★★ WHAT A CHECK MAY DO DEPENDS ON WHERE IT IS WRITTEN (CART-0779). The pre-commit
+-- hook runs every check (tools/docaudit.lua), so a check is code that runs on the
+-- committer's machine. In a CODE file (lua/**/*.lua, tools/*.lua) that is no
+-- escalation — the file beside it already runs when the plugin loads or the tool is
+-- invoked — so it is a full Lua expression in the ordinary environment. In a
+-- DOCUMENT (the root *.md, and anything else the scan ever adds) it IS one: a
+-- markdown diff is reviewed as PROSE, and an unsandboxed load() made it run as code.
+-- So a document's check is DECLARATIVE, decided statically before anything runs
+-- (M.doc_gate), and then evaluated in an environment holding only what it may use:
+--   · reads of `cartograph.*` module values: require('cartograph.<name>') with ONE
+--     plain string literal, field reads (`.f`, `[k]`), `#`, arithmetic,
+--     comparisons, and / or / not, literals and table constructors;
+--   · count(t), the number of entries of a table;
+--   · NOTHING ELSE: no other name (os, io, vim, load, pcall, _G …), no other call —
+--     a module's FUNCTIONS are not callable from prose, since some of them write
+--     files or run tools — no method call, no function literal (an IIFE's body is
+--     a program, and an unexamined body must not read as an empty, safe one).
+-- A refused check fails the audit by name, and nothing of it ran.
 
 local M = {}
 
@@ -246,6 +263,112 @@ function M.scan(root)
     return tags
 end
 
+-- ── documentation checks are declarative (CART-0779) ────────────────────────
+
+--- 'code' for a check written in a file that is code anyway (lua/**/*.lua, tools/*.lua), else 'doc'. Decided by the
+--- path, and the DEFAULT is the restricted tier: a file kind the scan adds later is a document until shown otherwise.
+function M.tier(path)
+    path = tostring(path or '')
+    if path:match('^lua/.+%.lua$') or path:match('^tools/[^/]+%.lua$') then return 'code' end
+    return 'doc'
+end
+
+local tsutil = require 'cartograph.spec.tsutil' -- (tsutil.inext: indexed child iteration, CART-1453)
+
+M.DOC_NAMES = { require = true, count = true }
+M.DOC_MODULE = '^cartograph%.[%w_]+[%w_%.]*$'
+-- the node types a document's check may contain; anything else is refused by its type name
+local DOC_NODES = {
+    chunk = true, return_statement = true, expression_list = true, binary_expression = true, unary_expression = true,
+    parenthesized_expression = true, dot_index_expression = true, bracket_index_expression = true,
+    function_call = true, arguments = true, string = true, string_content = true, number = true,
+    ['true'] = true, ['false'] = true, ['nil'] = true, identifier = true, table_constructor = true, field = true,
+}
+
+--- Is `expr` a check a DOCUMENT may carry? -> true | nil, why. Static: nothing of it runs here.
+function M.doc_gate(expr)
+    local src = 'return ' .. tostring(expr)
+    local okp, parser = pcall(vim.treesitter.get_string_parser, src, 'lua')
+    if not okp then return nil, 'no Lua parser to examine it — a document\'s check is not run unexamined' end
+    local root = parser:parse()[1]:root()
+    if root:has_error() then return nil, 'not a single Lua expression' end
+    local ret = root:named_child(0)
+    local list = ret and ret:named_child(0)
+    if root:named_child_count() ~= 1 or not list or list:type() ~= 'expression_list' or list:named_child_count() ~= 1 then
+        return nil, 'not a single Lua expression'
+    end
+    local function text(n) return vim.treesitter.get_node_text(n, src) end
+    local why
+    local function walk(n)
+        if why then return end
+        local ty = n:type()
+        if not DOC_NODES[ty] then
+            why = ('a %s (`%s`) — a document\'s check is an expression over cartograph values, not a program')
+                :format(ty, text(n):sub(1, 40))
+            return
+        end
+        if ty == 'identifier' then
+            local parent = n:parent()
+            local pty = parent and parent:type()
+            local is_field = (pty == 'dot_index_expression' and parent:field('field')[1] == n)
+                or (pty == 'field' and parent:field('name')[1] == n and parent:child(0):type() ~= '[')
+                -- (a `[k] = v` key is an EXPRESSION read; only a bare `name = v` key is a field name)
+            -- a free name is only ever the direct callee of a call (whose allowlist is below): `os`, `_G`, `vim` as values
+            -- and `require` passed as one are all refused here
+            if not is_field and not (pty == 'function_call' and parent:field('name')[1] == n) then
+                why = ('reads `%s` — a document\'s check names nothing but the functions it calls (require, count)')
+                    :format(text(n))
+                return
+            end
+        elseif ty == 'function_call' then
+            local callee = n:field('name')[1]
+            local cname = callee and callee:type() == 'identifier' and text(callee)
+            if not (cname and M.DOC_NAMES[cname]) then
+                why = ('calls `%s` — a document\'s check may call only require and count'):format(
+                    callee and text(callee):sub(1, 40) or '?')
+                return
+            end
+            local args = n:field('arguments')[1]
+            local list_ = {}
+            if args then
+                if args:type() == 'arguments' then
+                    for _, c in tsutil.inext, args, -1 do if c:named() then list_[#list_ + 1] = c end end
+                else list_[1] = args end
+            end
+            if #list_ ~= 1 then why = ('`%s` takes exactly one argument'):format(cname); return end
+            if cname == 'require' then
+                local a = list_[1]
+                local content = a:type() == 'string' and a:named_child_count() == 1 and a:named_child(0)
+                if not (content and content:type() == 'string_content' and text(content):match(M.DOC_MODULE)) then
+                    why = ('require(%s) — a document\'s check may require only a plain literal `cartograph.<name>`')
+                        :format(text(a):sub(1, 40))
+                    return
+                end
+            end
+        end
+        for _, c in tsutil.inext, n, -1 do if c:named() then walk(c) end end
+    end
+    walk(root)
+    if why then return nil, why end
+    return true
+end
+
+--- the ONLY values a document's check is evaluated with (the second layer, behind doc_gate)
+local function doc_env()
+    return {
+        require = function (name)
+            assert(type(name) == 'string' and name:match(M.DOC_MODULE), 'only cartograph.* modules')
+            return require(name)
+        end,
+        count = function (t)
+            local n = 0
+            for _ in pairs(t) do n = n + 1 end
+            return n
+        end,
+    }
+end
+M._doc_env = doc_env
+
 --- Run one tag's check. Returns (ok, reason). Every failure mode is the SAME
 --- tier — the claim is not standing up — but the reasons are distinguished
 --- because the fix differs: rewrite the sentence, or repair the check.
@@ -253,7 +376,13 @@ function M.verify(tag)
     if not tag.expr then
         return false, 'tagged but carries no `check:` line — a tag with no check advertises a fence it does not have'
     end
-    local fn, err = load('return ' .. tag.expr, ('@%s:%d'):format(tag.path, tag.expr_line or tag.line))
+    local env
+    if M.tier(tag.path) == 'doc' then
+        local okg, gwhy = M.doc_gate(tag.expr)
+        if not okg then return false, 'documentation check REFUSED, not run: ' .. tostring(gwhy) end
+        env = doc_env()
+    end
+    local fn, err = load('return ' .. tag.expr, ('@%s:%d'):format(tag.path, tag.expr_line or tag.line), 't', env)
     if not fn then
         return false, 'check does not compile: ' .. tostring(err)
     end

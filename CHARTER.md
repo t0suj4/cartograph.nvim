@@ -175,7 +175,7 @@ CART-0717). A new axis is a new predicate value, not a new kind. When something 
 almost always that it is an edge you have not named yet.
 
 <!-- @claim charter-schema: The schema is closed at seven node kinds and four edge kinds. -->
-<!-- check: (function () local v = require 'cartograph.validate' local function n(t) local c = 0 for _ in pairs(t) do c = c + 1 end return c end return n(v.NODE_KINDS) == 7 and n(v.EDGE_KINDS) == 4 end)() -->
+<!-- check: count(require('cartograph.validate').NODE_KINDS) == 7 and count(require('cartograph.validate').EDGE_KINDS) == 4 -->
 
 **Never draw the graph.** A rendered node-and-arrow picture fabricates
 spatial relationships the data does not have, and it is a hairball at any real
@@ -330,6 +330,19 @@ claim can carry its own executable check:
 The check should call the mechanism's own predicate rather than reimplement it —
 a check that reimplements what it checks drifts from it, which is the failure
 class the fence exists to catch.
+
+**A check in a document is declarative, because the pre-commit hook runs it.** In
+a Lua file a check is any Lua expression: the file is code already. In this file,
+the README, or any other document, a markdown diff is reviewed as prose, so the
+check must not be able to run code. It may use only:
+
+- `require('cartograph.<name>')`, with one plain string literal;
+- field reads, `#`, arithmetic, comparisons, `and` / `or` / `not`, and literals;
+- `count(t)`, the number of entries in a table.
+
+No other name and no other call is allowed: not `os`, `io` or `vim`, not a
+module's functions, no method calls and no function literals. A check that uses
+anything else is refused before it runs, and the audit fails naming why (CART-0779).
 
 The angle brackets above are load-bearing: a scanned file cannot hold an
 *example* tag, because the scanner has no way to tell a specimen from a claim

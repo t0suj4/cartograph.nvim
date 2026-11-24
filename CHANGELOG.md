@@ -2,6 +2,18 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-24 — a `@claim` check in a document can no longer run code (security)
+
+- The pre-commit hook evaluates every tagged claim's `check:`. In a document — the root `*.md`, and anything else the
+  scan reads outside `lua/` and `tools/*.lua` — a check is now declarative. It may use only
+  `require('cartograph.<name>')` with a plain literal, field reads, `#`, arithmetic, comparisons, `and` / `or` /
+  `not`, literals, and `count(t)`.
+- The check is decided statically before it runs, and evaluated with only `require` and `count` in scope. Anything
+  else (`os`, `io`, `vim`, a module's functions, method calls, function literals) is refused by name and fails the
+  audit; nothing of it runs.
+- Checks in Lua files still take any expression: those files run as code anyway.
+- CHARTER.md's schema check is rewritten to the `count` form.
+
 ## 2026-11-23 — an unchanged mods dir reopens warm without re-deriving its roster
 
 - `ecosystem.roster()`'s recipe (`spec.seen`) records what the roster was derived from: each mods-dir entry with its

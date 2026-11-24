@@ -103,15 +103,16 @@ test('claims: the ways a check can fail are distinguished, because the fix diffe
     local _, why = claims.verify(t[1])
     ok(why:find('no `check:` line', 1, true), why)
     -- a check that does not compile
-    local _, w2 = claims.verify({ id = 'a', expr = 'if then', path = 'x.lua', line = 1 })
+    -- (a CODE file's check: a document's is refused before it could compile, CART-0779)
+    local _, w2 = claims.verify({ id = 'a', expr = 'if then', path = 'lua/x.lua', line = 1 })
     ok(w2:find('does not compile', 1, true), w2)
     -- a check that blows up is NOT a passing check
-    local _, w3 = claims.verify({ id = 'a', expr = 'error("boom")', path = 'x.lua', line = 1 })
+    local _, w3 = claims.verify({ id = 'a', expr = 'error("boom")', path = 'lua/x.lua', line = 1 })
     ok(w3:find('check errored', 1, true), w3)
 end)
 
-test('claims: a check runs in the ordinary environment, so it can call the mechanism', function ()
-    ok(claims.verify({ id = 'a', path = 'x.lua', line = 1,
+test('claims: a CODE file\'s check runs in the ordinary environment, so it can call the mechanism', function ()
+    ok(claims.verify({ id = 'a', path = 'lua/x.lua', line = 1,
         expr = 'type(require("cartograph.portability").diffable_pair) == "function"' }))
 end)
 
@@ -217,4 +218,77 @@ test('claims: CHARTER.md is scanned, and its closed-schema claim holds', functio
     -- (and again: CART-1575 minted `field` as a seventh, which validate never learned until CART-0717)
     eq(7, n(v.NODE_KINDS))
     eq(4, n(v.EDGE_KINDS))
+end)
+
+-- ── CART-0779: a DOCUMENT's check is declarative, decided before anything runs ─────────────────────────────────────
+-- The pre-commit hook runs every check (tools/docaudit.lua). A markdown diff is reviewed as PROSE, and an unsandboxed
+-- load() made it run as code on the committer's machine.
+
+test('claims: the tier is the PATH — code under lua/ and tools/, everything else a document, by default (CART-0779)', function ()
+    eq('code', claims.tier('lua/cartograph/portability.lua'))
+    eq('code', claims.tier('tools/docaudit.lua'))
+    eq('doc', claims.tier('README.md'))
+    eq('doc', claims.tier('CHARTER.md'))
+    eq('doc', claims.tier('doc/guide.md'), 'a file kind the scan adds later is a document until shown otherwise')
+    eq('doc', claims.tier('tools/sub/x.lua'), 'only tools/*.lua, as the scan reads')
+    eq('doc', claims.tier('x.lua'))
+end)
+
+test('claims: a document\'s hostile check is REFUSED BEFORE ANY OF IT RUNS, naming why (CART-0779)', function ()
+    local marker = vim.fn.tempname()
+    local hostile = {
+        ("io.open(%q, 'w')"):format(marker),
+        ("(function () io.open(%q, 'w') end)()"):format(marker),
+        ("os.execute('touch %s')"):format(marker),
+        ("vim.fn.writefile({}, %q)"):format(marker),
+        ("require('os').execute('touch %s')"):format(marker),
+        ("loadfile(%q)"):format(marker),
+        "require('ffi')", "require(('cartograph.agent'))", "require('cartograph\\46agent')",
+        "require('cartograph.agent').run('x')", "require('cartograph.agent')['run']('x')",
+        "('x'):rep(2)", "count(require)", "_G.os", "{ a = os }", "{ [os] = 1 }", "...",
+        "count()", "require('cartograph.agent', 'cartograph.validate') ~= nil",
+        "count(require('cartograph.agent')", -- (a MISSING token: no named node marks it, has_error does)
+    }
+    for _, e in ipairs(hostile) do
+        local passed, why = claims.verify({ id = 'h', path = 'README.md', line = 1, expr = e })
+        eq(false, passed, e)
+        ok(why:find('documentation check REFUSED, not run', 1, true), e .. ' -> ' .. tostring(why))
+    end
+    eq(0, vim.fn.filereadable(marker), 'and nothing of any of them ran')
+end)
+
+test('claims: a document\'s honest checks pass — reads of cartograph values, require with a literal, count (CART-0779)', function ()
+    for _, e in ipairs({
+        "#require('cartograph.agent').ORDER > 0",
+        "count(require('cartograph.validate').NODE_KINDS) == 7 and count(require('cartograph.validate').EDGE_KINDS) == 4",
+        "require 'cartograph.agent' ~= nil and not (1 > 2)",
+        "{ a = 1, ['b'] = 2 } ~= nil",
+    }) do
+        local passed, why = claims.verify({ id = 'd', path = 'CHARTER.md', line = 1, expr = e })
+        ok(passed, e .. ' -> ' .. tostring(why))
+    end
+end)
+
+test('claims: a document\'s check runs with ONLY require and count — the second layer behind the gate (CART-0779)', function ()
+    local env = claims._doc_env()
+    eq({ 'count', 'require' }, (function () local k = vim.tbl_keys(env); table.sort(k); return k end)())
+    eq(false, pcall(env.require, 'os'), 'its require takes only cartograph.* modules')
+    eq(3, env.count({ a = 1, b = 2, 3 }))
+    -- a check the gate admits still sees no os, io or vim at run time
+    local passed, why = claims.verify({ id = 'e', path = 'README.md', line = 1,
+        expr = "count(require('cartograph.validate').NODE_KINDS) > 0" })
+    ok(passed, why)
+    local fn = assert(load('return os == nil and io == nil and vim == nil and pcall == nil', '=t', 't', env))
+    eq(true, fn())
+end)
+
+test('claims: every real tag in the tree verifies — the two documents\' checks are declarative (CART-0779)', function ()
+    local root = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h')
+    local docs = 0
+    for _, t in ipairs(claims.scan(root)) do
+        local passed, why = claims.verify(t)
+        ok(passed, t.path .. ':' .. t.line .. ' ' .. tostring(why))
+        if claims.tier(t.path) == 'doc' then docs = docs + 1 end
+    end
+    ok(docs >= 2, 'README.md and CHARTER.md carry checks: ' .. docs)
 end)
