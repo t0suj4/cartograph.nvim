@@ -9,8 +9,9 @@ Breaking or client-visible changes to cartograph's surfaces. Internal changes ar
   1).
 - The cell is now exported, as number's and boolean's are (CART-2017), and `getmetatable('')` reads it. There is no
   `type_metatables` row: a string's `__index` is still the string library.
-- flowpath's probes, HEAD vs this change (5 debuglib and progs-lib fixtures; dump from this tree, flowpath's own
-  checker): p10 and l34 now close, every other fixture is identical, and no certificate changed.
+- flowpath's probes, HEAD vs this change (dumps from this tree, flowpath's own checker): 190 debuglib fixtures and
+  115 others (progs-lib, lean-routes, rest, unpackfwd, filter, lua52, newmeta, dumpkeys). p10 and l34 now close, every
+  other fixture is identical, and no certificate changed.
 
 ## 2026-11-24 — a literal `load` handed an environment is unknown code (flowtype)
 
