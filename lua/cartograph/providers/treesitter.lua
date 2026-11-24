@@ -12960,7 +12960,10 @@ local MATCH_OPTS = { match_limit = 65536 }
             -- `define([…], function(jQuery,…){})` dep is a param whose name-match
             -- to the global IS correct; only a genuine callback param (reject) is a
             -- false global, and the two are indistinguishable here (banked).
-            local from = not p.call.full and fn_at(p.file, p.at.start.line)
+            -- (the call's OWNER by its column, as relink's cfn (CART-2302): by line alone, a one-line `function outer(){const
+            -- foo=make(); return foo()} function decoy(){}` handed the gate decoy's locals, and `foo()` linked to another
+            -- file's foo that outer's own `const foo` shadows)
+            local from = not p.call.full and fn_at(p.file, p.at.start.line, p.at.start.char)
             local shadowed = from and node_index[from]
                 and localdecl_shadow(p.call.callee, p.file, node_index[from], parent_fn, exact, p.call.cb)
             -- ★ A FIELD-DEFERRED CALL SKIPS THE NAME JOIN HERE (CART-1077): its receiver's type is settled by the

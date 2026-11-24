@@ -1,5 +1,6 @@
--- CART-1930: two questions in extract — "is this call at module level?" (the cbarg pre-scan) and "which function's
--- dataflow holds this `$var`?" (php's literal flow) — asked the call's owner by LINE alone, while the call's recorded owner (and relink, which reads it) is
+-- CART-1930 / CART-2302: three questions in extract — "is this call at module level?" (the cbarg pre-scan), "which
+-- function's locals shadow this callee?" (the local-shadow gate) and "which function's dataflow holds this `$var`?"
+-- (php's literal flow) — asked the call's owner by LINE alone, while the call's recorded owner (and relink, which reads it) is
 -- column-aware since CART-0813. On a one-line program they answered with whichever function starts on that line: hugo's
 -- greet.bundle.js (`…var g=function(r){…};w(g);`) kept a `reg` edge inline that the parallel graph dropped.
 --
@@ -47,6 +48,23 @@ test('a module-level callback is judged the same on one line as on many: no regi
     end
     eq(decided(many), decided(one))
     eq({}, vim.tbl_filter(function (r) return r:match('|reg$') ~= nil end, one), 'no registration of `g` kept, as multi-line')
+end)
+
+test('a local value binding shadows another file\'s function by the call\'s column on a one-line file (CART-2302)', function ()
+    if not parser_available('javascript') then skip 'no javascript parser' end
+    -- (the gate decides only where the callee has NO same-file def — `const foo = make()` is a value, not a function
+    -- node — and another file defines the name; the decoy after `outer` is what a line-only owner lookup returned)
+    local function run(a)
+        local root = vim.fn.tempname()
+        w(root .. '/a.js', a)
+        w(root .. '/b.js', 'function foo(){return 1}\nmodule.exports = { foo };\n')
+        local d = ts.extract(root)
+        vim.fn.delete(root, 'rf')
+        for _, c in ipairs(d.calls) do if c.callee == 'foo' then return c.to end end
+    end
+    eq(nil, run('function outer(){\nconst foo=make();\nreturn foo()\n}\nfunction decoy(){return 3}\n'), 'multi-line: shadowed')
+    eq(nil, run('function outer(){const foo=make(); return foo()} function decoy(){return 3}\n'),
+        'one line: the same — not b.js::foo')
 end)
 
 test('php: a `$var` literal call reads the dataflow of the function that holds it, on one line too (CART-1930)', function ()
