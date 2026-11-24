@@ -331,6 +331,55 @@ return {
     call_positions = {
         call_expression = 'function', -- foo(1) -- shared by ts/tsx
     },
+    -- ★ A FUNCTION-LOCAL BINDING IS NO OTHER FILE'S NAME (CART-2311). `const at = (jid) => …` inside a `describe`
+    -- callback, `function inner() {}` inside a function: lexically scoped, so another file reaches it by VALUE or not
+    -- at all — never by name. The member join had linked converse.js's 332 `feed.messages.at(0)` to such a test-local
+    -- `at` in another file. Returns the binding's scope { start byte, end byte } — else false — only where the SYNTAX
+    -- proves it: a function declaration, or a declarator
+    -- whose value is the function, with a function around it. A member def (an object-literal method, a `pair`
+    -- value, a class method, `X.y = function`) has no declarator and is never local here; a top-level binding is
+    -- not either (a script's top level is global, a module's can be exported). The provider asks whether the VALUE
+    -- escapes (escape_nonvalue below) and marks only one that never does `fnlocal` (confined), so `return { at }` /
+    -- `register(at)` keep their cross-file edges (the CART-0230 rule). `exported` stays nil: lua's escaped-local rule
+    -- (CART-2129) does not hold here — jquery's AMD `nodeName(…)` IS the escaped value, bound as a module parameter.
+    local_def = function (defn)
+        local t, bind, block = defn:type(), nil, false
+        if t == 'function_declaration' or t == 'generator_function_declaration' then
+            bind = defn
+        else
+            local p = defn:parent()
+            if p and p:type() == 'variable_declarator' then -- (a function under a declarator is its value)
+                bind = p
+                local d = p:parent()
+                block = d ~= nil and d:type() == 'lexical_declaration' -- let / const: block-scoped; var: the function's
+            end
+        end
+        -- (its SCOPE, as a byte range: the binding's value can only be mentioned inside it — the nearest block for a
+        -- let / const, the enclosing function for a var or a function declaration (sloppy-mode hoisting: the wider one).
+        -- The mention walk counts an escape only there, so a same-spelled name elsewhere in the file is not this
+        -- binding's — brotardcast's channel-list.js has a numeric `at` beside a local `at` arrow, CART-2311)
+        local a, scope = bind and bind:parent(), nil
+        while a do
+            local at = a:type()
+            if not scope and block and at == 'statement_block' then scope = a end
+            if FN_TYPES[at] then
+                scope = scope or a
+                return { select(3, scope:start()), select(3, scope:end_()) }
+            end
+            a = a:parent()
+        end
+        return false
+    end,
+    -- the CART-0230 escape rule for the mention walk (CART-0236's form): an identifier is a VALUE mention unless it is
+    -- the callee of a call or this table vetoes its position. `true` = no identifier under this parent is a value,
+    -- N = named child N is the non-value part. Only the binding's own name is vetoed; a shorthand `{ at }`, an
+    -- `export { at }`, an argument, a return, a reassignment all stay mentions — over-inclusive on purpose, since a
+    -- missed escape is the direction that kills a live edge.
+    escape_nonvalue = {
+        variable_declarator = 0,                 -- `const NAME = …`: the name (the value is a read)
+        function_declaration = true,             -- `function NAME() {}`
+        generator_function_declaration = true,   -- `function* NAME() {}`
+    },
         exts = { 'js', 'mjs', 'cjs', 'jsx' }, -- the JS grammar handles JSX
         -- BINDER NODES: see spec/lua.lua. `for (const g of t)` binds g as a direct
         -- identifier child; a classic `for` binds inside its initializer.

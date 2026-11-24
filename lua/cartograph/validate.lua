@@ -34,6 +34,7 @@ M.NODE_FIELDS = {
     retmod = true, retcall = true, -- what it returns where that is a module: a file, or the returning call's callee range (CART-1406)
     basis = true, -- a BASIS table it fills from a parameter: { key, var, p, keys } (CART-2158)
     flocal = true,   -- C/C++: file-local by linkage (static, a source-file macro), CART-1081
+    fnlocal = true,  -- js/ts: a FUNCTION-LOCAL binding whose value never escapes its file: confined, CART-2311
     vext = true,     -- a C / C++ var minted from an `extern` declaration with no initializer: the definition's own name (CART-2224)
     vlocal = true,   -- a module VAR visible in its file only (lua `local`): never a cross-file use target, CART-1473
     clink = true,    -- C/C++: declared inside extern "C" (the C/C++ join bridge, CART-1079)

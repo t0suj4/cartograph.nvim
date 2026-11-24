@@ -366,7 +366,9 @@ local function confined(n, cfile)
     -- (or file-local by LINKAGE, which no escape widens: a C `static` reached through a pointer is still not reachable
     -- by NAME from another file, CART-1081)
     return n.file ~= cfile and ((n.exported == false and n.escapes == false)
-        or (n.flocal == true and not C_INCLUDED[n.file]))
+        or (n.flocal == true and not C_INCLUDED[n.file])
+        -- (or a FUNCTION-LOCAL binding whose value never escapes its file: no other file can name it, CART-2311)
+        or n.fnlocal == true)
 end
 
 -- ── per-language specs ───────────────────────────────────────────────────────
@@ -8036,6 +8038,13 @@ local function collect_mentions(buf, tsroot, src, spec, dfreg, dfrec, esc)
                     local k = escnv[nt]
                     if k == nil or (k ~= true and n:named_child(k) ~= c) then
                         esc[name] = true
+                        -- (and where, for a function-local binding's name: its escape counts only inside its scope)
+                        local ep = esc['\0pos'] -- (no upvalue: this walk is at LuaJIT's 60)
+                        if ep and ep.want[name] then
+                            local l = ep.pos[name]
+                            if not l then l = {}; ep.pos[name] = l end
+                            l[#l + 1] = select(3, c:start())
+                        end
                     end
                 end
                 local idx = nidx[name]
@@ -9108,7 +9117,7 @@ function M.lookups(nodes, root, narrow, edges, tp)
                 if (not want or want[k]) and count[k] == 1 then
                     fn_unique[k] = { id = n.id, file = n.file, sp = tsutil.defpath(n), -- (its scope path, CART-2150)
                         line = atr.sl(n.range), rebinds = (n.kind == 'function' and not n.cbarg) or nil, -- (CART-0629)
-                        exported = n.exported, escapes = n.escapes, flocal = n.flocal } -- (confined(), CART-2142)
+                        exported = n.exported, escapes = n.escapes, flocal = n.flocal, fnlocal = n.fnlocal } -- (confined(), CART-2142)
                 elseif (not want or want[k]) and count[k] > 1 and n.file then
                     -- (a name several files define: the mentioning file's own one, CART-2144)
                     local fi = fn_infile[n.file]; if not fi then fi = {}; fn_infile[n.file] = fi end
@@ -10366,12 +10375,18 @@ local MATCH_OPTS = { match_limit = 65536 }
                 if spec.exported_def then
                     exp = spec.exported_def(defn, src) == true
                 end
+                -- (a language with no visibility model still knows a FUNCTION-LOCAL binding when the syntax proves one,
+                -- CART-2311. It is NOT `exported = false`: that carries lua's rules — CART-2129's "another file reaches an
+                -- escaped local only through its escape", which in JS would refuse jquery's AMD `nodeName(…)`, the module
+                -- parameter bound to exactly that escaped value. The mention walk decides it below: `fnlocal` only where
+                -- the value never escapes)
+                local nloc = exp == nil and not aname and spec.local_def and spec.local_def(defn) or nil
                 -- and if it IS file-local: did the value ever leave? Asked only where
                 -- the answer can change a resolution (exp == false), so no file pays
                 -- the walk for a language or a def the guard cannot use.
-                local wantesc = exp == false and not aname
+                local wantesc = (exp == false or nloc) and not aname
                 local esc
-                if wantesc and not escpend then esc = escapes_file(name) end
+                if wantesc and not escpend and not nloc then esc = escapes_file(name) end
                 -- (`field_fn_cbarg`: the node types whose function VALUE is a registry entry — lua's table `field`, js's
                 -- `pair` and object-literal method, CART-1592 —, asked of the definition's container)
                 local ffc, dpar = spec.field_fn_cbarg, defn:parent()
@@ -10598,7 +10613,11 @@ local MATCH_OPTS = { match_limit = 65536 }
                 lastFn[file] = nodes[#nodes]
                 if spec.merge_equations and fl then mergeFirst[nodes[#nodes]], mergeFlow[nodes[#nodes]] = defn, fl end
                 lastKey[file] = mkey
-                if wantesc and escpend then escpend[#escpend + 1] = nodes[#nodes] end
+                if wantesc and escpend then
+                    escpend[#escpend + 1] = nodes[#nodes]
+                    -- (a function-local binding's SCOPE: only a value mention inside it is this binding's, CART-2311)
+                    if nloc then escpend.scope = escpend.scope or {}; escpend.scope[nodes[#nodes]] = nloc end
+                end
                 -- register this body in dfreg: ALWAYS (cheap — one entry) so
                 -- the mention DFS keeps a fn-node stack for write-axis (pw)
                 -- attribution. The df-record ACCUMULATION off that stack runs
@@ -12333,6 +12352,12 @@ local MATCH_OPTS = { match_limit = 65536 }
             if fnRanges[file] or varFiles[file] then
                 local buf = mention_buf(spec)
                 local escset = escpend and escpend[1] and {} or nil
+                -- (and for a function-local binding, WHERE its name is a value mention: byte offsets, its names only)
+                if escset and escpend.scope then
+                    local want = {}
+                    for fn in pairs(escpend.scope) do want[fn.name] = true end
+                    escset['\0pos'] = { want = want, pos = {} } -- (a key no identifier spells)
+                end
                 local _pm = pstart()
                 buf.callm = spec.calls and require('cartograph.tsquery').compiled(spec.calls) or nil
                 buf.callrows = buf.callm and {} or nil
@@ -12348,7 +12373,20 @@ local MATCH_OPTS = { match_limit = 65536 }
                     -- name absent from the set is a definite false (confined), never
                     -- a nil standing in for "we did not look".
                     for _, fn in ipairs(escpend) do
-                        fn.escapes = escset[fn.name] == true
+                        if fn.exported == false then fn.escapes = escset[fn.name] == true
+                        -- (a function-local binding of a language with no visibility model, CART-2311: confined iff its
+                        -- value never left — no field otherwise, so every other reader sees the def as before)
+                        else
+                            local sc, ep = escpend.scope and escpend.scope[fn], escset['\0pos']
+                            local left = escset[fn.name] == true
+                            if left and sc and ep then
+                                left = false
+                                for _, b in ipairs(ep.pos[fn.name] or {}) do
+                                    if b >= sc[1] and b < sc[2] then left = true; break end
+                                end
+                            end
+                            if not left then fn.fnlocal = true end
+                        end
                     end
                 end
             end
@@ -13202,7 +13240,7 @@ local MATCH_OPTS = { match_limit = 65536 }
             if #fns == 1 then
                 fn_unique[name] = { id = fns[1].id, file = fns[1].file,
                     line = atr.sl(fns[1].range), node = fns[1], sp = tsutil.defpath(fns[1]), -- (its scope path, CART-2150)
-                    exported = fns[1].exported, escapes = fns[1].escapes, flocal = fns[1].flocal, -- (confined(), CART-2142)
+                    exported = fns[1].exported, escapes = fns[1].escapes, flocal = fns[1].flocal, fnlocal = fns[1].fnlocal, -- (confined(), CART-2142)
                     -- (a plain function def — not a field / method value — BINDS its name where it is written, CART-0629)
                     rebinds = (fns[1].kind == 'function' and not fns[1].cbarg) or nil }
             end
@@ -13407,7 +13445,7 @@ local function build_symtab(nodes)
         local stub = { id = n.id, kind = n.kind, file = n.file, name = n.name, order = n.order or (n.range and n.range.start and n.range.start.line), mtab = n.mtab, mlit = n.mlit, drk = n.drk,
             ret = n.ret, retclass = n.retclass, retflow = n.retflow, cpath = n.cpath, nsp = n.nsp, retmod = n.retmod, retcall = n.retcall, basis = n.basis, abody = n.abody, incl = n.incl, clink = n.clink, flocal = n.flocal, arrow = n.arrow,
             vfn = n.vfn, -- (the callback upgrade's target test in a language without bare method values, CART-1969)
-            exported = n.exported, escapes = n.escapes, cbarg = n.cbarg,
+            exported = n.exported, escapes = n.escapes, fnlocal = n.fnlocal, cbarg = n.cbarg,
             -- `override` rides along or the monkey-patch fence dies in the copy
             -- and the parallel graph disagrees with the inline one (CART-0616)
             override = n.override,

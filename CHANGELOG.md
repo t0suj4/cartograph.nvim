@@ -2,6 +2,24 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-24 — a JS function-local binding is no other file's name (graph)
+
+- A function declaration, or a `const` / `let` / `var` bound to a function, nested inside another function, can be
+  reached from another file only by value. Before, the name join linked to it across files: converse.js's 332
+  `feed.messages.at(0)` calls joined a test-local `const at = jid => …` in another file.
+- Now such a binding is confined (new node field `fnlocal`) unless its value escapes inside its own scope: returned,
+  passed, put in an object (`{ at }`), exported or assigned. A local that escapes keeps every edge it had, and
+  `exported` stays as it was, so lua's escaped-local rule (CART-2129) does not apply. That rule would refuse jquery's
+  AMD calls, where the module parameter IS the escaped value.
+- Moved, attributed row by row over 34 corpora (30 identical):
+  - converse.js/src: 332 calls and 139 edges into the test-local `at` removed;
+  - the brotardcast parent: 13 such calls removed; 3 calls now take the name's one remaining definition by name;
+  - jquery: 2 `hooks.empty.fire()` calls reach the Callbacks object's `fire:`;
+  - mootools: 1 `property.camelCase()` call reaches String's `camelCase:`.
+- Lint on converse.js/src: one `access-point` finding fewer, for the test-local `at` whose 144 callers were the false
+  links.
+- Gates: jquery refs 869 → 871 (re-pinned). mootools' known-red marker moves 529 → 530 (CART-2242 unchanged).
+
 ## 2026-11-24 — a name's foreign-language definitions no longer decide a call's resolution (graph)
 
 - The tail join answered from the qualified definitions of a name (`T.f`) and used the bare ones only when there were
