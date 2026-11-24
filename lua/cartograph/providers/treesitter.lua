@@ -2507,6 +2507,16 @@ local LANG_LISTS = setmetatable({}, { __mode = 'k' })
 -- does `list` hold a definition joinable from language `clang`? (the unique-owner rung's "the project never names it":
 -- a JS re-implementation of `named_child` is no Lua name, CART-1568)
 function M._lang_any(list, clang) return list ~= nil and #M._lang_list(list, clang) > 0 end
+--- the TAIL join's candidate list for last segment `tl`: the tail list (qualified defs, `T.f`) answers first, else the
+--- exact list (bare defs). A tail list holding NO definition of the caller's language is none: it used to shadow the exact
+--- list, and the language filter then emptied it — one python `Stream.login` turned every JS `x.user.login(…)` (whose
+--- def is the bare `login` of an object literal) into external:no-def, CART-2310
+function M._tail_list(tail, exact, tl, clang)
+    if not tl then return nil end
+    local t = tail[tl]
+    if t and M._lang_any(t, clang) then return t end
+    return exact[tl] or t
+end
 --- do two files share a linkage FAMILY (the partition _lang_list keys on)? — a name never joins across it (CART-1604)
 function M._same_family(fa, fb) return join_key(elang_for(fa)) == join_key(elang_for(fb)) end
 function M._lang_list(list, clang)
@@ -12629,7 +12639,7 @@ local MATCH_OPTS = { match_limit = 65536 }
             end
         end
         local tl = name:match('([%w_]+)$')
-        local tc = tl and (tail[tl] or exact[tl])
+        local tc = M._tail_list(tail, exact, tl, clang)
         -- (a `::`-qualified call reaches the BARE definitions too, where the spec records namespaces: the tail list holds the
         -- `X::f` methods and answers first, so the free `f` of a namespace — exact's — was never a candidate: 7kaa's
         -- `::seek(file, …)` saw five classes' seek and not file_util.cpp's, CART-2148)
@@ -13766,7 +13776,7 @@ function M._relink(data, touched, opts)
             end
         end
         local tl = name:match('([%w_]+)$')
-        local tc = tl and (tail[tl] or exact[tl])
+        local tc = M._tail_list(tail, exact, tl, clang)
         -- (a `::`-qualified call reaches the BARE definitions too, where the spec records namespaces: the tail list holds the
         -- `X::f` methods and answers first, so the free `f` of a namespace — exact's — was never a candidate: 7kaa's
         -- `::seek(file, …)` saw five classes' seek and not file_util.cpp's, CART-2148)

@@ -2,6 +2,21 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-24 — a name's foreign-language definitions no longer decide a call's resolution (graph)
+
+- The tail join answered from the qualified definitions of a name (`T.f`) and used the bare ones only when there were
+  none. A qualified list holding only another language's definitions still shadowed the caller's own bare definitions,
+  and the language filter (CART-1568) then emptied it. Example: one Python `Stream.login` turned brotardcast's 8 JS
+  `_converse.api.user.login(…)` calls into external `no-def`.
+- Now a qualified list with nothing in the caller's language is skipped, in extraction and in relink alike. A call
+  gets the same disposition with or without another language's definitions in the tree.
+- Moved, attributed row by row over 33 corpora (29 identical):
+  - brotardcast: 8 calls now resolve to `user.js::login`.
+  - this repo: 1,922 Lua calls (`t:sub` 1,025, `gsub` 823, `start` 71 …) go from `no-def` to the refusal a Lua-only
+    tree gives them. luajs/pack.js's JS `STRING.sub` had decided them; now the same-named Lua helpers they name do
+    (rule `vocab`). 4 Python and 2 JS calls move too: 4 now resolve (3 to `tools/refcheck.py`) and 2 are refused.
+  - hugo and sylius: 14 JS calls; 6 now resolve to their bare JS definition and 8 are refused like the Lua calls.
+
 ## 2026-11-24 — a generated client reads a dropped reply as unrecognized (peergen)
 
 - When the transport's `exchange` returned nil (no reply), the generated client used to raise inside its matcher
