@@ -327,7 +327,8 @@ local function name_text(namen, src)
         return (txt:gsub('^%[=*%[', ''):gsub('%]=*%]$', '')
                    :gsub('^["\']', ''):gsub('["\']$', ''))
     end
-    return (node_text(namen, src):gsub('%s+', ''))
+    -- (a comment inside a name is no part of it: `ArgArray<N, true/*IsPacked*/>`, CART-2223)
+    return tsutil.name_bare(namen, src)
 end
 local inext = tsutil.inext
 local refusal = tsutil.refusal

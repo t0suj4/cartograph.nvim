@@ -40,6 +40,38 @@ function M.is_comment(node)
     return node ~= nil and M.COMMENT[node:type()] == true
 end
 
+--- A NAME's canonical spelling (CART-2223): the node's text with every COMMENT node inside it cut out, then whitespace
+--- squeezed. A C++ specialization names itself as written — `ArgArray<N, true/*IsPacked*/>` — and the class node and the
+--- qualifier its inline methods carry were two spellings of it (one squeezed, one not; both with the comment), so they
+--- could not join. Comments are cut by node TYPE (M.COMMENT), never by a text pattern.
+function M.name_bare(node, src)
+    local _, _, s0 = node:start()
+    local _, _, e0 = node:end_()
+    local cuts
+    local function walk(n)
+        for _, c in M.inext, n, -1 do
+            if M.is_comment(c) then
+                local _, _, cs = c:start()
+                local _, _, ce = c:end_()
+                cuts = cuts or {}
+                cuts[#cuts + 1] = { cs, ce }
+            elseif c:child_count() > 0 then
+                walk(c)
+            end
+        end
+    end
+    walk(node)
+    if not cuts then return (src:sub(s0 + 1, e0):gsub('%s+', '')) end
+    table.sort(cuts, function (a, b) return a[1] < b[1] end)
+    local parts, at = {}, s0
+    for _, cut in ipairs(cuts) do
+        if cut[1] > at then parts[#parts + 1] = src:sub(at + 1, cut[1]) end
+        if cut[2] > at then at = cut[2] end
+    end
+    if e0 > at then parts[#parts + 1] = src:sub(at + 1, e0) end
+    return (table.concat(parts):gsub('%s+', ''))
+end
+
 -- PAREN WRAPPERS to peel before reading a condition or a literal. Ruby's is
 -- `parenthesized_statements`, not `_expression` — so `while (true)` and every
 -- parenthesised guard went unpeeled there. Three sites had their own copy of the

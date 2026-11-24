@@ -582,7 +582,9 @@ return {
                 local t = p:type()
                 if t == 'class_specifier' or t == 'struct_specifier' then
                     local cn = p:field('name')[1]
-                    return cn and (node_text(cn, src)
+                    -- (the class's CANONICAL spelling, the one its own node carries: comments cut, whitespace squeezed —
+                    -- `ArgArray<N, true/*IsPacked*/>` and `ArgArray<N,true>` are one class, CART-2223)
+                    return cn and (tsutil.name_bare(cn, src)
                         .. '::' .. name) or name
                 end
                 p = p:parent()
