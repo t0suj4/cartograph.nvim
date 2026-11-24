@@ -184,3 +184,76 @@ test('grpcpeer: the SECOND instance — .proto rpcs become operations through th
     eq('error', case)
     eq('not found', env.message.v)
 end)
+
+-- CART-2306: a CATCH-ALL reply case (a bare hole: a reply the handler gives that the model cannot describe, here an
+-- unknown module's answer) matches EVERY reply. Sorted by its text it came first, so it absorbed the cases behind it —
+-- ejabberd: 43 of 111 operations, 112 cases never reachable — and the imitation counted those reads as recognised.
+local CATCHALL_ERL = {
+    '-module(mod_c).',
+    '-record(iq, {id = <<>>, type, lang = <<>>, from, to, sub_els = [], meta = #{}}).',
+    'start(Host) -> gen_iq_handler:add_iq_handler(ejabberd_local, Host, ?NS_PING, ?MODULE, ping_iq),',
+    '    gen_iq_handler:add_iq_handler(ejabberd_local, Host, ?NS_VERSION, ?MODULE, version_iq).',
+    'ping_iq(#iq{type = get, sub_els = [El]} = IQ) ->',
+    '    case El of',
+    '        <<"a">> -> IQ#iq{type = result};',
+    '        _ -> other_mod:handle(IQ)',
+    '    end.',
+    'version_iq(#iq{type = get} = IQ) -> IQ#iq{type = result}.', '' }
+
+local function catchall_root()
+    local root = vim.fn.tempname()
+    vim.fn.mkdir(root .. '/src', 'p')
+    local fd = assert(io.open(root .. '/src/mod_c.erl', 'w')); fd:write(table.concat(CATCHALL_ERL, '\n')); fd:close()
+    return root
+end
+
+test('peergen: a catch-all case is a bare non-sequence hole, and nothing else (CART-2306)', function ()
+    local PG = require 'cartograph.peergen'
+    eq(true, PG.catchall({ k = 'hole', h = 'o1' }))
+    eq(false, PG.catchall({ k = 'hole', h = 'Rest', rep = true }), 'a sequence hole matches lists only')
+    eq(false, PG.catchall({ k = 'lit', v = 'result' }))
+    eq(false, PG.catchall({ k = 'rec:iq', kids = { { k = 'hole', h = 'o1' } } }))
+    eq(false, PG.catchall(nil))
+end)
+
+test('xmpppeer: a catch-all reply case is sorted LAST, so a reply a specific case describes reaches it (CART-2306)', function ()
+    need()
+    local root = catchall_root()
+    local XP = require 'cartograph.xmpppeer'
+    local PG = require 'cartograph.peergen'
+    local model, st, index, P = XP.model(root, {})
+    vim.fn.delete(root, 'rf')
+    eq(1, st.catchall, 'one operation has a catch-all case')
+    local ping
+    for _, op in ipairs(model.operations) do if op.name:match('^ping') then ping = op end end
+    ok(ping, vim.inspect(vim.tbl_map(function (o) return o.name end, model.operations)))
+    local names = vim.tbl_map(function (r) return r.name end, ping.replies)
+    eq({ 'result', 'unknown' }, names, 'the catch-all after the specific case')
+    -- in process: the handler answers; `<<"a">>` gives the result record, anything else the unknown module's answer
+    local C = sandboxed(PG.generate(model))
+    local ET = require 'cartograph.erlterms'
+    local A = require('cartograph.algebra').load()
+    local client = C.new({ exchange = function (req, op)
+        local c = index[op.name][1]
+        return (ET.call(P, c.mod, c.fn, { req }, ET.session()))
+    end })
+    local args = { To = A.node('rec:jid', A.lit('u'), A.lit('s'), A.lit('r')) }
+    for _, p in ipairs(ping.params) do if p ~= 'To' then args[p] = A.lit('a', 'bin') end end
+    eq('result', (client[ping.name](args)), 'a recognised reply reads its own case, not the catch-all')
+    for _, p in ipairs(ping.params) do if p ~= 'To' then args[p] = A.lit('b', 'bin') end end
+    eq('unknown', (client[ping.name](args)), 'the unknown module\'s answer still reads the catch-all')
+end)
+
+test('peergen tool: the IMITATION counts a read through a catch-all APART from a recognised one (CART-2306)', function ()
+    need()
+    local root = catchall_root()
+    local r = vim.system({ vim.v.progpath, '--headless', '-u', 'NONE', '-l', 'tools/peergen.lua', '--server', root,
+        '--out', root .. '/peer.lua', '--rows' }, { text = true }):wait(240000)
+    vim.fn.delete(root, 'rf')
+    local out = (r.stdout or '') .. (r.stderr or '')
+    eq(0, r.code, out)
+    -- (version answers its result; ping, asked with `x`, answers the unknown module's reply — only the catch-all reads it)
+    ok(out:find('IMITATION: 1 operation(s) answered by their handler in a case the client reads, 1 only by a catch-all case', 1, true), out)
+    ok(out:find('operations with a catch-all case, sorted last 1', 1, true), out)
+    ok(out:match('ping_get%s+unknown %(catch%-all%)'), out)
+end)

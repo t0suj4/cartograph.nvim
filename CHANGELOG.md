@@ -2,6 +2,17 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-24 — a generated peer tries its catch-all reply case last, and the imitation counts it apart (peergen)
+
+- xmpppeer sorted reply cases by their text, so a catch-all case (a bare hole, which matches every reply) came first.
+  It absorbed every case behind it, and the imitation counted those reads as recognised. On ejabberd that hit 43 of 111
+  operations, with 112 cases never reachable, while the tool reported 111 of 111 read.
+- A catch-all is now sorted last, and the other cases keep their order.
+- `tools/peergen.lua`'s IMITATION line now counts reads made only through a catch-all separately. On ejabberd: 99 read
+  by a specific case, 12 only by a catch-all, 0 unread. Of the 43 operations, 26 now read `error` and 5 read `reply`.
+- The build line adds the number of operations that have a catch-all case (43).
+- New: `peergen.catchall(term)`.
+
 ## 2026-11-24 — a profile's Lua dialect is what its artifact declares, for the profile the graph was given (graph)
 
 - `data.lua_dialect` (how `global` parses, the parses guard's compiler, versionfloor's declared side) took a profile's

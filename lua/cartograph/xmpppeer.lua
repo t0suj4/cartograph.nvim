@@ -240,7 +240,16 @@ function M.model(root, opts)
                 replies[#replies + 1] = { name = cname, term = ct, key = sk }
             end
         end
-        table.sort(replies, function (x, y) return x.key < y.key end)
+        -- (a CATCH-ALL case — a bare hole, a reply this handler gives that the model cannot describe — goes LAST: cases
+        -- are tried in order and it matches every reply, so sorted by its text (`{k="hole"` before `{k="lit"`) it came
+        -- first and absorbed every case behind it — ejabberd: 43 of 111 operations, 112 cases never reachable, and no
+        -- reply could be `unrecognized`, CART-2306. The other cases keep their text order)
+        table.sort(replies, function (x, y)
+            local cx, cy = PG.catchall(x.term), PG.catchall(y.term)
+            if cx ~= cy then return cy end
+            return x.key < y.key
+        end)
+        if PG.catchall(replies[#replies] and replies[#replies].term) then stats.catchall = (stats.catchall or 0) + 1 end
         local cn = {}
         for _, r in ipairs(replies) do
             cn[r.name] = (cn[r.name] or 0) + 1

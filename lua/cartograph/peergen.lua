@@ -126,6 +126,13 @@ function M.serialize(t)
     return table.concat(out)
 end
 
+--- Does this reply case match EVERY reply? A bare, non-sequence hole: R.match binds it to anything, a symbolic (hole)
+--- reply included, and it is the only case a hole reply matches. Cases are tried in order, so a catch-all absorbs every
+--- case after it, and a client that reads a reply only through one has not RECOGNISED it (CART-2306).
+function M.catchall(t)
+    return type(t) == 'table' and t.k == 'hole' and not t.rep
+end
+
 local function ident(s) return (tostring(s):gsub('[^%w_]', '_'):gsub('^(%d)', '_%1')) end
 
 --- the model -> the client's Lua source. Operations in name order; every string escaped; no `require` in it.

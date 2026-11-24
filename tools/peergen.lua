@@ -127,8 +127,8 @@ print(('  endpoints %d, handlers %d (no source %d), clauses %d (not an iq head %
     st.no_source, st.clauses, st.not_iq))
 print(('  CONTRACT: reachable %d, maybe %d, shadowed %d (not emitted); a shadowing default retried as a parameter %d; '
     .. 'heads taking any iq %d'):format(st.reachable, st.maybe, st.shadowed, st.widened or 0, st.generic or 0))
-print(('  operations %d, reply cases %d (alternatives capped %d, never returns %d); %d bytes of Lua'):format(st.ops, st.cases,
-    st.capped, st.never_returns, #src))
+print(('  operations %d, reply cases %d (alternatives capped %d, never returns %d; operations with a catch-all case, '
+    .. 'sorted last %d); %d bytes of Lua'):format(st.ops, st.cases, st.capped, st.never_returns, st.catchall or 0, #src))
 if o.out then
     local fd = assert(io.open(o.out, 'w')); fd:write(src); fd:close()
     print('  written ' .. o.out)
@@ -152,7 +152,9 @@ if okload then
         return (ET.call(P, c.mod, c.fn, argv, ET.session()))
     end }
     local client = C.new(transport)
-    local fit, unread, rows = 0, 0, {}
+    -- (a read through a CATCH-ALL case is not a recognised reply — `unknown` matches every reply — so it is counted
+    -- apart from the reads a specific case made, CART-2306)
+    local fit, caught, unread, rows = 0, 0, 0, {}
     local names = {}
     for name in pairs(C.operations) do names[#names + 1] = name end
     table.sort(names)
@@ -161,13 +163,18 @@ if okload then
         local args = {}
         for _, p in ipairs(op.params) do args[p] = (p == 'To' or p == 'From') and JID or A.lit('x') end
         local okc, case, _, rep = pcall(client[name], args)
-        if okc and case then fit = fit + 1; rows[#rows + 1] = ('  %-40s %s'):format(name, case)
+        local term
+        for _, r in ipairs(op.replies) do if r.name == case then term = r.term end end
+        if okc and case and PG.catchall(term) then
+            caught = caught + 1; rows[#rows + 1] = ('  %-40s %s (catch-all)'):format(name, case)
+        elseif okc and case then fit = fit + 1; rows[#rows + 1] = ('  %-40s %s'):format(name, case)
         else
             unread = unread + 1
             rows[#rows + 1] = ('  %-40s UNREAD %s'):format(name, okc and A.show(rep or A.lit('?')):sub(1, 140) or tostring(case))
         end
     end
-    print(('  IMITATION: %d operation(s) answered by their handler in a case the client reads, %d not'):format(fit, unread))
+    print(('  IMITATION: %d operation(s) answered by their handler in a case the client reads, %d only by a catch-all case '
+        .. '(a reply no specific case describes), %d not'):format(fit, caught, unread))
     if want_rows then for _, r in ipairs(rows) do print(r) end end
 end
 
