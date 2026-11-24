@@ -12707,7 +12707,7 @@ local MATCH_OPTS = { match_limit = 65536 }
     local node_index = {}
     for _, n in ipairs(nodes) do node_index[n.id] = n end
     local function literal_flow(p)
-        local fnid = fn_at(p.file, p.at.start.line)
+        local fnid = fn_at(p.file, p.at.start.line, p.at.start.char) -- (the call's OWNER, column-aware: CART-1930)
         local varname = p.full:match('^%$([%w_]+)$')
         if not (varname and fnid) then return nil end
         local fnode_n = node_index[fnid]
@@ -12821,7 +12821,11 @@ local MATCH_OPTS = { match_limit = 65536 }
     -- the authoritative correction.
     if not (opts and (opts.skip_idpass or opts.defs_only or opts.dataflow_only)) then
         for _, p in ipairs(pending) do
-            if not fn_at(p.file, p.at.start.line) then
+            -- ★ MODULE LEVEL IS THE CALL'S OWNER, ASKED WITH ITS COLUMN (CART-1930) — the question relink's pre-scan asks of
+            -- the recorded `fn`. By LINE alone, a one-line program (hugo's greet.bundle.js: `…var g=function(r){…};w(g);`)
+            -- put the module-level `w(g)` inside the function that starts on line 1, so extract never marked `g` while
+            -- relink did: inline kept a `reg` edge the parallel graph dropped
+            if not fn_at(p.file, p.at.start.line, p.at.start.char) then
                 for _, a in ipairs(p.call.argv) do
                     if a.k == 'local' and a.name then
                         local cands = exact[a.name]

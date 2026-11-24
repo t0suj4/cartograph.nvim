@@ -2,6 +2,13 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-24 — a call's owner is judged by its column on a one-line program, too (graph)
+
+- Extraction decided "is this call at module level?" and "which function holds this php `$var`?" by the call's line
+  alone. On a one-line program it took whichever function starts on that line. Now it uses the call's column, as the
+  recorded owner and the parallel relink always have, so inline and parallel extraction agree. Across 33 corpora one
+  edge moved: hugo's minified `greet.bundle.js -> g` registration, which only the inline graph had.
+
 ## 2026-11-24 — a `@claim` check in a document can no longer run code (security)
 
 - The pre-commit hook evaluates every tagged claim's `check:`. In a document — the root `*.md`, and anything else the
