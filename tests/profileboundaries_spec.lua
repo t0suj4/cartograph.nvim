@@ -144,5 +144,11 @@ test('profile boundaries: graph_info names the boundaries in force; nothing belo
     for _, n in ipairs(a.notes or {}) do kinds[n.kind] = n end
     ok(kinds['profile-boundaries'] and kinds['profile-boundaries'].why:match('srv erlang=otp'), vim.inspect(a.notes))
     eq(nil, kinds['profiles-not-applied'])
+    -- (CART-2065: every runtime in force, each read off its artifact, and the one-sentence why names them)
+    local rts = {}
+    for _, r in ipairs(a.graph.profile.runtime) do rts[#rts + 1] = r.name .. '=' .. tostring(r.version) end
+    eq({ 'node=v18.19.1', 'otp=25' }, rts)
+    local why = kinds['profile-selection'].why
+    ok(why:find('node: javascript, runtime v18.19.1', 1, true) and why:find('otp: erlang, runtime 25', 1, true), why)
     vim.fn.delete(root, 'rf')
 end)

@@ -408,10 +408,25 @@ end
 --- band-safe shape (CART-0823). `selected` = the shape and directory that select it (up the ancestor chain), or
 --- `override` when the graph's profile is not the one shapes select; `below` = shapes under the root whose profile the
 --- graph does NOT apply; `boundaries` (a polyglot root only, CART-2108) = the boundaries that attach a profile.
+-- a profile's runtime, read off its artifact (CART-2065): NUL when no artifact loads
+local function runtime_of(rt)
+    local okp, p = pcall(require('cartograph.spec.profile').load, rt)
+    if not (okp and p) then return NUL end
+    return { name = rt, lang = nn(p.lang), version = nn(p.version), lang_version = nn(p.lua_version),
+        lang_runtime = nn(p.lua_runtime) }
+end
+
+-- the Lua dialect the graph was parsed under, and its source (CART-2065)
+local function dialect_of(d)
+    return type(d.lua_dialect) == 'table'
+        and { version = nn(d.lua_dialect.version), source = nn(d.lua_dialect.source) } or NUL
+end
+
 function M.profile_doc(store)
     local d = store.data or {}
     if type(d.root) ~= 'string' or d.root == '' or d.root:match('^%w+://') then
-        return { name = nn(d.profile), selected = NUL, below = {} }
+        return { name = nn(d.profile), selected = NUL, below = {},
+            runtime = d.profile and runtime_of(d.profile) or NUL, dialect = dialect_of(d) }
     end
     local m = store._profile_memo
     if m and m.root == d.root and m.profile == d.profile then return m.doc end
@@ -424,10 +439,12 @@ function M.profile_doc(store)
     -- boundary resolves its language to its profile. A trivial graph answers exactly as before
     local Bd = d.profiles and require('cartograph.boundary') or nil
     local B = Bd and Bd.from_data(d.profiles) or nil
+    -- (`evidence`: the markers the shape's rule matched — `info.json + control.lua` — the "which rule" an agent otherwise
+    -- greps shapes.lua for, CART-2065)
     if B then
-        if sel then selected = { shape = sel.name, dir = sel.dir, inherited = sel.inherited or false } end
+        if sel then selected = { shape = sel.name, dir = sel.dir, inherited = sel.inherited or false, evidence = nn(sel.evidence) } end
     elseif d.profile and sel and sel.profile == d.profile then
-        selected = { shape = sel.name, dir = sel.dir, inherited = sel.inherited or false }
+        selected = { shape = sel.name, dir = sel.dir, inherited = sel.inherited or false, evidence = nn(sel.evidence) }
     elseif d.profile then
         selected = 'override'
     end
@@ -443,7 +460,19 @@ function M.profile_doc(store)
         end
         if not applied then below[#below + 1] = { dir = r.dir, shape = r.name, profile = r.profile } end
     end
-    local doc = { name = nn(d.profile), selected = selected, below = below }
+    -- ★ WHAT THE PROFILE IMPLIES (CART-2065): its runtime — the language, the RUNTIME/API version the artifact describes, and
+    -- the LANGUAGE version it pins where it does (`lua_version`: Factorio embeds Lua 5.2) — read off the artifact itself;
+    -- and the Lua DIALECT this graph was actually parsed under, with where it came from (`profile:lua-factorio` -> 5.2:
+    -- FLOW-0106's "why does this root dump at ver 52")
+    local runtime = NUL
+    if B then
+        local rts = {}
+        for _, rt in ipairs(Bd.runtimes(B)) do rts[#rts + 1] = runtime_of(rt) end
+        runtime = rts
+    elseif d.profile then
+        runtime = runtime_of(d.profile)
+    end
+    local doc = { name = nn(d.profile), selected = selected, below = below, runtime = runtime, dialect = dialect_of(d) }
     if B then
         -- (polyglot only — a new field: each boundary that attaches a profile, its source and markers)
         local bl = {}
@@ -920,6 +949,44 @@ local function v_graph_info(store)
     -- carry their own build-system shapes, and their environment calls (OTP's stdlib: 14,735 on brotardcast) read as
     -- external while every count looks clean. Named here, so an empty profile is not mistaken for a language that has none
     local pd = M.profile_doc(store)
+    -- ★ WHICH PROFILE THIS ROOT GETS, AND WHY, IN ONE SENTENCE (CART-2065): the shape rule that selected it and the markers
+    -- it matched, the profile, the runtime and language version it implies, and the Lua dialect the files were parsed
+    -- under. FLOW-0106 had to grep shapes.lua to learn why a root dumps at ver 52
+    do
+        local function rtxt(r)
+            if r == NUL or type(r) ~= 'table' then return nil end
+            local bits = {}
+            if r.lang ~= NUL then bits[#bits + 1] = tostring(r.lang) .. (r.lang_version ~= NUL and (' ' .. tostring(r.lang_version)) or '') end
+            if r.version ~= NUL then bits[#bits + 1] = 'runtime ' .. tostring(r.version) end
+            if r.lang_runtime ~= NUL then bits[#bits + 1] = 'on ' .. tostring(r.lang_runtime) end
+            return #bits > 0 and table.concat(bits, ', ') or nil
+        end
+        local sel, why = pd.selected
+        if pd.name == NUL then
+            why = 'this root applies NO environment profile: no shape rule matched it or a directory above it (shapes.registry)'
+        elseif sel == 'override' then
+            why = ('the profile %s was GIVEN (an override), not selected by a shape rule'):format(tostring(pd.name))
+        elseif type(sel) == 'table' then
+            why = ('the profile %s, selected by the shape rule `%s`%s at %s%s'):format(tostring(pd.name), tostring(sel.shape),
+                sel.evidence ~= NUL and (' (' .. tostring(sel.evidence) .. ')') or '', tostring(sel.dir),
+                sel.inherited and ' — INHERITED from a directory above the root' or '')
+        else
+            why = ('the profile %s (per boundary, see profile-boundaries)'):format(tostring(pd.name))
+        end
+        local implies = {}
+        if type(pd.runtime) == 'table' and pd.runtime.name then
+            implies[#implies + 1] = rtxt(pd.runtime)
+        elseif type(pd.runtime) == 'table' then
+            for _, r in ipairs(pd.runtime) do local t = rtxt(r); if t then implies[#implies + 1] = r.name .. ': ' .. t end end
+        end
+        if #implies > 0 then why = why .. '; it implies ' .. table.concat(implies, ' · ') end
+        if pd.dialect ~= NUL and pd.dialect.version ~= NUL then
+            why = why .. ('; Lua files parse as dialect %s (from %s)'):format(tostring(pd.dialect.version), tostring(pd.dialect.source))
+        end
+        notes = notes or {}
+        notes[#notes + 1] = { kind = 'profile-selection', premise = 'profile-selection', why = why,
+            evidence = { profile = pd.name, selected = pd.selected, runtime = pd.runtime, dialect = pd.dialect } }
+    end
     if pd.boundaries then
         -- ★ THE BOUNDARIES IN FORCE (CART-2108): a polyglot root resolves each file's profile through its boundary
         local parts = {}

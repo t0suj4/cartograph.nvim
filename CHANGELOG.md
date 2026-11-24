@@ -2,6 +2,17 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-24 — the envelope says which profile a root gets, why, and what it implies (agent surface)
+
+- `graph.profile` gains three things:
+  - `selected.evidence`: the markers the shape rule matched (`info.json + control.lua`);
+  - `runtime`: `{ name, lang, version, lang_version, lang_runtime }`, read off the profile's artifact (lua-factorio:
+    lua, 2.0.72, 5.2, on `Lua 5.2`; nvim: on `LuaJIT 2.1…`). A polyglot root gets a list, one per runtime in force; a root without a profile gets null;
+  - `dialect`: `{ version, source }`, the Lua dialect the files were parsed under, and where it came from.
+- `graph_info` adds a `profile-selection` note that says all of it in one sentence, including the no-profile and
+  override cases. FLOW-0106 had to grep shapes.lua to learn why a factorio mod dumps at version 5.2.
+- Additive: no field was renamed or removed.
+
 ## 2026-11-24 — a one-line program gets the same top-level region as its multi-line self (graph)
 
 - A top-level statement counted as a function definition, and so minted no region, whenever any function started on
