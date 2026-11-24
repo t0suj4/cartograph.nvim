@@ -161,6 +161,7 @@ M.SLOTS = {
     free_names_skip_locals = 'SCOPE&KEY', -- a bare call FREE at its site never reaches an `exported == false` def: that is a lexical local (CART-2128)
     df_binds = 'SCOPE&KEY',
     class_by_package = 'SCOPE&KEY', -- java: Class::m between same-named classes decided by import, then package (CART-2074)
+    text_words_not_refs = 'SCOPE&KEY', -- bash: container type -> the EXPANSION types that glue a word in it into text, which names no function (CART-2269)
     function_vars_reach_file = 'SCOPE&KEY', -- php: a bound function variable keeps its same-file link (CART-2076) -- false: a df DEF is a write, not a declaration — the binding gate reads fn_locals alone (go, CART-1896)
     installer_scope = 'SCOPE&KEY', -- a `return function (…)` wrapper's body is the part's module scope (CART-1497)
     hash_qualified = 'SCOPE&KEY',

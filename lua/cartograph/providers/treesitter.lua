@@ -8098,7 +8098,24 @@ local function collect_mentions(buf, tsroot, src, spec, dfreg, dfrec, esc)
                         end
                     end
                 end
-                local flags = scoped + (nok[idx] and MF_ELIGIBLE or 0)
+                -- (a word GLUED to an expansion in a concatenation is TEXT, never a function reference, where the spec says
+                -- so — bash, CART-2269: `${sgr1}ble-sabbrev$sgr0` is what a torn parse leaves of a quoted string, and `foo$x`
+                -- builds a name, it names no function. NOT "anywhere under an ERROR": tree-sitter-bash wraps whole files in
+                -- one (blesh contrib/histdb.bash, lines 1..1607), and that dropped real callback arguments with the noise. A
+                -- word directly in a `string` would be text too, but tree-sitter-bash never makes one: 0 in 438 files. It
+                -- stays a mention; it loses only fn-ref eligibility)
+                local torn = false
+                if spec.text_words_not_refs then
+                    -- (the spec names the container type and the expansion types that glue a word into text)
+                    local a = c:parent()
+                    local glue = a and spec.text_words_not_refs[a:type()]
+                    if glue then
+                        for _, sib in tsutil.inext, a, -1 do
+                            if sib:named() and glue[sib:type()] then torn = true; break end
+                        end
+                    end
+                end
+                local flags = scoped + (nok[idx] and not torn and MF_ELIGIBLE or 0)
                     + (callee and MF_CALLEE or 0) + (bound and MF_BOUND or 0)
                 local simple = er == sr and ec == sc + #name
                 if not simple then flags = flags + MF_RANGE end

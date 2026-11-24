@@ -16,6 +16,10 @@ return {
     -- to a corpus-unique function became a fn REFERENCE and minted a `reg`
     -- edge ("kept alive by top-level DATA"), a different fact. 96.6% of
     -- mantisbt's reg occurrences were mislabelled calls.
+    -- A WORD THAT IS TEXT IS NO REFERENCE (CART-2269): where tree-sitter-bash tears (blesh core-complete.sh's `elif`), a
+    -- quoted string falls apart into words glued to its expansions, and `"${sgr1}ble-sabbrev$sgr0 …"` minted a ref to the
+    -- function ble-sabbrev. A word in a concatenation with one of these expansions is text
+    text_words_not_refs = { concatenation = { expansion = true, simple_expansion = true, command_substitution = true } },
     call_positions = {
         command_name = 0, -- ★ NOT `command`: `command`'s `name` field holds a
         -- command_name NODE, and the identifier sits one level further down as
