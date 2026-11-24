@@ -2,6 +2,20 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-24 — a one-line program gets the same top-level region as its multi-line self (graph)
+
+- A top-level statement counted as a function definition, and so minted no region, whenever any function started on
+  its first line, including one nested deep inside it. One-line programs (minified bundles, IIFEs) therefore lost the
+  region that owns their module-level calls.
+- Now the definition must lie inside the statement and not be nested in another function within it. The test is
+  structural, using the spec's `fn_types`.
+- Moved, attributed row by row (34 corpora):
+  - synjs `min.js` and hugo's two bundles each gain their region and its refs: synjs +1 node / +1 ref, go +2 nodes /
+    +10 refs, both re-pinned;
+  - one ref in this repo;
+  - nothing else.
+- Whether a module-level call with a callback argument is a definition is unchanged and open: CART-2304.
+
 ## 2026-11-24 — a call's owner is judged by its column on a one-line program, too (graph)
 
 - Extraction decided "is this call at module level?" and "which function holds this php `$var`?" by the call's line

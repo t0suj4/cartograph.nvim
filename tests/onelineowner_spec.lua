@@ -13,11 +13,13 @@ local function w(path, text)
     local fd = assert(io.open(path, 'w')); fd:write(text); fd:close()
 end
 
--- edges and call dispositions, ids without their `@line` (the only thing formatting may move)
+-- nodes, edges and call dispositions, ids without their `@line` (the only thing formatting may move)
 local function shape(data)
     local out = {}
     local function strip(s) return (tostring(s):gsub('@%d+', '')) end
     for _, e in ipairs(data.edges) do out[#out + 1] = 'E ' .. strip(e.from) .. '|' .. strip(e.to) .. '|' .. e.kind end
+    -- (and every node by id and kind: a region that formatting drops shows here even when no edge touches it, CART-2303)
+    for _, n in ipairs(data.nodes) do out[#out + 1] = 'N ' .. strip(n.id) .. '|' .. tostring(n.kind) end
     for _, c in ipairs(data.calls) do
         out[#out + 1] = 'C ' .. c.file .. '|' .. tostring(c.callee) .. '|' .. strip(c.to)
             .. '|' .. (type(c.ext) == 'table' and tostring(c.ext.why) or tostring(c.ext))
@@ -34,19 +36,12 @@ local function both(file, oneline, multiline)
     return shape(da), shape(db), da
 end
 
-test('a module-level callback is judged the same on one line as on many: no registration kept by formatting (CART-1930)', function ()
+test('a module-level callback is judged the same on one line as on many — registrations, calls and the region (CART-1930, CART-2303)', function ()
     if not parser_available('javascript') then skip 'no javascript parser' end
     local one, many = both('m.js',
         '(()=>{function w(f){return f(1)}var g=function(r){return r};w(g);})();\n',
         '(()=>{\nfunction w(f){return f(1)}\nvar g=function(r){return r};\nw(g);\n})();\n')
-    -- (registrations and call dispositions: what the cbarg judgment decides. The top-level REGION node is minted by line
-    -- too and differs by formatting on its own — a ref from `m.js::region` exists only multi-line — filed separately)
-    local function decided(rows)
-        local out = {}
-        for _, r in ipairs(rows) do if r:match('^C ') or r:match('|reg$') then out[#out + 1] = r end end
-        return out
-    end
-    eq(decided(many), decided(one))
+    eq(many, one) -- (the whole graph: the region the IIFE is now minted as on one line too, CART-2303)
     eq({}, vim.tbl_filter(function (r) return r:match('|reg$') ~= nil end, one), 'no registration of `g` kept, as multi-line')
 end)
 
@@ -73,6 +68,38 @@ test('php: a `$var` literal call reads the dataflow of the function that holds i
         "<?php function b(){$f = 'a'; return $f();} function a(){return 1;}\n",
         "<?php\nfunction b(){\n$f = 'a';\nreturn $f();\n}\nfunction a(){return 1;}\n")
     eq(many, one)
+end)
+
+test('a top-level statement is a region by what it IS, not by the line it shares with a def (CART-2303)', function ()
+    if not parser_available('javascript') then skip 'no javascript parser' end
+    -- (a statement and a def on ONE line: the statement is module-level code either way)
+    local one, many = both('b.js', 'go(); function f(){return 1}\n', 'go();\nfunction f(){return 1}\n')
+    eq(many, one)
+    -- (and the def BEFORE the statement on its line: it ends before `go()` begins)
+    local one3, many3 = both('d.js', 'function f(){return 1} go();\n', 'function f(){return 1}\ngo();\n')
+    eq(many3, one3)
+    -- (and a def statement stays a def, whatever closes it)
+    local one2, many2 = both('c.js', 'const g = () => 2; function f(){return 1}\n', 'const g = () => 2;\nfunction f(){return 1}\n')
+    eq(many2, one2)
+end)
+
+test('controls: a defaulted C++ constructor and a bash `function a/b {` stay definitions — no region (CART-2303)', function ()
+    local function regions(file, src)
+        local root = vim.fn.tempname()
+        w(root .. '/' .. file, src)
+        local d = ts.extract(root)
+        vim.fn.delete(root, 'rf')
+        local r = {}
+        for _, n in ipairs(d.nodes) do if n.kind == 'region' then r[#r + 1] = n.id end end
+        return r
+    end
+    if parser_available('cpp') then
+        -- (cpp's parse view turns `= default` into `{ ;}`: the definition, then a stray `;` statement on its line)
+        eq({}, regions('a.cpp', 'class CConfigFile { CConfigFile(); };\nCConfigFile::CConfigFile() = default;\nint main() { return 0; }\n'))
+    end
+    if parser_available('bash') then
+        eq({}, regions('b.sh', 'function ble/string#hash-pjw {\n  echo x\n}\nfoo() { echo y; }\n'))
+    end
 end)
 
 test('the one-line program extracts the same inline and in parallel (CART-1930: hugo greet.bundle.js)', function ()

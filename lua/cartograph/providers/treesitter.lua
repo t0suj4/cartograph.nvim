@@ -10253,6 +10253,26 @@ local MATCH_OPTS = { match_limit = 65536 }
         -- LINE, not node: TSNode identity does not survive across
         -- traversals (== is a metamethod, table keys are raw).
         local fnDefLines = {}
+        -- (start line -> the spans of the defs starting there: the region pass asks whether a top-level STATEMENT is a def,
+        -- which a line cannot say when several things share it, CART-2303)
+        local fnDefSpans = {}
+        -- `defn`: the def's tree node. A def NESTED in another function's body (by the spec's own fn_types — the "which
+        -- function encloses this node" set) is no top-level statement's def: a one-line IIFE's inner functions start on its
+        -- line but the statement is the IIFE's call. Decided from the tree, never from the text around it
+        local fnt_here = M.fn_types(lang)
+        local function def_span(sp, defn)
+            local l = fnDefSpans[sp.start.line]
+            if not l then l = {}; fnDefSpans[sp.start.line] = l end
+            local nested = false
+            local a = defn and defn:parent()
+            while a do
+                if fnt_here[a:type()] then nested = true; break end
+                a = a:parent()
+            end
+            -- (a SNAPSHOT: a merged equation's later clauses extend the node's range in place, and the first clause's
+            -- span is that very table — by region time it would read as the whole function, CART-2303)
+            l[#l + 1] = { start = sp.start, ['end'] = sp['end'], nested = nested }
+        end
         -- a MERGED EQUATION's clauses (CART-0957), per node: the first clause's tree node and the FULL flow
         -- record the later clauses are stitched into as arms (flow.append_clause), so node.flow/df cover
         -- every clause rather than the first one alone.
@@ -10424,6 +10444,7 @@ local MATCH_OPTS = { match_limit = 65536 }
                         if r.id == prev.id then r.e = sp['end'].line; r.ec = sp['end'].char break end
                     end
                     fnDefLines[sp.start.line] = true
+                    def_span(sp, defn) -- (the CLAUSE's own span: erlang's clauses are separate top-level statements)
                     goto fn_done
                 end
                 local torn = torn_of(defn, sp, name)
@@ -10563,6 +10584,7 @@ local MATCH_OPTS = { match_limit = 65536 }
                     end
                 end
                 fnDefLines[sp.start.line] = true
+                def_span(sp, defn)
                 -- the outermost query pattern may match a nested def too;
                 -- ranges keep the innermost containing fn for attribution
                 fnRanges[file] = fnRanges[file] or {}
@@ -11062,6 +11084,27 @@ local MATCH_OPTS = { match_limit = 65536 }
                 end
             end
             local run = nil
+            -- A STATEMENT IS A DEF when a def starts on its first line (HEAD's rule), lies INSIDE it, and is not nested in
+            -- another function within it (CART-2303). By line alone, a one-line `(()=>{function w(f){…}…;w(g);})();` was a
+            -- "def" because w starts on that line, so no region was minted for its module-level code; and `go(); function
+            -- f(){}` on one line counted `go();` as a def. Structural only: what a module-level call with a callback
+            -- argument IS (a def, or code) is left as HEAD has it — a decision, not this fix
+            local function is_def_stmt(p, stmt)
+                for _, d in ipairs(fnDefSpans[p.start.line] or {}) do
+                    if not d.nested and d.start.char >= p.start.char
+                        and (d['end'].line < p['end'].line
+                            or d['end'].line == p['end'].line and d['end'].char <= p['end'].char) then
+                        return true
+                    end
+                    -- (a statement with no named child right after a def on its line is that def's TERMINATOR: cpp's
+                    -- parse view turns `X::X() = default;` into a definition and a stray `;` statement)
+                    if not d.nested and stmt:named_child_count() == 0 and d['end'].line == p.start.line
+                        and d['end'].char <= p.start.char then
+                        return true
+                    end
+                end
+                return false
+            end
             local function flush()
                 if run then
                     local id = uid(('%s::region@%d'):format(file, run.s.start.line))
@@ -11086,8 +11129,14 @@ local MATCH_OPTS = { match_limit = 65536 }
                     local p = pos_of(stmt)
                     -- a top-level fn def statement starts on the def's line
                     -- (`function f()`, and `f = function()` share the line);
-                    -- it ends the current run rather than joining it
-                    if fnDefLines[p.start.line] then
+                    -- it ends the current run rather than joining it.
+                    -- ★ THE STATEMENT IS THE DEF, NOT MERELY ITS LINE (CART-2303): a def must start on the statement's
+                    -- line, lie inside it, and END WHERE IT ENDS (up to two closing characters: `);`, `};`). By line
+                    -- alone, a one-line `(()=>{function w(f){…}var g=…;w(g);})();` was a "def" because w starts on line 1
+                    -- inside it, so no region was minted and its module-level call had no owner — while the same program
+                    -- over several lines got one. A def ending mid-statement (`a(); function f(){}`) no longer turns
+                    -- the statement into one either
+                    if is_def_stmt(p, stmt) then
                         flush()
                     elseif not run then
                         run = { s = p, e = p,
