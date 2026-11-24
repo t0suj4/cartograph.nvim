@@ -3977,7 +3977,12 @@ local function build(store, opts)
             -- functions carry `lua52-load-env`, and fixed-env is withheld, CART-2061)
             local loadenv = isbuiltin('load') and argn[4] and G7.LUAVSTATED and G7.LUAVER >= 52
             if loadenv then G7.gap('lua52-load-env', {}); G7.ENVMARKS = G7.ENVMARKS + 1; G7.ENVFORCE['load:' .. key_of(n)] = true end
-            if (isbuiltin('load') or isbuiltin('loadstring')) and argn[1] and argn[1]:type() == 'string' then
+            -- (a load HANDED AN ENV, CART-1984: the chunk's globals are that env's — LuaJIT, nvim and 5.2+ all honour the 4th
+            -- argument; PUC 5.1 raises on a string chunk. Walked inline, `load("z44 = {}", "c", "t", e)()` wrote _G.z44 and
+            -- the dump certified an empty e.z44. Outside the stated-5.2 marking above (its chunk is walked and gapped,
+            -- CART-2061), it is code the walk cannot place: the EXT path below, which hands env to unknown code)
+            local envload = isbuiltin('load') and argn[4] ~= nil and not loadenv
+            if (isbuiltin('load') or isbuiltin('loadstring')) and argn[1] and argn[1]:type() == 'string' and not envload then
                 local cn = argn[1]:field('content')[1]
                 local body = cn and txt(cn) or ''
                 if not body:find('\\', 1, true) then

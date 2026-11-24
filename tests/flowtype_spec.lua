@@ -3361,6 +3361,33 @@ test('flowtype: code loaded from a literal is tree code — loadstring("x = y") 
     eq(0, require('cartograph.flowcheck').check(D).failed, 'the dump holds the chunk and is closed')
 end)
 
+-- (CART-1984, flowpath FLOW-0052: `load(lit, name, mode, e)()` runs the chunk with e as its globals — LuaJIT, nvim and
+-- 5.2+ — but the literal chunk was walked with the default environment: it wrote _G.z44, e.z44 stayed empty, and
+-- `use(e.z44)` answered a WRONG whole {B.m} where Lua runs A. Outside the stated-5.2 marking (CART-2061) an env load is
+-- code the walk cannot place: unknown code, handed e — the answer is partial, never a certified wrong whole)
+test('flowtype: a literal load HANDED AN ENV is not walked with the default environment (CART-1984)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local function verdict(loadline)
+        local root = tree({ ['m.lua'] = table.concat({
+            'local A, B = {}, {}', 'function A.m(self) return "A" end', 'function B.m(self) return "B" end',
+            'local a, b = setmetatable({}, { __index = A }), setmetatable({}, { __index = B })',
+            'local function use(p) return p:m() end', 'use(b)',
+            'local e = { y = a }', 'y = a', loadline, 'print(use(e.z44 or z44))' }, '\n') .. '\n' })
+        store.ingest(ts.extract(root))
+        local callrec = require 'cartograph.callrec'
+        local R = flowtype.solve(store, { open = false })
+        local D = vim.json.decode(flowtype.solve(store, { open = false, dump = true }).dump)
+        vim.fn.delete(root, 'rf')
+        eq(0, require('cartograph.flowcheck').check(D).failed, 'the dump is closed')
+        for _, c in ipairs(store.data.calls) do if callrec.full(c) == 'p:m' then return R.verdict(c) end end
+    end
+    local v = verdict('load("z44 = y", "c", "t", e)()')
+    ok(v and v.partial, 'e.z44 is what unknown code put there — partial, not a whole {B.m}: ' .. vim.inspect(v))
+    -- (the control: the same chunk with no env IS tree code — z44 = y in the globals, whole {A.m, B.m})
+    local w = verdict('load("z44 = y", "c", "t")()')
+    ok(w and not w.partial and #w.targets == 2, 'no env: walked as before: ' .. vim.inspect(w))
+end)
+
 -- (CART-1798, flowpath's c01: `l1 <= l2` with only __lt in the metatable runs __lt(l2, l1) — 5.1, LuaJIT, nvim, 5.4
 -- compat — and the handler stores y.v: `use(got)` runs A. The comparison had run __le only: a WRONG whole {B.m}. And
 -- `>=` falls back to __lt with the operands as written)

@@ -2,6 +2,16 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-24 — a literal `load` handed an environment is unknown code (flowtype)
+
+- flowtype walked `load("z44 = {}", "c", "t", e)()` as tree code in the default environment. It wrote `_G.z44`, while
+  LuaJIT, nvim and Lua 5.2+ write `e.z44`, so the dump certified an empty `e.z44` (flowpath FLOW-0052).
+- Unless the stated-5.2 marking applies (CART-2061: the chunk is walked and gapped), a `load` with a 4th argument now
+  takes the unknown-code path. Its chunk is not walked, `e` is handed to unknown code, and the dump states
+  `loaded-code`. Answers that depend on it are partial, not certified.
+- `loadstring` and a `load` without an env are unchanged.
+- Corpora: no literal load with an env outside this repository; in it, one (tests/claims_spec.lua:281).
+
 ## 2026-11-24 — a JS function-local binding is no other file's name (graph)
 
 - A function declaration, or a `const` / `let` / `var` bound to a function, nested inside another function, can be

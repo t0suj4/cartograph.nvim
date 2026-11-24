@@ -1052,6 +1052,9 @@ test('flowdump: a non-literal load states the loaded-code contract; a literal on
     ok(N.contracts.clauses['loaded-code'], 'a non-literal load: the clause is stated')
     local L = dump('\nlocal f = loadstring("x = 1")\nf()\nreturn x\n')
     ok(not L.contracts.clauses['loaded-code'], 'a literal load is tree code: no clause')
+    -- (a literal load HANDED AN ENV is not walked — CART-1984: its chunk's globals are the env's — so it is loaded code too)
+    local E = dump('\nlocal e = {}\nload("z44 = {}", "c", "t", e)()\nreturn e.z44\n')
+    ok(E.contracts.clauses['loaded-code'], 'a literal load with an env: the clause is stated')
 end)
 
 -- (CART-1797: package.loaded lists _G and the libraries; a load of any other entry — a module, `package.loaded[k]`,
