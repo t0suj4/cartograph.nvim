@@ -1004,7 +1004,11 @@ local function build(store, opts)
             local ft = f ~= '#' and f ~= '[]' and G7.HFIELDS[tn] and G7.HFIELDS[tn][f]
             if ft then ft = ft:gsub('%?$', ''); if SCALAR[ft] and ft ~= 'nil' then addobj(dst, typeobj(ft)) end end
             -- (an OPEN host type is an ordinary object too: what code stored on it is read back, CART-1761)
-            if G7.hostkind(tn) ~= 'open' then return end
+            -- (and a STRING's metatable slot is read back: debug.setmetatable('', mt) writes type:string's `\1mt` — the only
+            -- store a host value takes there — and getmetatable('') reads it; it had read the string metatable alone, and the
+            -- dump's META cell then held a site the getmeta lacked, CART-2025. A number / boolean reads its type's through the
+            -- holder, a function through FNMT)
+            if G7.hostkind(tn) ~= 'open' and not (f == '\1mt' and tn == 'string') then return end
         end
         -- (a NAMED load off a globals table is a global read, whatever expression reached the table — `_G.q`, `local G
         -- = _G; G.q`: strict, as the identifier read is (the contract). Non-strict, it read every dynamic-key write —

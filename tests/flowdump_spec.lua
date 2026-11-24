@@ -3098,6 +3098,34 @@ test('flowdump: debug.setmetatable on a number / boolean is its type\'s metatabl
     ok(holds_g(y), 'a load first seen after the holder exists reads through it: ' .. vim.inspect(y))
 end)
 
+-- (CART-2025, flowpath's debuglib p10 / contracts l34: debug.setmetatable on a STRING writes type:string's metatable
+-- slot, but the dump left that META cell out of the heap — flowpath's check failed setmeta:meta (host-store) once per
+-- call. The cell is exported now, and getmetatable('') reads it: a checker's getmeta holds every site in the cell)
+test('flowdump: a STRING target\'s metatable is type:string\'s META cell, and getmetatable("") reads it (CART-2025)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local D = dump(table.concat({ 'local A = {}', "local old = getmetatable('')",
+        "debug.setmetatable('', { __index = { k = A } })", "OBS = ('x').k", "debug.setmetatable('', old)" }, '\n') .. '\n')
+    local ss
+    for _, st in ipairs(D.sites) do if st.label == 'type:string' then ss = st.id end end
+    ok(ss, 'the string type site is dumped')
+    local meta = {}
+    for _, e in ipairs(D.solution.h) do if e[1] == ss and e[2] == 100 then meta = e[3] end end
+    eq(2, #meta, 'both metatables the calls store are in its META cell: ' .. vim.inspect(meta))
+    local V = {}
+    for _, e in ipairs(D.solution.v) do V[e[1]] = e[2] end
+    local reads = 0
+    for _, F in ipairs(D.functions) do
+        for _, ins in ipairs(F.body) do
+            if ins[1] == 'getmeta' and vim.tbl_contains(V[ins[3]] or {}, ss) then
+                reads = reads + 1
+                for _, m in ipairs(meta) do ok(vim.tbl_contains(V[ins[2]] or {}, m), 'getmetatable("") holds ' .. m .. ': ' .. vim.inspect(V[ins[2]])) end
+            end
+        end
+    end
+    eq(1, reads, 'the one getmetatable of a string')
+    eq(0, flowcheck.check(D).failed, 'closed')
+end)
+
 -- (CART-2029, flowpath FLOW-0182's hunt b13 / b11 / b14: a NATIVE __index handler was read as a prototype TABLE — the
 -- load got the native's absent fields: OBS empty and UNTAINTED, where Lua's assert(t, "x") answers t. Its call has no
 -- IR here (no instruction stands for a handler a load runs), so in the dump it is a LOST call: the load tainted)

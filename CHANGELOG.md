@@ -2,6 +2,16 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-24 — a string's metatable set by debug.setmetatable is in the dump's heap (flowdump)
+
+- `debug.setmetatable('', mt)` writes the metatable into the string type's own slot, but the dump left that META cell
+  out, so flowpath's checker failed `setmeta:meta (host-store)` once per call (debuglib p10: 2 failures; contracts l34:
+  1).
+- The cell is now exported, as number's and boolean's are (CART-2017), and `getmetatable('')` reads it. There is no
+  `type_metatables` row: a string's `__index` is still the string library.
+- flowpath's probes, HEAD vs this change (5 debuglib and progs-lib fixtures; dump from this tree, flowpath's own
+  checker): p10 and l34 now close, every other fixture is identical, and no certificate changed.
+
 ## 2026-11-24 — a literal `load` handed an environment is unknown code (flowtype)
 
 - flowtype walked `load("z44 = {}", "c", "t", e)()` as tree code in the default environment. It wrote `_G.z44`, while

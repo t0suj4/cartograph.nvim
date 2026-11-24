@@ -984,6 +984,12 @@ function M.build(rec, X, sink)
         -- boolean: its type site's META cell, which a checker reads the chain through, CART-2017)
         local hostv = X.TNAME[o] and not (X.hostkind and X.hostkind(X.TNAME[o]) == 'open')
         local tmtonly = hostv and TMTYPES[X.TNAME[o]]
+        -- (and a STRING's, where debug.setmetatable('', mt) wrote it: only that call stores there — storec drops every other
+        -- store on a host value — and getmetatable('') reads it back (flowtype's load_obj). The string library stays the
+        -- string's __index, so no type_metatables row: the cell is what the checker reads the store into, CART-2025)
+        if hostv and not tmtonly and X.TNAME[o] == 'string' and m and m['\1mt'] then
+            for _ in X.each(m['\1mt']) do tmtonly = true; break end
+        end
         if m and (not hostv or tmtonly) and o ~= X.EXT then
             for _, f in ipairs(X.okeys(o)) do
                 if tmtonly and f ~= '\1mt' then goto nextf end
