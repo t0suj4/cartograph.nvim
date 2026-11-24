@@ -20,6 +20,8 @@
 -- THE CLIENT (the generated file has no `require`: the runtime is written into it)
 --   local C = dofile(path).new(transport)       transport.exchange(request, op, args) -> reply term
 --   local case, bindings, reply = C.<op>({ Param = term, … })   -- nil, 'unrecognized reply', reply when none fits
+--                                               (and nil, 'unrecognized reply', nil when the transport returns NO reply —
+--                                               a dropped one: never a Lua error, never a catch-all's read, CART-2307)
 --   C.term.lit(v, lk), C.term.node(k, …)        build argument terms
 local M = {}
 
@@ -178,6 +180,9 @@ function C.new(transport)
             end
             local req = R.fill(op.request, args)
             local rep = transport.exchange(req, op, args)
+            -- (no reply — the transport dropped it — is recognised by no case: R.match would index it, or a catch-all
+            -- would bind it and read `reply` with nothing in it, CART-2307)
+            if rep == nil then return nil, 'unrecognized reply', nil end
             for _, case in ipairs(op.replies) do
                 local env = R.match(case.term, rep, {})
                 if env then return case.name, env, rep end

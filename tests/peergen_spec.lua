@@ -257,3 +257,20 @@ test('peergen tool: the IMITATION counts a read through a catch-all APART from a
     ok(out:find('operations with a catch-all case, sorted last 1', 1, true), out)
     ok(out:match('ping_get%s+unknown %(catch%-all%)'), out)
 end)
+
+test('peergen: a DROPPED reply (exchange returns nil) is an unrecognized reply — never a Lua error, never a catch-all\'s read (CART-2307)', function ()
+    local PG = require 'cartograph.peergen'
+    local get = { name = 'get', params = { 'Key' },
+        request = { k = 'tuple', kids = { { k = 'lit', v = 'get', lk = 'atom' }, { k = 'hole', h = 'Key' } } },
+        replies = { { name = 'found', term = { k = 'tuple', kids = { { k = 'lit', v = 'found', lk = 'atom' }, { k = 'hole', h = 'o1' } } } } } }
+    -- (fnpeer's shape: one catch-all case, which binds ANY term — before, nil too, reading `reply` with nothing in it)
+    local call = { name = 'call', params = { 'X' }, request = { k = 'hole', h = 'X' },
+        replies = { { name = 'reply', term = { k = 'hole', h = 'result' } } } }
+    local C = sandboxed(PG.generate({ name = 'drop', operations = { get, call } }))
+    local client = C.new({ exchange = function () return nil end })
+    for _, op in ipairs({ 'get', 'call' }) do
+        local okc, case, why, rep = pcall(client[op], op == 'get' and { Key = C.term.lit('a', 'bin') } or { X = C.term.lit(1) })
+        ok(okc, op .. ': no Lua error — ' .. tostring(case))
+        eq({ nil, 'unrecognized reply', nil }, { case, why, rep }, op)
+    end
+end)

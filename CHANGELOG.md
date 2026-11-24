@@ -2,6 +2,13 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-24 — a generated client reads a dropped reply as unrecognized (peergen)
+
+- When the transport's `exchange` returned nil (no reply), the generated client used to raise inside its matcher
+  (`attempt to index local 't'`). A catch-all case (fnpeer's only one) instead bound the nil and read `reply`.
+- It now returns `nil, 'unrecognized reply', nil`, the contract's no-case-fits answer, before any case is tried.
+- Every generated client (XMPP, gRPC, fnpeer) carries this runtime, so each one's bytes change by these lines.
+
 ## 2026-11-24 — a generated peer tries its catch-all reply case last, and the imitation counts it apart (peergen)
 
 - xmpppeer sorted reply cases by their text, so a catch-all case (a bare hole, which matches every reply) came first.
