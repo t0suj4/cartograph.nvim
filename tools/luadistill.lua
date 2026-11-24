@@ -365,6 +365,9 @@ end
 local prof = {
     schema = 1, runtime = 'luajit', lang = 'lua',
     version = version,
+    -- the interpreter, as nvimdistill states it (`jit.version` / `_VERSION`): luadialect and flowtype read the runtime
+    -- from this field, never from the profile's NAME (CART-2305, CART-1971)
+    lua_runtime = version,
     stamp = ('introspected from %s; nvim additions (%s) excluded')
         :format(version, (function () local k = vim.tbl_keys(DENY); table.sort(k); return table.concat(k, ' ') end)()),
     free = free, namespaces = namespaces, nsset = nsset, types = types,

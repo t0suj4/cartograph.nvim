@@ -2,6 +2,20 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-24 — a profile's Lua dialect is what its artifact declares, for the profile the graph was given (graph)
+
+- `data.lua_dialect` (how `global` parses, the parses guard's compiler, versionfloor's declared side) took a profile's
+  dialect from its NAME: `factorio` meant 5.2, `luajit` or `nvim` meant LuaJIT. Now it reads the profile's declared
+  `lua_version`, else its interpreter `lua_runtime` (`LuaJIT …` means jit). A profile with any name gets the version
+  it states.
+- An OVERRIDE profile now decides the dialect. Before, the root's shape still did: a factorio mod given `luajit`
+  parsed as 5.2, and a plain root given `lua-factorio` parsed under the default. A given profile of another language
+  still leaves the choice to the shape.
+- The `luajit` artifact now states `lua_runtime` (re-distilled; the only change is that field), so every warm cache
+  misses once.
+- Every profile a shape or an override can activate keeps its dialect: lua-factorio(-11) 5.2, luajit and nvim jit,
+  the rest the default.
+
 ## 2026-11-24 — the envelope says which profile a root gets, why, and what it implies (agent surface)
 
 - `graph.profile` gains three things:

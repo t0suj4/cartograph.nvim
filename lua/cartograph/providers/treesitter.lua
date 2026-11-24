@@ -2333,7 +2333,7 @@ function M.lua_dialect_for(root, opts)
     local ld = require('cartograph.luadialect')
     local d = opts and opts.lua_dialect
     local v, src
-    if type(d) == 'table' then v, src = d.version, d.source else v, src = ld.resolve(root) end
+    if type(d) == 'table' then v, src = d.version, d.source else v, src = ld.resolve(root, opts and opts.profile) end
     ld.set(v)
     return { version = v, source = src }
 end

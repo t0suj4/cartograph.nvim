@@ -1589,7 +1589,10 @@ end
 local function lua_version_of(prof, root)
     local lv = prof and tonumber(prof.lua_version)
     if lv then return ('%.1f'):format(lv), 'the profile\'s lua_version' end
-    if prof and (prof.runtime == 'luajit' or prof.runtime == 'nvim') then return 'jit', 'the ' .. prof.runtime .. ' profile' end
+    -- (a LuaJIT runtime's profile, as its artifact declares it — `lua_runtime` — not by its name, CART-2305)
+    if prof and require('cartograph.luadialect').of_profile(prof) == 'jit' then
+        return 'jit', 'the ' .. tostring(prof.runtime) .. ' profile'
+    end
     if root then
         local ok, ld = pcall(require, 'cartograph.luadialect')
         if ok then local v, src = ld.resolve(root); if v then return v, src end end

@@ -14,7 +14,9 @@
 -- as written.
 --
 -- WHERE THE DIALECT COMES FROM, first match wins: `.luarc.json`/`.luarc.jsonc` `runtime.version` (the lua-language-
--- server setting), `.luacheckrc` `std`, the root's environment PROFILE (Factorio runs Lua 5.2), else the DEFAULT:
+-- server setting), `.luacheckrc` `std`, the environment PROFILE — the one the graph was GIVEN, else the root's shape's —
+-- as its artifact DECLARES it (`lua_version`, else the `lua_runtime` interpreter: Factorio runs Lua 5.2, nvim LuaJIT;
+-- never the profile's NAME, CART-2305), else the DEFAULT:
 -- before 5.5. The default is stated, not hidden: `resolve` returns the source with the version, the graph records both
 -- (data.lua_dialect), and the cache compares them.
 local M = {}
@@ -38,8 +40,27 @@ local function read(path)
     return s
 end
 
+--- The dialect a PROFILE declares (a name or a loaded artifact): its `lua_version`, else its interpreter
+--- (`lua_runtime`: 'LuaJIT 2.1…' -> 'jit', 'Lua 5.2' -> '5.2') -> version | nil. A profile of another language, one that
+--- does not load, or a Lua one stating neither (wow) declares none. Read off the artifact, never its name (CART-2305).
+function M.of_profile(p)
+    if type(p) == 'string' then
+        local ok, loaded = pcall(function () return require('cartograph.spec.profile').load(p) end)
+        p = ok and loaded or nil
+    end
+    if type(p) ~= 'table' or p.lang ~= 'lua' then return nil end
+    return norm(p.lua_version ~= nil and tostring(p.lua_version) or nil) or norm(p.lua_runtime)
+end
+
+-- (is `name` an environment profile FOR LUA — one whose declaration, or lack of one, is the answer?)
+local function lua_profile(name)
+    local ok, p = pcall(function () return require('cartograph.spec.profile').load(name) end)
+    return ok and type(p) == 'table' and p.lang == 'lua'
+end
+
 --- The dialect a root declares: version ('5.1'..'5.5' | 'jit' | nil), source (a short label, never nil).
-function M.resolve(root)
+--- `profile`: the profile the graph was GIVEN (an override); a Lua profile answers for the root, else the root's shape's.
+function M.resolve(root, profile)
     root = root and vim.fn.fnamemodify(root, ':p'):gsub('/+$', '') or nil
     if root then
         for _, name in ipairs({ '.luarc.json', '.luarc.jsonc' }) do
@@ -62,15 +83,19 @@ function M.resolve(root)
             local v = base and (base == 'luajit' and 'jit' or ('5.' .. base:sub(5, 5)))
             if v then return v, '.luacheckrc' end
         end
-        local ok_s, shapes = pcall(require, 'cartograph.shapes')
-        local pf = ok_s and shapes.profile_for and shapes.profile_for(root) or nil
-        local prof = pf and pf.profile
+        -- (the GIVEN profile when it is a Lua environment — an override answers for the root, CART-2305: it had re-asked the
+        -- shape, so a factorio mod given `luajit` parsed as 5.2 and a plain root given lua-factorio as the default)
+        local prof = type(profile) == 'string' and lua_profile(profile) and profile or nil
+        if not prof then
+            local ok_s, shapes = pcall(require, 'cartograph.shapes')
+            local pf = ok_s and shapes.profile_for and shapes.profile_for(root) or nil
+            prof = pf and pf.profile
+        end
         if type(prof) == 'string' then
-            if prof:find('factorio', 1, true) then return '5.2', 'profile:' .. prof end
-            if prof:find('luajit', 1, true) then return 'jit', 'profile:' .. prof end
             -- (Neovim runs its Lua on LuaJIT: a plugin or a config root is a LuaJIT root — the target a
-            -- target-dependent spelling reads, CART-1663)
-            if prof == 'nvim' then return 'jit', 'profile:nvim' end
+            -- target-dependent spelling reads, CART-1663 — and its distilled profile says so, `lua_runtime`)
+            local v = M.of_profile(prof)
+            if v then return v, 'profile:' .. prof end
         end
     end
     return nil, 'default (before 5.5)'

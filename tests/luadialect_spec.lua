@@ -107,3 +107,84 @@ test('luadialect: a changed dialect declaration makes the warm cache a MISS', fu
     ok(cache.open(root) ~= nil, 'and valid again once restored')
     cache.wipe(root); vim.fn.delete(root, 'rf')
 end)
+
+-- ── CART-2305: the PROFILE's dialect is what its artifact DECLARES, and the profile is the one the graph was GIVEN ──
+
+-- (resolve with the root's shape answering `name`)
+local function with_shape(name, fn)
+    local shapes = require 'cartograph.shapes'
+    local real = shapes.profile_for
+    shapes.profile_for = function () return name and { profile = name } or nil end
+    local ok_, a, b = pcall(fn)
+    shapes.profile_for = real
+    assert(ok_, a)
+    return a, b
+end
+
+-- (spec.profile.load answering `name` with a fixture artifact)
+local function with_profile(name, art, fn)
+    local pm = require 'cartograph.spec.profile'
+    local real = pm.load
+    pm.load = function (n, ...) if n == name then return art end return real(n, ...) end
+    local ok_, a, b = pcall(fn)
+    pm.load = real
+    assert(ok_, a)
+    return a, b
+end
+
+test('luadialect: every environment profile a shape or an override can activate keeps its dialect (CART-2305)', function ()
+    -- (the shapes' profiles, luajit — the override-only one — and the 1.1 delta; ingredients are refused as both)
+    local want = { ['lua-factorio'] = '5.2', ['lua-factorio-11'] = '5.2', luajit = 'jit', nvim = 'jit', wow = false,
+        node = false, otp = false, ['ruby-rails'] = false }
+    local root = root_with({})
+    for name, v in pairs(want) do
+        local got, src = with_shape(name, function () return ld.resolve(root) end)
+        eq(v or nil, got, name)
+        eq(v and ('profile:' .. name) or 'default (before 5.5)', src, name)
+    end
+    vim.fn.delete(root, 'rf')
+end)
+
+test('luadialect: a profile with a NEUTRAL name gets the version its artifact declares (CART-2305)', function ()
+    local root = root_with({})
+    local v, src = with_profile('fixture-env', { schema = 1, lang = 'lua', lua_version = '5.4' }, function ()
+        return with_shape('fixture-env', function () return ld.resolve(root) end)
+    end)
+    eq({ '5.4', 'profile:fixture-env' }, { v, src }, 'lua_version')
+    -- (only the interpreter stated: `lua_runtime`, as nvimdistill / luadistill write it)
+    for rt, want in pairs({ ['LuaJIT 2.1.1774638290'] = 'jit', ['Lua 5.3'] = '5.3' }) do
+        local v2 = with_profile('fixture-env', { schema = 1, lang = 'lua', lua_runtime = rt }, function ()
+            return with_shape('fixture-env', function () return ld.resolve(root) end)
+        end)
+        eq(want, v2, rt)
+    end
+    -- (and a name that LOOKS like a runtime decides nothing: a Lua artifact stating neither is the default)
+    local v3 = with_profile('my-factorio-luajit', { schema = 1, lang = 'lua' }, function ()
+        return with_shape('my-factorio-luajit', function () return ld.resolve(root) end)
+    end)
+    eq(nil, v3, 'the name is not a declaration')
+    -- (and a profile of another language declares no LUA dialect, whatever its fields say)
+    eq(nil, ld.of_profile({ schema = 1, lang = 'javascript', lua_version = '5.4' }), 'another language')
+    vim.fn.delete(root, 'rf')
+end)
+
+test('luadialect: the profile the graph is GIVEN decides, not the shape it overrides — inline and parallel (CART-2305)', function ()
+    local mod = root_with({ ['info.json'] = '{"name":"x"}', ['control.lua'] = 'return 1\n' })
+    local plain = root_with({ ['m.lua'] = 'return 1\n' })
+    eq({ 'jit', 'profile:luajit' }, { ld.resolve(mod, 'luajit') }, 'a factorio mod given luajit')
+    eq({ '5.2', 'profile:lua-factorio' }, { ld.resolve(plain, 'lua-factorio') }, 'a plain root given lua-factorio')
+    -- (a given profile of ANOTHER language says nothing about Lua: the root's shape answers, as before)
+    eq({ '5.2', 'profile:lua-factorio' }, { ld.resolve(mod, 'node') }, 'a non-Lua profile falls back to the shape')
+    if pcall(vim.treesitter.language.add, 'lua') then
+        local ts = require 'cartograph.providers.treesitter'
+        eq({ version = 'jit', source = 'profile:luajit' }, ts.extract(mod, { profile = 'luajit' }).lua_dialect, 'inline')
+        local done
+        require('cartograph.parallel').extract(mod, { profile = 'luajit', workers = 2, batch = 1,
+            on_done = function (d) done = d end })
+        vim.wait(120000, function () return done ~= nil end, 50)
+        ok(done, 'parallel finished')
+        eq({ version = 'jit', source = 'profile:luajit' }, done.lua_dialect, 'parallel')
+        ld.set(nil)
+    end
+    vim.fn.delete(mod, 'rf'); vim.fn.delete(plain, 'rf')
+end)

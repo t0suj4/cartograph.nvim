@@ -529,7 +529,7 @@ function M.extract(root, o)
     -- told, and node equality is what makes it look fine.
     ts.set_h_lang(o.h_lang)
     -- the Lua dialect likewise: resolved ONCE here (and adopted by the parent, which relinks), shipped explicitly
-    o.lua_dialect = o.lua_dialect or ts.lua_dialect_for(root, nil)
+    o.lua_dialect = o.lua_dialect or ts.lua_dialect_for(root, o) -- (o.profile: a given profile decides, CART-2305)
     -- the BOUNDARIES likewise (CART-2108): detected ONCE here, shipped to every worker — a polyglot root's per-file
     -- profile assignment is a property of the whole tree, and the parent's relink reads it from the merged graph.
     -- A trivial root ships none and stays exactly as before
