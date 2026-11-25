@@ -556,7 +556,14 @@ return {
         functions = [=[
             (method name: (_) @name) @def
             (singleton_method name: (_) @name) @def
+            (call block: (do_block) @adef)
+            (call block: (block) @adef)
         ]=],
+        -- ★ A BLOCK IS MINTED WHERE NO METHOD ENCLOSES IT (CART-0008): `<callee>#cb`, owning the calls inside it —
+        -- an rspec `it` body, a `describe`, a class-body `included do`. The call's type -> the field naming its callee.
+        -- It carries NO flow record: the walk below does not stop at a block (see fn_types), so its rows stay in the
+        -- enclosing record and the node is a range only (treesitter handle_anon_block).
+        anon_block = { call = 'method' },
         calls = [=[
             (call method: (identifier) @name) @call
             (call method: (constant) @name) @call

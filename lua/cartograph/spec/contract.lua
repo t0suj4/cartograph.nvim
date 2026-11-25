@@ -254,6 +254,11 @@ M.SLOTS = {
     -- rather than relocating them to a node that would hold them — measured, go
     -- 30 -> 1772 dfgate divergences when the two were conflated (CART-0308).
     fn_unminted = 'TYPES',
+    -- (CART-0008) an anonymous callable that hangs off a call ITSELF, not in its argument list (ruby's attached
+    -- block): the call's type -> the field naming its callee. Minted as `<callee>#cb` where no function encloses it,
+    -- with a range only — no flow record, the walk does not stop there. Beside fn_unminted: the same "what is minted"
+    -- question
+    anon_block = 'TYPES',
     annot_tag = 'TYPES',           -- how an annotation tag line is spelled here
                                    -- (LuaLS `---@x`, jsdoc `@x {T}`); the tag
                                    -- vocabulary itself is shared (CART-0240)

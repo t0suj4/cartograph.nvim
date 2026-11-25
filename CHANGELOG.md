@@ -2,6 +2,20 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-25 — a ruby block that no method encloses is a node (CART-0008)
+
+- A top-level or class-body ruby block (`do … end` or `{ … }`) is now a function node named `<callee>#cb@<line>`
+  (`describe#cb`, `it#cb`, `included#cb`). It owns the calls inside it. Before, an rspec file's calls were all owned by
+  the file region: 69,134 calls on discourse/spec/models moved to their blocks, and 9,961 calls that resolved there but
+  had no owner now make edges.
+- A block inside a method is not minted; the method keeps its calls and its edges.
+- A block node carries no flow or df record, because ruby's flow walk does not stop at a block. dfpar is unchanged on
+  rspec, rails and ruby.
+- A top-level statement whose block starts on its first line now counts as a definition under today's region rule
+  (CART-2304, undecided), so it gets no region: 193 regions fewer on rspec.
+- Pinned counts move: rspec nodes 689 → 11,056 and refs 2,272 → 11,249; rails 5,466 → 5,679 and 7,385 → 7,616; ruby
+  3,152 → 3,247 and 1,533 → 1,557. The re-gate is CART-0011. Cache VERSION 399.
+
 ## 2026-11-25 — provenance-audit reports stale decisions (CART-1181)
 
 - A decision is about the text its journal entry wrote. `provenance.stale_decisions` lists every decided entry

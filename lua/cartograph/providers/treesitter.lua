@@ -10343,7 +10343,10 @@ local MATCH_OPTS = { match_limit = 65536 }
         -- `X.y = function(){}` is a definition when X is a module namespace and junk
         -- when X is a function-local object (MEASURED: a local `opt.complete = …` in
         -- jquery answered every bare `complete()` callback call in the corpus).
-        local function handle_fn(defn, namen, aname)
+        --- `noflow` (CART-0008): mint the node and its range, NOT a flow / df record or a dfreg body — an anonymous
+        --- callable the language's flow walk does not STOP at (a ruby block) already has its rows in the enclosing
+        --- record; building them again here would put every row in two records
+        local function handle_fn(defn, namen, aname, noflow)
             if defn and (namen or aname)
                 and not (not aname and spec.toplevel_only
                     and in_function(defn, spec, difmemo))
@@ -10502,7 +10505,7 @@ local MATCH_OPTS = { match_limit = 65536 }
                 -- symbol stub carries none); the declared-return summary (dret) stays,
                 -- it's a cheap signature read the index/summaries want.
                 local _pf = pstart()
-                local fl = not defs_only and (spec.body_field or spec.body_of)
+                local fl = not defs_only and not noflow and (spec.body_field or spec.body_of)
                     and flowmod.build(defn, src, fl_cfg()) or nil
                 padd('flow.build', _pf)
                 local dret, dretclass, dretflow
@@ -10624,7 +10627,7 @@ local MATCH_OPTS = { match_limit = 65536 }
                 -- only under legacy_df (the oracle's independent df); in
                 -- production the stack is used for pw alone, df stays the
                 -- flow.coarse derived above.
-                if not spec.dataflow and spec.body_field then
+                if not spec.dataflow and spec.body_field and not noflow then
                     local b = defn:field(spec.body_field)[1]
                     if b then
                         M._dfreg_put(dfreg, b, { params = params, node = nodes[#nodes] })
@@ -10733,7 +10736,29 @@ local MATCH_OPTS = { match_limit = 65536 }
             if seg then nm = seg end
             handle_fn(defn, nil, nm .. '#ret')
         end
+        -- ★★ A BLOCK ATTACHED TO A CALL (ruby `it "…" do … end`, `xs.each { … }`, CART-0008). It hangs off the call
+        -- ITSELF (the call's `block` field), not inside its argument list, so `anon_block` maps the call's type to the
+        -- field holding the callee name (ruby: `call` -> `method`; `any?` / `map!` keep their suffix).
+        -- ONLY A BLOCK NO METHOD ENCLOSES IS MINTED: one inside a method stays the method's. Minting it would move the
+        -- method's own edges onto a callerless anonymous node — `Foo#bar -> helper` became `each#cb -> helper`, and
+        -- the method's cone lost what its blocks call (measured on js, where `run`'s cone is empty for exactly that
+        -- reason). A top-level block's old owner was the file REGION, already a root, so nothing is lost there and an
+        -- rspec `it` body gets its own owner instead of the whole file's.
+        -- NO FLOW RECORD (`noflow`): ruby's flow walk does not stop at a block (a block closes over the enclosing
+        -- scope, CART-0308), so its rows are already in the region's record; the node carries the range only.
+        local function handle_anon_block(defn, field)
+            if in_function(defn, spec, difmemo) then return end
+            local call = defn:parent()
+            local f = call and call:field(field)[1]
+            local seg = f and node_text(f, src):match('([%w_]+[!?]?)%s*$')
+            handle_fn(defn, nil, (seg or 'fn') .. '#cb', true)
+        end
         local function handle_anon_fn(defn)
+            local ab = spec.anon_block
+            local p0 = defn:parent()
+            if ab and p0 and ab[p0:type()] then
+                return handle_anon_block(defn, ab[p0:type()])
+            end
             local nm = 'fn'
             local args = defn:parent()
             local call = args and args:parent()
