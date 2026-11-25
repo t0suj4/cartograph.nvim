@@ -708,6 +708,7 @@ M.RUN_RULES = {
     ['ambiguous-file'] = { arg = 'file' }, ['unknown-file'] = { arg = 'file' },
     ['stale-ref'] = { arg = 'node' }, ['unknown-node'] = { arg = 'node' }, ['no-address'] = { arg = 'node' },
     ['ref-caveat'] = { arg = 'node' }, ['bad-seed'] = { arg = 'node' },
+    ['stale-file'] = { none = 'the graph\'s span no longer describes the file; only a fresh read of the graph (a host restarted on the root) aligns them' },
     ['no-subject'] = { arg = 'position' },
     ['ambiguous-object'] = { arg = 'object' }, ['not-k8s-object'] = { arg = 'object' },
     ['same-profile'] = { arg = 'profile' }, ['profiles-not-comparable'] = { arg = 'profile' },
@@ -818,7 +819,7 @@ end
 -- exists only as report() lines, it was LEFT OUT rather than scraped — a missing
 -- verb is honest, a scraped one is a latent break. See the file's tail comment
 -- for the list of what was skipped and why.
-local ORDER = { 'graph_info', 'node_find', 'node_at', 'scope_at', 'edges_callers', 'edges_callees',
+local ORDER = { 'graph_info', 'node_find', 'node_at', 'scope_at', 'node_text', 'edges_callers', 'edges_callees',
     'why', 'lint_run',
     'clones_find', 'cone', 'ladder', 'territory', 'census', 'sites', 'mentions', 'externals',
     -- THE VERSION AXIS (CART-0595), listed after the external surface because it
@@ -1460,6 +1461,76 @@ local function subject_node(store, args)
             'point at a line inside a function body; node_at reports what a position actually names')
     end
     return store.node(id)
+end
+
+-- ── verb: node_text (CART-1913) — a definition's SOURCE, whole lines of its span ─────────────────────────────────
+-- FLOW-0038 found gfilter's definition and callers through verbs, then read WHAT it does with sed on the snapshot: no
+-- verb returned a body. The span is the graph's (extraction time) and the bytes are the file's NOW, so a file changed
+-- since the graph read it REFUSES (`stale-file`) rather than slicing new text by an old range. A caller holding a
+-- 5,700-line function asks a window (`from` / `to`, inside the span — never clamped); an unwindowed answer is clipped
+-- at TEXT_LINES lines or TEXT_BYTES bytes, the note naming where to continue.
+M.TEXT_LINES, M.TEXT_BYTES = 400, 65536
+local function v_node_text(store, args)
+    local n, bad, refnote = subject_node(store, args)
+    if not n then return bad end
+    local subject = noderow(store, n.id)
+    local notes = { refnote }
+    if not (n.file and n.range) then
+        return { subject = subject, result = {}, absence = 'frontier', absence_why = { premise = 'no-span',
+            why = 'this node has no file span in the graph (a synthesized or fileless node), so it has no source text to return',
+            evidence = { node = n.id } }, notes = notes }
+    end
+    local sl, el = atr.sl(n.range) + 1, atr.el(n.range) + 1
+    local function win(name, dflt)
+        local v = args[name]
+        if v == nil or v == NUL then return dflt end
+        return math.floor(tonumber(v))
+    end
+    local from, to = win('from', sl), win('to', el)
+    if from < sl or from > el or to < from or to > el then
+        return nil, ('node_text: the window %d..%d is not inside %s\'s span %d..%d (from <= to, both inside the span; omit either for the span\'s edge)')
+            :format(from, to, tostring(n.name), sl, el)
+    end
+    if store.stale(n.file) then
+        return refuse('stale-file',
+            ('%s changed on disk since this graph read it, so its span (%d..%d) would cut the NEW text at the OLD lines — the text returned would not be the definition the graph describes'):format(n.file, sl, el),
+            'restart the host on the root (a fresh read of the graph), then ask again')
+    end
+    local lines = store.content({ file = n.file })
+    if not lines then
+        return { subject = subject, result = {}, absence = 'frontier', absence_why = { premise = 'unreadable',
+            why = ('%s could not be read now, so its text cannot be returned'):format(n.file),
+            evidence = { file = n.file } }, notes = notes }
+    end
+    if store.stale(n.file) == nil then
+        notes[#notes + 1] = { kind = 'unstamped', premise = 'stamps',
+            why = 'this graph keeps no stamp for the file, so whether it changed since it was read is not known: the text is the file as it is now',
+            evidence = { file = n.file } }
+    end
+    local out, bytes, stop, cut = {}, 0, to, false
+    for i = from, to do
+        local t = lines[i] or ''
+        if i - from >= M.TEXT_LINES then stop = i - 1; break end
+        if bytes + #t > M.TEXT_BYTES then
+            if #out > 0 then stop = i - 1; break end
+            -- (the window's FIRST line alone is past the cap — a minified file: cut it at a character boundary, back to
+            -- the start of the character holding the byte after the cap, so the cut never splits one)
+            local k = M.TEXT_BYTES
+            k = k + vim.str_utf_start(t, k + 1)
+            out[1], stop, cut = t:sub(1, k), i, true
+            break
+        end
+        out[#out + 1] = t
+        bytes = bytes + #t + 1
+    end
+    if stop < to or cut then
+        notes[#notes + 1] = { kind = 'clipped', premise = 'limit',
+            why = cut and ('line %d alone is longer than %d bytes: the text ends inside it'):format(stop, M.TEXT_BYTES)
+                or ('lines %d..%d of the window %d..%d (cap: %d lines or %d bytes); ask again with from = %d'):format(from, stop, from, to, M.TEXT_LINES, M.TEXT_BYTES, stop + 1),
+            evidence = { limit_lines = M.TEXT_LINES, limit_bytes = M.TEXT_BYTES, window_end = to, next_from = (not cut) and stop + 1 or NUL, line_cut = cut } }
+    end
+    local row = noderow(store, n.id, { start_line = sl, end_line = el, from = from, to = stop, text = table.concat(out, '\n') })
+    return { subject = subject, result = { row }, notes = notes }
 end
 
 --- BLOCKERS RELEVANT TO "COULD A CALLER BE HIDDEN". lint.alibi computes the
@@ -5689,6 +5760,18 @@ M.VERBS = {
             { name = 'line', type = 'integer', required = true, desc = '1-based line' },
         },
         run = v_scope_at,
+    },
+    node_text = {
+        answers = 'where-is-it',
+        refuses = { 'ambiguous-file', 'no-address', 'no-subject', 'stale-file', 'stale-ref', 'unknown-file', 'unknown-node' },
+        summary = 'a definition\'s SOURCE TEXT: whole lines of its span (start_line..end_line, 1-based) as the file holds them, or a window `from`..`to` inside it; clipped at 400 lines / 64 KiB with a note naming where to continue. A file changed since the graph read it REFUSES `stale-file` (CART-1913)',
+        subject = 'node',
+        tier_basis = 'observation', absences = { 'frontier' },
+        args = vim.list_extend(vim.deepcopy(ADDRESS), {
+            { name = 'from', type = 'integer', desc = 'first line of the window, 1-based, inside the span (default: the span\'s start)' },
+            { name = 'to', type = 'integer', desc = 'last line of the window, inside the span (default: the span\'s end)' },
+        }),
+        run = v_node_text,
     },
     edges_callers = {
         answers = 'who-uses-it',

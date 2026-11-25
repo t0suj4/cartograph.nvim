@@ -2,6 +2,25 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-25 — `node_text`: a definition's source text (agent surface)
+
+- New verb `node_text { node | ref | file+line, from?, to? }`. Before it, verbs could find a definition and its callers
+  but not its body, so flowpath read `flowtype.lua`'s gfilter and the solve loop with sed (FLOW-0038, FLOW-0047).
+- One row: the node row plus `start_line` / `end_line` (its span), `from` / `to` (the lines returned) and `text`, whole
+  lines as the file holds them.
+- `from` / `to` select a window. It must lie inside the span: outside it is a usage error naming the span, never
+  clamped.
+- The answer is clipped at 400 lines or 64 KiB, with a `clipped` note carrying `next_from`. When the window's first
+  line alone is past the byte cap (a minified file), it is cut at a character boundary (`line_cut`).
+- A file changed on disk since the graph read it refuses with the new rule `stale-file`: the old span would cut the new
+  text. A graph with no stamp for the file answers with an `unstamped` note.
+- On this repository: gfilter is 1 line (91 bytes, 15 ms). A line inside `build()` (366..8446) returns 400 lines with
+  `next_from` 766 (40 ms).
+- The other half of CART-1913, an unknown argument answering a bare `null`, does not reproduce. `edges_callers {id}`
+  answers JSON-RPC -32602 naming the argument and listing the accepted ones on three channels: today's server, the
+  reporting snapshot cart-14e5a8c on its own root (through flowpath's `cartq.py`), and Claude Code's MCP client
+  through mcpswap. It was already pinned over the wire.
+
 ## 2026-11-25 — `jit.attach(f, event)` is a host-handler registration (flowtype)
 
 - LuaJIT's `jit.attach(f, event)` hands `f` to the VM, which calls it at its events (trace, record, texit, bc) with

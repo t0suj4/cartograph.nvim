@@ -3628,10 +3628,10 @@ every `tk` write and commit. A ticket filed since the session registered with
 guessed ID fails. Cross-filing (a FLOW ticket from a cartograph session) is
 fine, because what counts is the session, not the project prefix.
 
-<!-- @claim readme-agent-verbs: The agent surface serves 47 verbs. -->
-<!-- check: #require('cartograph.agent').ORDER == 47 -->
+<!-- @claim readme-agent-verbs: The agent surface serves 48 verbs. -->
+<!-- check: #require('cartograph.agent').ORDER == 48 -->
 
-## Agent surface (headless, 47 verbs)
+## Agent surface (headless, 48 verbs)
 
 Everything above is the editor. There is a second, equal surface: cartograph
 answers the same questions **headlessly**, over MCP or one-shot JSON, and applies
