@@ -2,6 +2,20 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-25 — `mentions` can answer per site and for one file (agent surface)
+
+- `mentions` answered per file, because its index is per (file, name). Grep parity had to be judged by hand, and the
+  verb took no file argument (flowpath FLOW-0048).
+- New opt-in argument `sites`: each file gets its occurrences, `{ line, col, kind = def | call | other, resolved }`.
+  - An occurrence is a named leaf of the parse tree spelled as the name: an identifier, a field name, or a string
+    literal's content. A comment is never an occurrence, so a commented-out call is not a site.
+  - The kind comes from the graph: a call record covering the occurrence (with whether it resolved), or a definition
+    starting there; otherwise `other`.
+  - At most 200 per file; `sites_clipped` counts the rest.
+- New argument `file` narrows the answer to one file. A file that does not mention the name is an `absent`
+  (`not-in-file`); a file not in the graph is refused `unknown-file`.
+- The default answer, without `sites`, is unchanged.
+
 ## 2026-11-25 — a partial flow answer names where its escaped object escaped (flowtype)
 
 - A partial verdict used to say only that it rested on an escaped object. On a large tree nearly every reached object

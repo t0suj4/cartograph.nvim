@@ -2580,6 +2580,72 @@ function M.enclosing_fn(store, file, l0, c0)
     return best
 end
 
+-- ★ WHERE IN THE FILE (CART-0686, flowpath FLOW-0048): the index answers per (file, name), so the verb returned files and
+-- grep parity was adjudicated by hand. With `sites`, each file gets its occurrences: every named LEAF of the file's tree
+-- whose text IS the name — an identifier, a field name, a string literal's content (`'__call'`) — whatever the grammar
+-- calls it, and no comment (grep's commented-out calls are not occurrences). The KIND is the graph's, never the text's:
+-- `call` where a call record by that name covers the occurrence (with `resolved`: it reached a definition), `def` where
+-- a definition by that name starts there, else `other`. Lines and columns 1-based, the column in characters.
+-- -> { sites = { { line, col, kind, resolved? } … }, clipped = n | nil } | nil, why
+M.SITES_CAP = 200
+function M.mention_sites(store, file, name)
+    local tsm, callrec = require 'cartograph.providers.treesitter', require 'cartograph.callrec'
+    local lang = tsm.lang_of(file)
+    if not lang then return nil, 'no-grammar' end
+    -- (the file's text: store.content gives the WHOLE file for any node of it; else the graph's own reader)
+    local any = ((store.by_file or {})[file] or {})[1]
+    local lines = any and store.content and store.content(any)
+        or require('cartograph.source').line_reader(store.data)(file)
+    if not lines then return nil, 'unreadable' end
+    local src = table.concat(lines, '\n')
+    local okp, root = pcall(require('cartograph.parsecache').root, require('cartograph.parseview').view(src, lang), lang)
+    if not (okp and root) then return nil, 'unparsed' end
+    local function named_as(nm)
+        return nm == name or (#nm > #name and nm:sub(-#name) == name and nm:sub(-#name - 1, -#name - 1):match('[%.:#>]') ~= nil)
+    end
+    -- (the graph's facts at a position: definitions by their first line, calls by their range)
+    local defl, calls = {}, {}
+    for _, n in ipairs(store.by_file[file] or {}) do
+        if n.name and n.range and n.kind ~= 'module' and n.kind ~= 'region' and named_as(n.name) then defl[atr.sl(n.range)] = true end
+    end
+    for _, c in callrec.each(store.data) do
+        if c.file == file and (callrec.callee(c) == name or named_as(callrec.full(c) or '')) then calls[#calls + 1] = c end
+    end
+    local function call_at(r, col)
+        for _, c in ipairs(calls) do
+            local a = c.at
+            if a and atr.sl(a) <= r and atr.el(a) >= r and (atr.sl(a) < r or atr.sc(a) <= col) and (atr.el(a) > r or atr.ec(a) > col) then return c end
+            if not a and callrec.line(c) == r then return c end
+        end
+    end
+    local out, total = {}, 0
+    local stack = { root }
+    while #stack > 0 do
+        local n = table.remove(stack)
+        local k = n:named_child_count()
+        if k == 0 then
+            if n:named() then
+                local r, c0, b0 = n:start()
+                local _, _, b1 = n:end_()
+                if b1 - b0 == #name and src:sub(b0 + 1, b1) == name then
+                    total = total + 1
+                    if #out < M.SITES_CAP then
+                        local c = call_at(r, c0)
+                        local kind = c and 'call' or (defl[r] and 'def') or 'other'
+                        local line = lines[r + 1] or ''
+                        out[#out + 1] = { line = r + 1, col = vim.fn.strchars(line:sub(1, c0)) + 1, kind = kind,
+                            resolved = c and (callrec.to(c) ~= nil) } -- (nil off a call; false is kept)
+                    end
+                end
+            end
+        else
+            for i = k - 1, 0, -1 do stack[#stack + 1] = n:named_child(i) end
+        end
+    end
+    table.sort(out, function (x, y) if x.line ~= y.line then return x.line < y.line end return x.col < y.col end)
+    return { sites = out, clipped = total > #out and (total - #out) or nil }
+end
+
 local function v_mentions(store, args)
     -- THE REFUSAL COMES FIRST, and mentions.lua is explicit about why: an empty
     -- mentioning() means EITHER "no file mentions this" OR "this graph has no
@@ -2591,12 +2657,30 @@ local function v_mentions(store, args)
         if not f then return unknown_file(store, args.from, why, hits, 'from') end
         from = f
     end
+    local only -- (CART-0686: one file's answer)
+    if args.file and args.file ~= '' then
+        local f, why, hits = resolve_file(store, args.file)
+        if not f then return unknown_file(store, args.file, why, hits, 'file') end
+        only = f
+    end
     local ev = require('cartograph.mentions').evidence(store, args.name, from)
     local rows = {}
     for _, f in ipairs(ev.files) do
-        rows[#rows + 1] = { file = f, resolved = ev.resolved[f] or false }
+        if not only or f == only then rows[#rows + 1] = { file = f, resolved = ev.resolved[f] or false } end
     end
     table.sort(rows, function (x, y) return x.file < y.file end)
+    if only and #rows == 0 and #ev.files > 0 then
+        return { result = {}, absence = 'absent', absence_why = { premise = 'not-in-file',
+            why = ('%s does not mention %q; %d other file(s) do'):format(only, tostring(args.name), #ev.files),
+            evidence = { file = only, mentioning_files = #ev.files } } }
+    end
+    -- (and WHERE in each file, opt-in: the default answer keeps its size, CART-0686)
+    if args.sites and #rows > 0 then
+        for _, r in ipairs(rows) do
+            local st, why = M.mention_sites(store, r.file, args.name)
+            if st then r.sites = st.sites; if st.clipped then r.sites_clipped = st.clipped end else r.sites = NUL; r.sites_why = why end
+        end
+    end
     local defs = {}
     for _, d in ipairs(ev.defs) do
         defs[#defs + 1] = { id = d.id, kind = nn(d.kind), file = nn(d.file) }
@@ -2604,7 +2688,9 @@ local function v_mentions(store, args)
     local notes = {}
     -- THE CONTRACT, IN THE OUTPUT and not only in the module's header.
     notes[#notes + 1] = { kind = 'a-mention-is-not-a-reference', premise = 'altitude',
-        why = 'a mention is an IDENTIFIER OCCURRENCE in a file. Nothing here claims the name refers to the same thing in two files, and files are reported rather than sites because the index is per (file, name) by construction — a per-line answer is not available at this altitude and is not invented.',
+        why = args.sites
+            and 'a mention is an IDENTIFIER OCCURRENCE in a file. Nothing here claims the name refers to the same thing in two files. The index is per (file, name); the SITES are each file\'s parse-tree leaves spelled as the name (identifiers, field names, string contents — no comment), and their kind is the graph\'s: a call record or a definition there, else other'
+            or 'a mention is an IDENTIFIER OCCURRENCE in a file. Nothing here claims the name refers to the same thing in two files, and files are reported rather than sites because the index is per (file, name) by construction — ask with `sites` for each file\'s occurrences (line, kind).',
         evidence = { indexed_files = ev.indexed } }
     if from then
         notes[#notes + 1] = { kind = 'scope-confined', premise = 'resolution-scope',
@@ -5632,6 +5718,8 @@ M.VERBS = {
         args = {
             { name = 'name', type = 'string', required = true, desc = 'the identifier to look for', aliases = { 'query' } }, -- (node_find's spelling, CART-1936)
             { name = 'from', type = 'string', desc = 'the asking file — confines the answer to its resolution scope, which is what a resolver would consider' },
+            { name = 'file', type = 'string', desc = 'answer for this one file only (CART-0686)' },
+            { name = 'sites', type = 'boolean', desc = 'also give each file\'s occurrences: { line, col, kind = def | call | other, resolved } — the kind from the graph, every named leaf of the parse tree spelled as the name (identifiers, field names, string literal contents; no comment); off by default, so the answer keeps its size (CART-0686)' },
         },
         run = v_mentions,
     },
