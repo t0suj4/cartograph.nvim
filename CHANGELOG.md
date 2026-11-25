@@ -2,6 +2,27 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-25 — Factorio registrations are recorded and territory roots their handlers (CART-1935)
+
+- Territory listed about 130 apparent roots on bravest-new-world. Measured, the registration relation did not record
+  most of BNW's Factorio registrations either.
+  - The active profile's idioms (its templates) registered a handler only when the call's key was a literal, and every
+    hook was keyed (`t.key or 1`).
+  - So `script.on_event(defines.events.X, h)` and the keyless `on_init(h)` / `on_load(h)` were dropped: 1 of about 30
+    `on_event` calls registered.
+- A profile idiom now registers every function-valued argument, with no key required (`xlang.profile_handlers`): an
+  inline closure, a named or dotted function by its unique full name, and a table's functions (a local or an inline
+  constructor, `remote.add_interface`'s).
+- Each such edge carries `idiom` (the template's verb), with the call as its site when there is no key. A refresh that
+  deletes the registration retracts it.
+- `territory` roots a registered handler beside its language's own basis. A registration says the platform calls a
+  function, not that nothing else is an entry: load-time code, build scripts and migrations are never registered.
+  Rows carry `registered = <idiom>`, and a `registered-entries` note counts them.
+- bravest-new-world: 135 roots, 57 registered and 78 apparent (before: 131, all apparent). Joined against all 35
+  registration calls: every handler-bearing call registers, and the 7 that don't are 3 `nil` unregistrations, 2
+  `self.*` handlers and 2 handlers with no function node.
+- Only the Factorio profiles declare templates. The self tree's roots are unchanged (14,547). Cache v398.
+
 ## 2026-11-25 — `txn_plan_replace` replaces a statement or a line range inside a definition (agent surface, CART-1932)
 
 - `txn_plan_replace` swapped a whole definition, so a 4-line change resubmitted a ~35-line body (the BNW port bot).

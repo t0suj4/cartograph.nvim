@@ -1706,7 +1706,13 @@ function M.territory()
         return l or nil
     end
     local TR = require 'cartograph.territory'
-    local roots, basis = TR.roots(M.data.nodes, M.usedby, lang_of)
+    -- (the handlers a platform idiom registers — the profile templates' edges, xlang's `idiom`: CART-1935)
+    local registered
+    for _, e in ipairs(M.data.edges or {}) do
+        if e.idiom then registered = registered or {}; registered[e.to] = registered[e.to] or e.idiom end
+    end
+    local roots, basis = TR.roots(M.data.nodes, M.usedby, lang_of, registered)
+    M._registered = registered
     local t = TR.compute(roots, M.uses, M.usedby)
     t.basis = basis
     t.declared = false

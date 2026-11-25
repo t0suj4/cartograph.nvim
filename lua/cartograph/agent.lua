@@ -2624,7 +2624,8 @@ local function v_territory(store, args)
     local rows = {}
     for _, o in ipairs(order) do
         if #rows >= limit then break end
-        local r = noderow(store, o.id, { class = 'entry', nodes = o.nodes })
+        local r = noderow(store, o.id, { class = 'entry', nodes = o.nodes,
+            registered = store._registered and store._registered[o.id] or nil }) -- (the platform idiom that registers it, CART-1935)
         if r then rows[#rows + 1] = r end
     end
     local notes = {}
@@ -2639,10 +2640,12 @@ local function v_territory(store, args)
     -- partition of the resolver's failures, not of the architecture.
     -- ★ PER LANGUAGE (CART-1141): a language with a declared entry is rooted in it, the others in their apparent
     -- sources — so one fixture's `main` no longer decides for every Lua script.
-    local langs, nd, na = {}, 0, 0
+    local langs, nd, na, nr = {}, 0, 0, 0
     for l, b in pairs(t.basis or {}) do
         langs[#langs + 1] = ('%s %s %d'):format(l, b.declared and 'declared' or 'apparent', b.n)
+            .. (b.registered and (' (%d registered)'):format(b.registered) or '')
         if b.declared then nd = nd + b.n else na = na + b.n end
+        nr = nr + (b.registered or 0)
     end
     table.sort(langs)
     local premise = (nd > 0 and na > 0) and 'mixed' or (nd > 0 and 'declared') or 'apparent'
@@ -2650,9 +2653,21 @@ local function v_territory(store, args)
         why = premise == 'declared'
             and ('%d entry point(s) are DECLARED on the graph, so this partition is rooted in stated intent'):format(t.k)
             or premise == 'apparent'
-            and ('no entry point is declared, so the roots are APPARENT — every function, method or top-level region with no caller in this graph (%d of them). A refused or unresolved call leaves its target callerless, so an unresolved graph produces spurious roots and the partition is only as good as the resolution.'):format(t.k)
+            and ('no entry point is declared, so the roots are APPARENT — every function, method or top-level region with no caller in this graph (%d of them)%s. A refused or unresolved call leaves its target callerless, so an unresolved graph produces spurious roots and the partition is only as good as the resolution.'):format(t.k - nr,
+                nr > 0 and (', beside %d handler(s) the platform REGISTERS (registered-entries)'):format(nr) or '')
             or ('roots chosen PER LANGUAGE: %d DECLARED entry point(s) where a language states them, %d APPARENT ones (no caller) where it does not — %s. The apparent part is only as good as the resolution.'):format(nd, na, table.concat(langs, ', ')),
         evidence = { entries = t.k, declared = t.declared, by_language = langs } }
+    -- ★ REGISTERED ENTRIES (CART-1935): a handler a platform idiom registers — the active profile's templates,
+    -- `script.on_event(id, handler)` — is a root because the platform calls it, beside whatever the language's own basis
+    -- chose. Said apart: these are explained, the rest of an apparent basis is not
+    if nr > 0 then
+        local by = {}
+        for _, idiom in pairs(store._registered or {}) do by[idiom] = (by[idiom] or 0) + 1 end
+        notes[#notes + 1] = { kind = 'registered-entries', premise = 'platform-registration',
+            why = ('%d of the %d entry point(s) are REGISTERED with the platform by the active profile\'s idioms (their rows carry `registered`): the platform calls them, so they are explained roots; the remaining %d are %s'):format(nr, t.k, t.k - nr,
+                nd > 0 and 'declared or apparent' or 'APPARENT — no caller and no registration'),
+            evidence = { registered = nr, by_idiom = by } }
+    end
     notes[#notes + 1] = { kind = 'shared-ground', premise = 'partition',
         why = ('%d node(s) are commons (reached by several entries), %d are core (reached by every entry), and %d are BORDERS — where a feature\'s path first meets more-shared ground, i.e. the natural API of a shared subsystem'):format(s.commons, s.core, s.borders),
         evidence = { commons = s.commons, core = s.core, borders = s.borders,

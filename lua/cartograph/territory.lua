@@ -63,7 +63,11 @@ end
 --- fallback off for every Lua script, and the partition covered 19 of 20,802 nodes.
 --- nodes = list; usedby = id -> callers; lang_of(file) -> lang | nil.
 --- -> roots (node order), basis = { [lang] = { declared = bool, n = count } }
-function M.roots(nodes, usedby, lang_of)
+--- `registered` (optional, id -> idiom): functions a PLATFORM idiom registers — `script.on_event(id, handler)`, the
+--- active profile's templates (xlang, CART-1935). Each is a root IN ADDITION to the language's own choice: a
+--- registration says the platform calls it, never that nothing else is an entry (load-time code, a build script, a
+--- migration are never registered), so it does not switch a language to declared. basis[lang].registered counts them.
+function M.roots(nodes, usedby, lang_of, registered)
     local declared_in, chosen = {}, {}
     local function lang(n) return (n.file and lang_of(n.file)) or '?' end
     for _, n in ipairs(nodes) do
@@ -77,11 +81,13 @@ function M.roots(nodes, usedby, lang_of)
             local take
             if declared_in[l] then take = k ~= 'region' and n.entry
             else take = not (usedby[n.id] and #usedby[n.id] > 0) end
-            if take and not chosen[n.id] then
+            local reg = registered and k ~= 'region' and registered[n.id]
+            if (take or reg) and not chosen[n.id] then
                 chosen[n.id] = true
                 roots[#roots + 1] = n.id
                 local b = basis[l] or { declared = declared_in[l] == true, n = 0 }
                 b.n = b.n + 1
+                if reg then b.registered = (b.registered or 0) + 1 end
                 basis[l] = b
             end
         end

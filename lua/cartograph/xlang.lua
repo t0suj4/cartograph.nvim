@@ -447,6 +447,50 @@ end
 
 --- The bindings actually in force for a graph: config (or defaults) plus
 --- discovered registries (config.discover), deduped by export verb.
+--- ★ EVERY HANDLER A PROFILE IDIOM REGISTERS (CART-1935): `script.on_event(id, handler)`, `on_init(handler)`,
+--- `remote.add_interface(name, { f = function … end, g = h })` — every FUNCTION-VALUED argument, whatever position: an
+--- inline closure (the callback upgrade's `a.to`), a named / local / dotted function by its unique full name, and a
+--- TABLE — a local whose value is a constructor, or a constructor written in place — by the functions defined inside it.
+--- The template names the idiom and its key, not which argument is the callable, and the platform's own API is
+--- what calls every function it is handed. -> list of node ids
+local function atr_in(outer, inner) -- (inner lies within outer: positions compared as (line, column))
+    local A = require 'cartograph.at'
+    local function le(l1, c1, l2, c2) return l1 < l2 or (l1 == l2 and c1 <= c2) end
+    return le(A.sl(outer), A.sc(outer), A.sl(inner), A.sc(inner)) and le(A.el(inner), A.ec(inner), A.el(outer), A.ec(outer))
+end
+function M.profile_handlers(data, c, exact, byfile)
+    local out, seen = {}, {}
+    local function add(id) if id and not seen[id] then seen[id] = true; out[#out + 1] = id end end
+    local file = callrec.file(c)
+    local function inside(f, r) -- (every function / method defined inside range r of file f)
+        for _, n in ipairs(byfile(f)) do
+            if (n.kind == 'function' or n.kind == 'method') and n.range and atr_in(r, n.range) then add(n.id) end
+        end
+    end
+    local off = callrec.method(c) and 2 or 1
+    for j = off, argv.n(c) do
+        local a = argv.at(c, j)
+        if a.k == 'func' and a.to then add(a.to)
+        elseif (a.k == 'local' or a.k == 'callable' or a.k == 'field') and a.name and exact[a.name] and #exact[a.name] == 1 then
+            local nd = exact[a.name][1]
+            if nd.kind == 'function' or nd.kind == 'method' then add(nd.id)
+            elseif nd.range and nd.file then inside(nd.file, nd.range) end -- (a table bound to a name: its functions)
+        elseif a.k == 'local' and a.name and file then
+            -- (a LOCAL table the definition index does not hold — `local config_interface = { … }`: the one variable of
+            -- that name in the call's own file, by the functions defined inside its value)
+            local v
+            for _, n in ipairs(byfile(file)) do
+                if n.kind == 'var' and n.name == a.name and n.range then if v then v = false; break end; v = n end
+            end
+            if v then inside(file, v.range) end
+        elseif a.k == 'ctor' and file then
+            local r = argv.range and argv.range(c, j)
+            if r then inside(file, r) end
+        end
+    end
+    return out
+end
+
 --- The ACTIVE PROFILE's registry idioms, as export-only bindings (CART-0226).
 ---
 --- User design: "I think the profiles should supply certain templates to turn
@@ -573,6 +617,7 @@ function M.link(data, bindings, opts)
         end
         if not disc then e.inferred = nil end -- the key match outranks a name hypothesis
         if at and fresh_site(e, at) then e.at[#e.at + 1] = at end
+        return e
     end
     -- ★ A PIN'S EDGE IS DECLARED, NOT KEY-MATCHED (CART-0610). The pin loop below used addref, so a target A PERSON
     -- TYPED became `xlang = true` — the 3rd rung, above typed and stdlib — and ladder.lua's proven set (xlang or proven)
@@ -603,6 +648,7 @@ function M.link(data, bindings, opts)
             data.edges[#data.edges + 1] = e
         end
         if at and fresh_site(e, at) then e.at[#e.at + 1] = at end
+        return e
     end
     -- the site a key anchors at: inside the argument it came from (M.key_ranger, CART-2273)
     local key_range = M.key_ranger(data)
@@ -685,6 +731,14 @@ function M.link(data, bindings, opts)
         if not vidx then vidx = verb_index(data) end
         return vidx
     end
+    local nbyfile -- (file -> its nodes, for a registered table's functions: CART-1935)
+    local function byfile(f)
+        if not nbyfile then
+            nbyfile = {}
+            for _, n in ipairs(data.nodes) do if n.file then local l = nbyfile[n.file]; if not l then l = {}; nbyfile[n.file] = l end; l[#l + 1] = n end end
+        end
+        return nbyfile[f] or {}
+    end
     for _, b in ipairs(bindings) do
         coop.tick()
         local disc = b.discovered or nil -- (greenspun.registries stamps its proposals; CART-0725)
@@ -742,8 +796,19 @@ function M.link(data, bindings, opts)
                 -- one dropped the whole class before it reached find_handler.
                 local key = b.export.name and logical_arg(c, b.export.name, b.export.ident) or nil
                 if key == '' then key = nil end
-                if key or not b.export.name then
-                    local h = find_handler(c, lines_of, exact, b.export, tails, disc)
+                -- ★ A PROFILE IDIOM REGISTERS WITHOUT A KEY (CART-1935): `script.on_event(defines.events.X, h)` keys by a
+                -- value no literal holds, and `on_init(h)` has none — `t.key or 1` made every hook keyed — so all but
+                -- the literal-keyed calls were dropped (1 of ~30 on_event on bravest-new-world). Its handlers are every
+                -- function-valued argument (M.profile_handlers), and each edge says which idiom made it (`idiom`)
+                local hs
+                if b.template then hs = M.profile_handlers(data, c, exact, byfile)
+                elseif key or not b.export.name then
+                    local h1 = find_handler(c, lines_of, exact, b.export, tails, disc)
+                    hs = { h1 }
+                    if not h1 then stats.unresolved = stats.unresolved + 1 end
+                else hs = {} end
+                if b.template and #hs == 0 then stats.unresolved = stats.unresolved + 1 end
+                for _, h in ipairs(hs) do
                     if h then
                         if key then
                             exports[key] = exports[key] or {}
@@ -752,8 +817,13 @@ function M.link(data, bindings, opts)
                         stats.exports = stats.exports + 1
                         -- the registration itself references the handler
                         local from = callrec.fn(c)
+                        local idiom = b.template and (b.export.verb) or nil
+                        -- (the SITE: the key's range, else — a keyless idiom registration — the call's own, so every
+                        -- idiom edge says where it was registered)
+                        local site = key and key_range(c, key, logical_index(c, b.export.name)) or (idiom and c.at) or nil
                         if from then
-                            addref(from, h, key and key_range(c, key, logical_index(c, b.export.name)) or nil, disc)
+                            local e = addref(from, h, site, disc)
+                            if idiom then e.idiom = idiom end
                         else
                             -- ★ A TOP-LEVEL REGISTRATION IS THE MODULE'S. Most of
                             -- them are: a factorio mod's control.lua registers its
@@ -764,11 +834,10 @@ function M.link(data, bindings, opts)
                             -- readable both ways — and it is what the callback
                             -- mirror in the resolver already emits when a call has
                             -- no enclosing function.
-                            addreg(callrec.file(c), h, key and key_range(c, key, logical_index(c, b.export.name)) or nil, disc)
+                            local e = addreg(callrec.file(c), h, site, disc)
+                            if idiom and e then e.idiom = idiom end
                         end
                         stats.registered = (stats.registered or 0) + 1
-                    else
-                        stats.unresolved = stats.unresolved + 1
                     end
                 end
             end
