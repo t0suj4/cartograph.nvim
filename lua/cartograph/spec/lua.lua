@@ -1732,6 +1732,26 @@ return {
     write_gate = { variable_list = true, dot_index_expression = true,
         bracket_index_expression = true },
     is_write = lua_is_write,
+    -- A CONSTRUCTOR KEY RE-SPELLED IN ANOTHER FORM (CART-0768): lua writes a key bare (`start = …`, an identifier that is
+    -- no keyword) or bracketed (`['end'] = …`, any value). `v` is the key's literal as the IR holds it — a bracketed
+    -- string AS WRITTEN (quotes, escapes, long brackets), a bare name. -> the text for the donor's key span | nil. A
+    -- bare span takes a bracketed key whole — the payload's own literal, escapes and all, inside brackets (`['\\']`),
+    -- unwrapped only to a plain identifier; a bracketed span is its string, so a bare name is quoted there. Nothing is
+    -- decoded, so nothing can be decoded wrong
+    key_spell = function (v, from, to)
+        local KW = { ['and'] = 1, ['break'] = 1, ['do'] = 1, ['else'] = 1, ['elseif'] = 1, ['end'] = 1, ['false'] = 1,
+            ['for'] = 1, ['function'] = 1, ['goto'] = 1, ['if'] = 1, ['in'] = 1, ['local'] = 1, ['nil'] = 1, ['not'] = 1,
+            ['or'] = 1, ['repeat'] = 1, ['return'] = 1, ['then'] = 1, ['true'] = 1, ['until'] = 1, ['while'] = 1 }
+        if to == 'bare' and from == 'bracketed' then
+            local q, inner = v:match('^([\'"])(.*)%1$')
+            if q and inner:match('^[%a_][%w_]*$') and not KW[inner] then return inner end
+            if v:match('^[\'"]') then return '[' .. v .. ']' end
+            if v:match('^%[=*%[') then return '[ ' .. v .. ' ]' end -- (a long string: `[[[` would open another)
+        elseif to == 'bracketed' and from == 'bare' and v:match('^[%a_][%w_]*$') then
+            return ('%q'):format(v)
+        end
+        return nil
+    end,
     -- (a name in a `local a, b` declaration WITHOUT a value: a binder, no mention — CART-2136)
     decl_binder = function (c, n)
         if n:type() ~= 'variable_list' or c:type() ~= 'identifier' then return false end

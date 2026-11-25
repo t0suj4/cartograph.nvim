@@ -8,13 +8,17 @@
 --
 -- CLOSED SCHEMA (the uniform-honesty invariant applied to expressions — any
 -- construct the harvest doesn't model becomes `?`, never a lie):
---   { k='lit',   ty='num'|'str'|'bool'|'nil', v=<value>, base=16|8|2? }
+--   { k='lit',   ty='num'|'str'|'bool'|'nil', v=<value>, base=16|8|2?, form=…? }
 --       `base` = the RADIX THE SOURCE IS WRITTEN IN, absent for decimal. A fact
 --       about the SPELLING, recorded here for the same reason as `selid` below:
 --       this is the only point where the node's text and type are both in hand.
 --       `0x10` and `16` are the same VALUE and not the same SOURCE, and a
 --       consumer that computes a new value and emits it (characterize's `v+1`)
 --       has no other way to write it back in the base the author chose.
+--       `form` = how a constructor's KEY is WRITTEN (CART-0768): 'bare' (an identifier, `{ x = 1 }`, `{ x: 1 }`),
+--       'quoted' (a string literal, `{ "x": 1 }`, `['x' => 1]`) or 'bracketed' (lua's `{ ['end'] = 1 }`). The same
+--       kind of fact as `base`: `start` and `['end']` are one shape (the algebra's terms read ty and v only), and a
+--       render that moves a key from one spelling to the other needs to know which one its donor has
 --   { k='name',  n='x' }
 --   { k='field', b=<expr>, n='sel', method=<bool>, selid=<bool> }  -- a.b / a:b
 --       `selid` = does du count this SELECTOR as an identifier leaf in this language?
@@ -1279,11 +1283,13 @@ function build_core(node, src, lang)
             -- hole's span, and a KEYED table — SOLE_WRAP, LIT, RADIX_BY_NODE,
             -- every spec slot — produced holes with no span at all (CART-0766).
             local ksr, ksc, ker, kec = kn:range()
-            key = { k = 'lit', ty = 'str', v = txt(kn, src),
+            key = { k = 'lit', ty = 'str', v = txt(kn, src), form = 'bare',
                 at = { start = { line = ksr, char = ksc },
                     ['end'] = { line = ker, char = kec } } }
         else
             key = build(kn, src, lang)
+            -- (a string key: written in brackets, or as a quoted literal — CART-0768)
+            if key and key.k == 'lit' and key.ty == 'str' then key.form = bracketed and 'bracketed' or 'quoted' end
         end
         local val = vn and build(vn, src, lang) or nil
         return { k = 'pair', key = key, val = val,

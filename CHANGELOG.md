@@ -2,6 +2,24 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-25 — a rendered member re-spells a key in its donor's form instead of being refused (clones)
+
+- The expression IR recorded a constructor key's value but not how it was written. `{ start = …, ['end'] = … }`
+  shared one shape, and rendering `['end']` into `start`'s span produced `'end' = …`, which the verify then refused.
+- Key literals now carry `form`: `bare`, `quoted` or `bracketed`. Like a number's `base`, it is a fact about spelling
+  and no part of the shape.
+- `clones.subs_of(tmpl, m, payload_src, donor_src, { lang })` re-spells a key whose form differs from the donor's,
+  using the language's `key_spell`:
+  - Lua: a bare span takes the bracketed literal as written (`['end']`, `['\\']`, `[ [[a b]] ]`); a plain name is
+    unwrapped (`['b']` becomes `b`); a bracketed span takes a bare name quoted.
+  - JavaScript: a quoted key that is a plain name is unwrapped, a bare name is quoted.
+  - Nothing is decoded. Where the hook declines, or no language is given, the payload's text stands and the verify
+    decides, as before.
+- Measured on this repository's Lua (17,703 member renders): refusals 480 → 16 (2.7% → 0.1%). The 16 left are
+  multi-line and operator holes, refused by design.
+- jquery's objects and grocy's arrays had 0 refusals before and after on this population. The ticket's 23.5% / 19.2%
+  were measured another way (CART-0766) and are not reproduced here.
+
 ## 2026-11-25 — `scope_at`: the locals in scope at a file:line (agent surface)
 
 - New verb `scope_at { file, line }`. `node_at` addresses definitions, so a line inside a 5,700-line function answered

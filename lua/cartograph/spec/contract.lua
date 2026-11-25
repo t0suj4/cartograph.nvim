@@ -105,6 +105,8 @@ M.SLOTS = {
     exact_only_key = 'SCOPE&KEY',  -- receiver-evidence keys: exact-or-nothing
     exported_def = 'SCOPE&KEY',    -- visibility (pub/export) detection
     flocal = 'SCOPE&KEY',          -- C/C++: file-local by linkage (static, a source-file macro), CART-1081
+    key_spell = 'SCOPE&KEY',       -- a constructor KEY's value re-spelled in another key FORM (bare / quoted / bracketed):
+                                   -- (v, from_form, to_form) -> text | nil, for a render into a donor (CART-0768)
     local_def = 'SCOPE&KEY',       -- js/ts: a def whose binding is provably FUNCTION-LOCAL: node.fnlocal (confined)
                                    -- when the mention walk sees its value never escape (CART-2311)
     var_local = 'SCOPE&KEY',       -- a module VAR invisible outside its file (lua `local`): never the cross-file

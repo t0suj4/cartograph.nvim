@@ -370,6 +370,21 @@ return {
         end
         return false
     end,
+    -- A CONSTRUCTOR KEY RE-SPELLED IN ANOTHER FORM (CART-0768): an object key is bare (`errorThrown: …`, an identifier
+    -- name — a reserved word is one too) or quoted (`"errorThrown": …`, `'control down': …`, any value). `v` is the key
+    -- as the IR holds it — a quoted one AS WRITTEN. -> the text for the donor's key span | nil. A quoted key is valid
+    -- in a bare span as written (nil: the payload's own text stands), unwrapped only to a plain identifier; a bare name
+    -- is quoted for a quoted span (JSON's
+    -- encoding of it is a JS string literal). Nothing is decoded
+    key_spell = function (v, from, to)
+        if to == 'bare' and from == 'quoted' then
+            local q, inner = v:match('^([\'"])(.*)%1$')
+            if q and inner:match('^[%a_$][%w_$]*$') then return inner end -- (else: the quoted key as written is valid there)
+        elseif to == 'quoted' and from == 'bare' and v:match('^[%a_$][%w_$]*$') then
+            return vim.json.encode(v)
+        end
+        return nil
+    end,
     -- the CART-0230 escape rule for the mention walk (CART-0236's form): an identifier is a VALUE mention unless it is
     -- the callee of a call or this table vetoes its position. `true` = no identifier under this parent is a value,
     -- N = named child N is the non-value part. Only the binding's own name is vetoed; a shorthand `{ at }`, an

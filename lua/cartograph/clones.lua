@@ -3355,7 +3355,7 @@ function M.match(tmpl, payload, opts)
 
     local distance = #mismatches + #structs
     if distance == 0 then
-        return { ok = true, bindings = bindings, distance = 0,
+        return { ok = true, bindings = bindings, distance = 0, payload = payload, -- (the payload IR: subs_of reads its key forms, CART-0768)
             -- ★ n == 1 MATCHES ON ZERO HOLES BY CONSTRUCTION — `varying` is
             -- empty, so anything that differs is a mismatch. That is the right
             -- strictness, but the caller must be able to tell "fits a shape
@@ -3479,6 +3479,20 @@ local function as_lines(src)
 end
 
 -- the source text a span covers, or nil if the lines do not reach it
+-- (the `lit` of a term whose span is `a`, or nil — a key hole's own literal)
+local function lit_at(e, a)
+    local want = span_key(a)
+    if not (e and want) then return nil end
+    local stack = { e }
+    while #stack > 0 do
+        local x = table.remove(stack)
+        if type(x) == 'table' then
+            if x.k == 'lit' and x.at and span_key(x.at) == want then return x end
+            for _, c in ipairs(expr.children(x) or {}) do stack[#stack + 1] = c end
+        end
+    end
+end
+
 local function slice(lines, a)
     if not a then return nil end
     local sl, sc, el, ec = at.sl(a), at.sc(a), at.el(a), at.ec(a)
@@ -3528,12 +3542,19 @@ end
 --- where a payload happens to agree with the donor the hole still has to be
 --- filled, with the donor's own text. Rendering without that refused 37 of 1184
 --- otherwise-valid instantiations, and the refusal read as a bug in the caller.
+---
+--- ★ A KEY KEEPS ITS VALUE, NOT ITS SPELLING (CART-0768): the payload's `['end']` substituted into a donor's bare-key
+--- span was `'end' = …` — the brackets belong to neither span, and the verify refused it. Where the donor's key and
+--- the payload's are written in different FORMS (expr's `form`: bare / quoted / bracketed), the key is re-spelled in
+--- the donor's form by the language's own printer (spec.key_spell), which may widen it — `start`'s bare span takes
+--- `['end']` — or returns nil (a form it does not know), and then the slice stands and the verify judges it as before.
 ---@param tmpl table     an `M.element_template` result
 ---@param m table        an `M.match` result with `ok == true`
 ---@param payload_src string|table the payload's source (string or lines)
 ---@param donor_src string|table   the donor's source (string or lines)
+---@param opts table|nil { lang = the language of both } — else the donor's file decides (CART-0768)
 ---@return table|nil subs, string|nil why
-function M.subs_of(tmpl, m, payload_src, donor_src)
+function M.subs_of(tmpl, m, payload_src, donor_src, opts)
     if type(tmpl) ~= 'table' or not tmpl.varying then return nil, 'no template' end
     if type(m) ~= 'table' or not m.ok then return nil, 'the match did not succeed' end
     local plines, dlines = as_lines(payload_src), as_lines(donor_src)
@@ -3551,10 +3572,19 @@ function M.subs_of(tmpl, m, payload_src, donor_src)
         end
         bykey[span_key(b.at)] = b
     end
+    local lang = opts and opts.lang or (tmpl.donor and tmpl.donor.file and expr.lang_of(tmpl.donor.file))
+    local tsm = lang and require('cartograph.providers.treesitter')
+    local spell = tsm and tsm.spec[lang] and tsm.spec[lang].key_spell
     local subs = {}
     for key, v in pairs(tmpl.varying) do
         local b = bykey[key]
         local text = b and slice(plines, b.at_payload) or slice(dlines, v.at)
+        if b and spell then
+            local dl, pl = lit_at(tmpl.donor, v.at), lit_at(m.payload, b.at_payload)
+            if dl and pl and dl.form and pl.form and dl.form ~= pl.form then
+                text = spell(tostring(pl.v), pl.form, dl.form) or text
+            end
+        end
         if text == nil then
             return nil, 'a source does not reach one of its own spans (' .. key .. ')'
         end

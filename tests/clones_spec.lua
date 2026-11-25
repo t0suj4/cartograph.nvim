@@ -1663,6 +1663,59 @@ test('clones: a render that reparses to a DIFFERENT shape is refused', function 
     ok(why:find('reparse') or why:find('DIFFERENT shape'), why)
 end)
 
+-- ★ AND WITH THE LANGUAGE, THE KEY IS RE-SPELLED IN THE DONOR'S FORM (CART-0768). The IR records how a key is written
+-- (`form`: bare / quoted / bracketed — a fact about spelling, like a number's `base`, and no part of the shape), and
+-- `subs_of` hands a key whose form differs from the donor's to the language's printer: a bare span takes the payload's
+-- bracketed literal whole, a bracketed span takes a bare name quoted. On our own tree that took the render refusals
+-- 480 -> 16 (the 16 left are multi-line and operator holes, refused by design).
+test('clones: a key is re-spelled in the donor\'s form — brackets added, or a name quoted (CART-0768)', function ()
+    if not ready() then return skip 'no lua parser' end
+    local function render(src, which)
+        local c = container_of(src)
+        local t = clones.element_template(c)
+        local m = clones.match(t, c.kids[which], { lang = 'lua' })
+        assert(m.ok, 'matches')
+        local subs = assert(clones.subs_of(t, m, src, src, { lang = 'lua' }))
+        return clones.render(t, subs, src, VERIFY)
+    end
+    eq("['end'] = { line = 9 }", render("local T = { start = { line = 0 }, ['end'] = { line = 9 } }", 2),
+        'a bracketed key into a bare donor: the brackets come with it')
+    eq('["start"] = 2', render("local T = { ['end'] = 1, start = 2 }", 2), 'a bare name into a bracketed donor: quoted')
+    eq("['\\\\'] = 2", render("local T = { a = 1, ['\\\\'] = 2 }", 2), 'an escaped key keeps its own literal')
+    eq('b = 2', render("local T = { a = 1, b = 2 }", 2), 'the same form: the payload\'s text, untouched')
+    eq('b = 2', render("local T = { a = 1, ['b'] = 2 }", 2), 'a bracketed plain name into a bare donor: unwrapped')
+    eq('[ [[b c]] ] = 2', render("local T = { a = 1, [ [[b c]] ] = 2 }", 2), 'a long string: spaced, so `[[[` opens nothing')
+end)
+
+test('clones: the IR records each key\'s FORM, and the form is no part of the shape (CART-0768)', function ()
+    if not ready() then return skip 'no lua parser' end
+    local c = container_of("local T = { a = 1, ['b'] = 2, [\"c\"] = 3 }")
+    eq({ 'bare', 'bracketed', 'bracketed' }, vim.tbl_map(function (p) return p.key.form end, c.kids))
+    eq(true, clones.element_template(c).alignable, 'one shape whatever the spelling')
+    if parser_available('javascript') then
+        local src = 'x = { a: 1, "b c": 2, "d": 3 }'
+        local root = vim.treesitter.get_string_parser(src, 'javascript'):parse()[1]:root()
+        local function find(n) if n:type() == 'object' then return n end
+            for k in n:iter_children() do if k:named() then local r = find(k); if r then return r end end end end
+        local o = expr.build(find(root), src, 'javascript')
+        eq({ 'bare', 'quoted', 'quoted' }, vim.tbl_map(function (p) return p.key.form end, o.kids))
+        local t = clones.element_template(o)
+        local m = clones.match(t, o.kids[3], { lang = 'javascript' })
+        local subs = assert(clones.subs_of(t, m, src, src, { lang = 'javascript' }))
+        eq('d: 3', clones.render(t, subs, src, { unverified = true }), 'a quoted plain name into a bare donor: unwrapped')
+        local m2 = clones.match(t, o.kids[2], { lang = 'javascript' })
+        local subs2 = assert(clones.subs_of(t, m2, src, src, { lang = 'javascript' }))
+        eq('"b c": 2', clones.render(t, subs2, src, { unverified = true }), 'a key that is no name stays quoted')
+        local src3 = 'x = { "a": 1, b: 2 }'
+        local r3 = vim.treesitter.get_string_parser(src3, 'javascript'):parse()[1]:root()
+        local o3 = expr.build(find(r3), src3, 'javascript')
+        local t3 = clones.element_template(o3)
+        local m3 = clones.match(t3, o3.kids[2], { lang = 'javascript' })
+        local subs3 = assert(clones.subs_of(t3, m3, src3, src3, { lang = 'javascript' }))
+        eq('"b": 2', clones.render(t3, subs3, src3, { unverified = true }), 'a bare name into a quoted donor: quoted')
+    end
+end)
+
 test('clones: render refuses without a verifier, rather than trusting the caller', function ()
     if not ready() then return skip 'no lua parser' end
     local src = "local T = { a = 1, b = 2 }"
