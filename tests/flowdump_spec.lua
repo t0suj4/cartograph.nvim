@@ -4013,3 +4013,46 @@ test('flowdump: a to-be-closed variable, and at a stated 5.4 a generic for\'s 4t
     eq(0, closegaps(FOR, '5.3'), 'a stated 5.3: no 4th value')
     eq(0, closegaps('local t = {}\nfor k, v in pairs(t) do print(k, v) end\n', '5.4'), 'pairs returns three values')
 end)
+
+-- (CART-1972, flowpath FLOW-0152: LuaJIT's jit.attach(f, event) registers f for the VM to call at its events — trace,
+-- record, texit, bc — with values the VM makes. It had no native (the LuaLS annotations omit it), so the call ran
+-- nothing and f's parameters held nothing, a premise "the IR is the whole program" that is false there. Now a HANDLER
+-- REGISTRATION, as WoW's SetScript (CART-1955): the VM's call at the registration, tagged contract:host-handlers, its
+-- values one tainted spread port — through `local jit = require("jit")` as LuaJIT's own jit/dump.lua writes it)
+test('flowdump: jit.attach(f, event) is a host-handler registration; with no event it detaches (CART-1972)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local D = dump(table.concat({ 'local jit = require("jit")',
+        'local function on_trace(what, tr, func, pc) SEEN = func end',
+        'local function on_texit(tr) end',
+        'jit.attach(on_trace, "trace")',
+        'jit.attach(on_texit)' }, '\n') .. '\n')
+    local lab, fnid = {}, {}
+    for _, st in ipairs(D.sites) do lab[st.id] = st.label; if st.kind == 'function' and st.fn then fnid[st.label] = st end end
+    local V = {}
+    for _, e in ipairs(D.solution.v) do V[e[1]] = e[2] end
+    local called = {}
+    for _, F in ipairs(D.functions) do
+        -- (an instruction may carry several tags: every one of them is read)
+        for _, t in ipairs(F.tags or {}) do
+            local ins = F.body[t[1] + 1]
+            if t[2] == 'contract:host-handlers' and ins and ins[1] == 'call' then
+                for _, o in ipairs(V[ins[3]] or {}) do called[#called + 1] = tostring(lab[o]):match('::(.-)@') end
+            end
+        end
+    end
+    eq({ 'on_trace' }, called, 'the VM\'s call of the attached handler, and none of the detached one')
+    ok(D.contracts.clauses['host-handlers'], 'the clause is stated')
+    -- (its parameters are what the VM passes: tainted from the handler payload)
+    local tp = {}
+    for _, row in ipairs(D.solution.taint.from or {}) do if type(row[1]) == 'number' then tp[row[1]] = true end end
+    local st
+    for l, x in pairs(fnid) do if l:find('::on_trace@', 1, true) then st = x end end
+    assert(st, 'on_trace is dumped')
+    local F = D.functions[st.fn + 1]
+    ok(tp[F.params[1]] and tp[F.params[3]], 'what / func are tainted: ' .. vim.inspect(F.params))
+    eq(0, flowcheck.check(D).failed, 'closed')
+    -- (a builtin is minted from its model only where the interpreter HAS it: LuaJIT's table has no unpack)
+    local names = {}
+    for _, nv in ipairs(D.natives) do names[nv[2]] = true end
+    ok(names['jit.attach'] and not names['table.unpack'], 'jit.attach is a native, table.unpack is not')
+end)

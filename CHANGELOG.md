@@ -2,6 +2,21 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-25 — `jit.attach(f, event)` is a host-handler registration (flowtype)
+
+- LuaJIT's `jit.attach(f, event)` hands `f` to the VM, which calls it at its events (trace, record, texit, bc) with
+  values it makes. The solve had no model for it, so `f`'s parameters held nothing and the dump stated no call.
+- `jit.attach` is now a native with a model of the same shape as a frame's `SetScript` (CART-1955): one synthetic
+  call tagged `contract:host-handlers`, its arguments one tainted spread port, no receiver. With no event
+  (`jit.attach(f)`) it detaches and models nothing.
+- A builtin with a model but no signature is minted as a native only where the introspected profile has the member:
+  `jit.attach` qualifies and `table.unpack` does not (LuaJIT's `table` has no `unpack`).
+- `jit.profile.start(mode, cb)` needs no change. `jit.profile` is outside every profile, so `cb` was already handed to
+  unknown code and escaped.
+- Measured on nvim's runtime `lua/jit/` (19 files): host-handler calls 0 → 5 (`dump.lua`'s three handlers,
+  `v.lua::dump_trace`, `bc.lua::h_list`). flowpath's checker gives the same 24 failures before and after; only port
+  numbers moved.
+
 ## 2026-11-25 — a rendered member re-spells a key in its donor's form instead of being refused (clones)
 
 - The expression IR recorded a constructor key's value but not how it was written. `{ start = …, ['end'] = … }`

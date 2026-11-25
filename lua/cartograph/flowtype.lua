@@ -1635,7 +1635,7 @@ local function build(store, opts)
         ['debug#setmetatable'] = true, ['debug#getmetatable'] = true, ['debug#setupvalue'] = true, ['debug#getupvalue'] = true,
         ['debug#upvaluejoin'] = true, ['debug#setlocal'] = true, ['debug#getlocal'] = true, ['debug#getregistry'] = true,
         ['table#move'] = true, ['table#foreach'] = true, ['table#foreachi'] = true, ['string#gsub'] = true,
-        ['debug#sethook'] = true, ['string#format'] = true,
+        ['debug#sethook'] = true, ['string#format'] = true, ['jit#attach'] = true,
         -- (a sort with no comparator runs __lt, and tostring / the iterators have no template: lost there)
         ['table#sort'] = function (a) return a[2] ~= nil end }
     do
@@ -1875,6 +1875,20 @@ local function build(store, opts)
                     G7.HOOKFNS[#G7.HOOKFNS + 1] = a[j]; G7.ANYHOOK = true
                 end
             end
+        end
+        -- ★ jit.attach(f, event) (CART-1972, flowpath FLOW-0152): LuaJIT's VM calls f LATER at its events (trace, record,
+        -- texit, bc) with values it makes — a traced closure, trace numbers. A HANDLER REGISTRATION, the shape of WoW's
+        -- SetScript (CART-1955): flow-insensitively the VM's call is a call here, `call [hr] f [va…]` tagged
+        -- contract:host-handlers, every argument one spread port the taint phase taints (G7.HANDLERVA), raising into
+        -- the caller (the VM's call is protected; the over-approximation is the sound side). A model, not a text rule:
+        -- LuaJIT's own jit/dump.lua calls it through `local jit = require("jit")`. With no event it DETACHES: no call
+        M0['jit#attach'] = function (a, _, cerr)
+            if not (a[1] and a[2]) then return end
+            local va, hr = new(), new()
+            G7.HANDLERVA[#G7.HANDLERVA + 1] = va
+            G7.HANDLERCALLS = G7.HANDLERCALLS + 1
+            G7.callc(a[1], { va, spread = 1 }, hr, nil, cerr)
+            G7.emit({ 'call', { hr }, a[1], { va, spread = 1 } }, 'contract:host-handlers')
         end
         M0['debug#setmetatable'] = function (a, rl)
             if a[1] then G7.DBGMT[a[1]] = true end
@@ -2880,6 +2894,15 @@ local function build(store, opts)
         end
         local ps = require('cartograph.boundary').runtime_for_lang(store.data, 'lua') and require('cartograph.boundary').runtime_for_lang(store.data, 'lua') ~= base and P.load(require('cartograph.boundary').runtime_for_lang(store.data, 'lua'))
         for k, sg in pairs(ps and ps.sigs or NOTHING) do if k:match('^[%a_][%w_]*$') and objectish(sg) then cand[k] = true end end
+        -- (and a builtin the solve MODELS that the profile has no signature for, where the interpreter the profile was
+        -- introspected from HAS the member — LuaJIT's jit.attach, which the LuaLS annotations omit, CART-1972: with no
+        -- native it was a call of nothing. table.unpack is modelled and absent from LuaJIT's table: no native)
+        for k in pairs(G7.NATMODEL) do
+            local lib, m = (type(k) == 'string' and k or ''):match('^([%a_][%w_]*)#([%a_][%w_]*)$')
+            local ty = lib and pb and pb.types and pb.types[lib]
+            if lib and G7.NSSET[lib] and not (pb.sigs and pb.sigs[k]) and type(ty) == 'table' and type(ty.members) == 'table'
+                and ty.members[m] ~= nil then cand[k] = true end
+        end
         for k in pairs(cand) do G7.NATKEYS[#G7.NATKEYS + 1] = k end
         table.sort(G7.NATKEYS)
         for _, k in ipairs(G7.NATKEYS) do
@@ -7007,7 +7030,7 @@ local function build(store, opts)
     end
     TCUR = 'a file chunk\'s `...`: what its host passes (CART-1822)'
     for _, p in pairs(G7.CHUNKVA) do taint(p) end
-    TCUR = 'a handler the host calls: what it passes after the receiver (CART-1955)'
+    TCUR = 'a handler the host calls: the values the host passes it (after a receiver — CART-1955 — or all of them, jit.attach, CART-1972)'
     for _, p in ipairs(G7.HANDLERVA) do taint(p) end
     TCUR = 'sinf'
     if not G7.EXP['sinf-untainted'] then for r in pairs(sinf) do taint(r) end end
