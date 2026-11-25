@@ -2,6 +2,15 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-25 — provenance-audit reports stale decisions (CART-1181)
+
+- A decision is about the text its journal entry wrote. `provenance.stale_decisions` lists every decided entry
+  explaining a commit of the range whose added lines the range's newest commit no longer holds. Lines are compared as a
+  multiset, and a deleted file holds none.
+- The `provenance-audit` discovery returns them in `stale`, with `decided` beside it. Its claim changed from "any byte
+  explained" to "no decision stale"; the explained ratio is still reported and not gated.
+- Outstanding placeholders at the immutable boundary are not checked: no placeholder record exists yet (CART-1009).
+
 ## 2026-11-25 — `portability_targets` points to `ports` (CART-1941)
 
 - `portability_targets` answers with a `sites-without-a-target` note. It names `ports`: the external call sites of a

@@ -157,6 +157,61 @@ function M.attribute(repo, range)
     return v
 end
 
+--- ★ STALE DECISIONS (CART-1181). A decision was about THE TEXT its entry wrote (decisions.key hashes the plan's
+--- subjects and evidence), so it holds only while that text does. For every entry that explains a commit of `v` (an
+--- attribution) and recorded decisions (decided_by = 'tactic': the term's accept list, a remembered decision), each
+--- line it added is looked for in its file at `tip`, the range's newest commit, as a MULTISET: a line the tip no longer
+--- holds as often as the entry wrote it = the text changed since = the decision is STALE. A deleted file holds nothing.
+--- An entry without decisions (a plan applied directly) has nothing to go stale. -> { { id, commit, file, decisions,
+--- added, missing } } newest commit first, missing > 0 each
+function M.stale_decisions(repo, v, tip)
+    if not (v and v.commits and #v.commits > 0) then return {} end
+    tip = tip or v.commits[#v.commits].sha
+    local byid = {}
+    for _, e in ipairs(M.entries(repo).entries) do byid[e.id] = e end
+    local at_tip, out, seen = {}, {}, {}
+    local function tip_counts(key)
+        if at_tip[key] == nil then
+            local txt = git(repo, { 'show', tip .. ':' .. key })
+            at_tip[key] = txt and line_counts(txt) or {}
+        end
+        return at_tip[key]
+    end
+    for ci = #v.commits, 1, -1 do
+        local c = v.commits[ci]
+        local ids = {}
+        for id in pairs(c.entries or {}) do ids[#ids + 1] = id end
+        table.sort(ids)
+        for _, id in ipairs(ids) do
+            local e = byid[id]
+            if e and not seen[id] and type(e.decisions) == 'table' and #e.decisions > 0 then
+                seen[id] = true
+                local rels = {}
+                for rel in pairs(e.files or {}) do rels[#rels + 1] = rel end
+                table.sort(rels)
+                for _, rel in ipairs(rels) do
+                    local f, key = e.files[rel], (e._prefix or '') .. rel
+                    local add = added(f.before, f.after)
+                    if #add > 0 then
+                        local want = {}
+                        for _, l in ipairs(add) do want[l] = (want[l] or 0) + 1 end
+                        local have, missing = tip_counts(key), 0
+                        for l, k in pairs(want) do
+                            local short = k - (have[l] or 0)
+                            if short > 0 then missing = missing + short end
+                        end
+                        if missing > 0 then
+                            out[#out + 1] = { id = id, commit = c.sha, file = key, decisions = e.decisions,
+                                added = #add, missing = missing }
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return out
+end
+
 --- an entry's invocation as it may TRAVEL (CART-1193): an entry that touched a SENSITIVE file (untracked, or marked by
 --- user config — cartograph.sensitive) carries only a REFERENCE to its args; any other carries the args, with paths
 --- under its world's root named by the world's portable identity (an absolute path would carry this machine's layout

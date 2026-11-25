@@ -195,3 +195,62 @@ test('provenance: a clock stepped back between a PARENT commit and the edits sti
     local row = assert(P.ledger_row(root, vim.trim(sh('rev-parse', 'HEAD').stdout)))
     eq(2, #row.replay, 'the superseded first edit is still replayed — the follow-up was planned against it: ' .. vim.inspect(row.replay))
 end)
+
+-- CART-1181: a decision was about the text its entry wrote; once that text changes, the decision is STALE
+local function rewrite(from, to)
+    local s = assert(txn.read_file(root, 'm.lua'))
+    local fd = assert(io.open(root .. '/m.lua', 'w')); fd:write((s:gsub(vim.pesc(from), to))); fd:close()
+end
+
+test('provenance: a DECIDED entry whose text the tip no longer holds is a STALE decision; while it holds, none (CART-1181)', function ()
+    if not ready() then skip 'no lua parser' end
+    repo()
+    tactic.run(store, T.step('ask', { line = '-- decided' }, { 'choose' }), { verbs = VERBS, apply = true })
+    sh('commit', '-qam', 'decided')
+    local v = assert(P.attribute(root, 'HEAD~1..HEAD'))
+    eq({}, P.stale_decisions(root, v), 'the decided text is still there')
+    -- a later HAND commit rewrites the decided line: the decision was about text that no longer exists
+    rewrite('-- decided', '-- changed by hand')
+    sh('commit', '-qam', 'hand')
+    local w = assert(P.attribute(root, 'HEAD~2..HEAD'))
+    local st = P.stale_decisions(root, w)
+    eq(1, #st, vim.inspect(st))
+    eq({ 'm.lua', 1, 1, 'accept-list' }, { st[1].file, st[1].added, st[1].missing, st[1].decisions[1].by })
+    eq(vim.trim(sh('rev-parse', 'HEAD~1').stdout), st[1].commit, 'the commit the decided entry explains')
+    -- measured only up to the decided commit, the tip still holds it
+    eq({}, P.stale_decisions(root, assert(P.attribute(root, 'HEAD~2..HEAD~1'))))
+    -- the toolbelt discovery's claim: no decision stale
+    local tb = dofile('lua/cartograph/tactics/provenance-audit.lua')
+    local m = tb.measure(nil, { repo = root, range = 'HEAD~2..HEAD' })
+    local holds, why = tb.claim(m)
+    eq(false, holds, why)
+    ok(why:find('1 of 1 decided entry STALE', 1, true), why)
+end)
+
+test('provenance: a DIRECT entry has no decision to go stale; a deleted file makes a decided entry stale (CART-1181)', function ()
+    if not ready() then skip 'no lua parser' end
+    repo()
+    local plan = txn.protocol({ verb = 'probe', guards = {}, refspecs = {}, touched = { 'm.lua' }, generation = store.generation,
+        stamps = { ['m.lua'] = txn.disk_stamp(root, 'm.lua') }, desc = 'direct', preserves = 'none' },
+        function () return function (_, b) return b .. '-- direct\n' end end)
+    assert(txn.apply(store, plan))
+    sh('commit', '-qam', 'direct')
+    rewrite('-- direct', '-- gone')
+    sh('commit', '-qam', 'hand')
+    eq({}, P.stale_decisions(root, assert(P.attribute(root, 'HEAD~2..HEAD'))), 'no decision recorded, none stale')
+    -- a decided entry whose file is then DELETED
+    repo()
+    tactic.run(store, T.step('ask', { line = '-- decided' }, { 'choose' }), { verbs = VERBS, apply = true })
+    sh('commit', '-qam', 'decided')
+    sh('rm', '-q', 'm.lua'); sh('commit', '-qm', 'delete')
+    local st = P.stale_decisions(root, assert(P.attribute(root, 'HEAD~2..HEAD')))
+    eq(1, #st, vim.inspect(st)); eq(st[1].added, st[1].missing, 'every line it wrote is gone')
+    -- a MULTISET: a decided entry that wrote one line TWICE is stale when the tip keeps only one copy
+    repo()
+    tactic.run(store, T.step('ask', { line = '-- twice\n-- twice' }, { 'choose' }), { verbs = VERBS, apply = true })
+    sh('commit', '-qam', 'decided')
+    rewrite('-- twice\n-- twice', '-- twice')
+    sh('commit', '-qam', 'hand')
+    local tw = P.stale_decisions(root, assert(P.attribute(root, 'HEAD~2..HEAD')))
+    eq(1, #tw, vim.inspect(tw)); eq({ 2, 1 }, { tw[1].added, tw[1].missing }, 'one of its two copies is gone')
+end)
