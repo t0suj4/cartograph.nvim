@@ -729,6 +729,8 @@ M.RUN_RULES = {
     ['unencodable-recipe'] = { none = 'an argument of the planner is not data; nothing re-encodes it' },
     ['unrecordable-plan'] = { none = 'a gap in the planner that minted it, not in the call' },
     ['unrenderable'] = { none = 'the chart needs its dependencies vendored or its required values passed' },
+    ['no-such-file'] = { none = 'this verb edits an existing file; creating one is txn_plan_moveset\'s (a destination it writes)' },
+    ['not-text'] = { none = 'a binary file has no lines: nothing addresses it by line range' },
     ['outside-root'] = { none = 'a host reads only the root it serves; start one on the directory that holds the path (CART-1918)' },
 }
 
@@ -837,7 +839,7 @@ local ORDER = { 'graph_info', 'node_find', 'node_at', 'scope_at', 'node_text', '
     -- THE WRITE AXIS (CART-0146), listed in the order it may be TRUSTED in and
     -- was built in: propose, diff, read the history, then write, then reverse.
     'txn_plan_moveset', 'txn_plan_optimize', 'txn_plan_declare',
-    'txn_plan_annotate', 'txn_plan_extract_family', 'txn_plan_clonemerge', 'txn_plan_replace', 'txn_plan_propagate',
+    'txn_plan_annotate', 'txn_plan_extract_family', 'txn_plan_clonemerge', 'txn_plan_replace', 'txn_plan_text', 'txn_plan_propagate',
     'txn_plan_invert', 'txn_plan_transplant',
     -- THE TOOLBELT (named tactics, lua/cartograph/tactics/): discoveries re-measure, write tactics preview first
     'toolbelt_list', 'toolbelt_run',
@@ -3836,6 +3838,7 @@ local VERB_OF_FAMILY = {
     ['inline-helper'] = 'txn_plan_invert',
     replace = 'txn_plan_replace',
     propagate = 'txn_plan_propagate',
+    text = 'txn_plan_text', -- (a line range of ANY text file under the root, CART-1931)
 }
 
 --- ★ EXPORTED FOR THE APPLYABILITY SWEEP (CART-0982). The fence that catches a planner
@@ -4705,6 +4708,41 @@ local function v_txn_plan_replace(store, args)
     }
 end
 
+-- ── verb: txn_plan_text (CART-1931) — a LINE RANGE of any text file under the root ────────────────────────────────────
+-- The write verbs address the graph; a port's info.json / changelog.txt edits were refused (`unknown-file`) and went
+-- by hand — unpreviewed, unjournaled, not undoable. The file is the subject here, contained LEXICALLY (txn.contained,
+-- CART-0577); the plan is replace's in all but its address (cartograph.textedit).
+local function v_txn_plan_text(store, args)
+    local plan, why, _, class = require('cartograph.textedit').plan(store, { file = args.file, from = args.from, to = args.to, text = args.text })
+    if not plan then
+        if class == 'outside-root' then
+            return refuse('outside-root', ('%s — this verb edits files under the root this host serves'):format(tostring(why)),
+                'pass a path relative to the root, with no `..` segment')
+        elseif class == 'no-such-file' then
+            return refuse('no-such-file', tostring(why), 'pass an existing file\'s path relative to the root — this verb edits, it does not create')
+        elseif class == 'not-text' then
+            return refuse('not-text', tostring(why), 'a binary file has no lines to edit')
+        end
+        return nil, 'txn_plan_text: ' .. tostring(why) -- (a range outside the file, a missing text: the call's fault)
+    end
+    local pid = stash_plan(store, plan, 'text', { verb = VERB_OF_FAMILY['text'], args = args })
+    local notes = { { kind = 'unverified-payload', premise = 'text was supplied, not derived',
+        why = ('the text did not come from this graph: the plan checks that %s is under the root, has not moved since planning and still PARSES where a grammar is registered for it — NOTHING about what the new lines mean'):format(args.file),
+        evidence = { replaced_lines = #plan.old, new_lines = #plan.new } } }
+    local in_graph = store.by_file and store.by_file[args.file] ~= nil
+    if not in_graph then
+        notes[#notes + 1] = { kind = 'outside-the-graph', premise = 'altitude',
+            why = ('%s is no file of the graph: nothing resolves into it, so no reference can be broken by the edit — and none can be checked'):format(args.file),
+            evidence = { file = args.file } }
+    end
+    return {
+        subject = { plan = pid, verb = plan.verb, file = args.file, from = plan.at.from, to = plan.at.to,
+            replaced_lines = #plan.old, new_lines = #plan.new, touched = plan.touched, generation = plan.generation, previewed = false },
+        result = { { file = args.file, role = ('%d line(s) replaced by %d'):format(#plan.old, #plan.new) } },
+        notes = notes,
+    }
+end
+
 local function v_txn_plan_optimize(store, args)
     local n, bad = write_subject(store, args)
     if not n then return bad end
@@ -5477,12 +5515,13 @@ end
 --   'node-handle'  node | ref only — no position (declare, annotate)
 --   'statement'    the full node address, optionally narrowed to ONE statement inside it by `target_line` (1-based,
 --                  the same base as `line`); without it the whole function is the subject (CART-1976, CUI-0009 b).
---                  ⚠ NO `region` KIND: no verb takes a line RANGE today, and a kind nobody declares is dead vocabulary
+--                  (a line RANGE of a file is `region`, below — CART-1931)
 --   'set'          a SET of nodes (moveset's seed / seed_refs)
 --   'position'     a file+line that is not resolved to a definition (why, node_at)
 --   'plan'         a plan handle from a txn_plan_* verb
 --   'journal'      a journal entry id
 --   'path'         a file path on disk (txn_load)
+--   'region'       a file path and a line range in it — `file`, `from`, `to` (txn_plan_text, CART-1931)
 --   'query'        a search or a from/to pair — NOT a subject you can hold
 --   'graph'        the whole graph; no subject at all
 --
@@ -6432,6 +6471,23 @@ M.VERBS = {
             return a
         end)(),
         run = v_txn_plan_replace,
+    },
+    txn_plan_text = {
+        answers = 'change-it',
+        refuses = { 'no-such-file', 'not-text', 'outside-root' },
+        summary = 'PROPOSE replacing lines from..to of ANY text file under the root — one the graph never parsed too (info.json, changelog.txt) — with text YOU supply: the same preview / apply / undo and journal as every write verb (CART-1931). `to = from - 1` inserts before `from`; an empty `text` deletes. ⚠ replace\'s guarantee: the path is contained (no absolute path, no `..`), the file must not move before apply, and it must still PARSE where a grammar is registered for it — nothing about what the lines mean. Writes nothing: returns a plan handle for txn_preview',
+        subject = 'region',
+        tier_basis = 'observation',
+        absences = {},
+        args = {
+            { name = 'file', type = 'string', required = true, desc = 'the file, relative to the graph root (it need not be a file of the graph)' },
+            { name = 'from', type = 'integer', required = true, desc = 'first line to replace, 1-based (n + 1 appends)' },
+            { name = 'to', type = 'integer', required = true, desc = 'last line to replace, inclusive; from - 1 replaces nothing — an insertion before `from`' },
+            -- (not `required`: the validator reads an empty string as missing, and an empty text is a DELETION here — the
+            -- planner refuses an absent one by name)
+            { name = 'text', type = 'string', desc = 'the new lines, exactly as they should read (a final newline is not an extra line); an empty string deletes the range — it must be given' },
+        },
+        run = v_txn_plan_text,
     },
     txn_plan_optimize = {
         answers = 'performance',

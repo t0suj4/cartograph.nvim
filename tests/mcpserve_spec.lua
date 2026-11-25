@@ -427,6 +427,7 @@ test('agent: EVERY verb in the catalogue obeys the envelope invariant', function
         -- the derived counterpart: a triple that names no definitions refuses without
         -- touching a byte, and BEFORE the operator is consulted
         txn_plan_transplant = { args = { node = 'no-such', a = 'x', b = 'y' }, expect = 'refusal' },
+        txn_plan_text = { args = { file = 'no-such.txt', from = 1, to = 1, text = 'x' }, expect = 'refusal' }, -- (CART-1931)
         -- the two mutating verbs refuse on this host whatever the handle says.
         -- WHICH rule fires (read-only vs unknown-plan) depends on how the module
         -- flag was left, so only the SHAPE is asserted: coupling this spec to

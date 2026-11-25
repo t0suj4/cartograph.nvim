@@ -2,6 +2,22 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-25 — `txn_plan_text`: write verbs for files outside the graph (agent surface, CART-1931)
+
+- New verb `txn_plan_text { file, from, to, text }`. The write verbs addressed the graph only, so a port's `info.json`
+  and `changelog.txt` edits were refused (`unknown-file`) and done by hand: not previewed, not journaled, not undoable.
+- It plans a line range of any text file under the root, whether the graph parsed it or not, and goes through the
+  same preview, apply, undo and journal as every write verb.
+  - Lines from..to (1-based, inclusive) are replaced by `text`'s lines. `to = from - 1` inserts, an empty `text`
+    deletes, and a CR LF file keeps its line ends.
+  - It refuses `outside-root` (lexical containment, `txn.contained`, CART-0577), `no-such-file` (it edits; it does not
+    create) and `not-text` (a NUL byte). A range outside the file is a usage error.
+- Its guarantee is `txn_plan_replace`'s: the stamp and `parses`, `preserves = 'none'` and the supplied-text hazard.
+- `parses` now judges a file no language spec claims by the grammar its filetype names, where one is installed.
+  Before, every JSON file got a no-claim, so a broken JSON edit applied; now it is refused at apply.
+- New subject kind `region` (a path and a line range), fenced to `file` / `from` / `to`.
+- 50 verbs.
+
 ## 2026-11-25 — a saved transplant recipe replays (agent surface, CART-1923)
 
 - `txn_plan_transplant` recorded its invocation as `txn_plan_replace` with transplant's own arguments

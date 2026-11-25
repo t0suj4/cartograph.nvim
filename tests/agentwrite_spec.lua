@@ -1055,7 +1055,7 @@ end)
 -- `@langs`: declare everything, fence what is fenceable.
 test('agentwrite: every verb declares what it is ADDRESSED AT', function ()
     local SHAPES = { node = true, ['node-handle'] = true, statement = true, set = true, position = true,
-        plan = true, journal = true, path = true, query = true, graph = true }
+        plan = true, journal = true, path = true, region = true, query = true, graph = true }
     for _, name in ipairs(agent.ORDER) do
         local v = agent.VERBS[name]
         ok(v.subject, name .. ' declares a subject shape')
@@ -1087,6 +1087,10 @@ test('agentwrite: the declared subject shape MATCHES the arguments it accepts', 
         elseif v.subject == 'position' then
             ok(a.file and a.line, name .. ' declares `position` so it takes file and line')
             ok(not a.ref, name .. ' declares `position`, not a node handle')
+        elseif v.subject == 'region' then
+            -- CART-1931: a file path and a line range — and no node handle (that would be a definition's address)
+            ok(a.file and a.from and a.to, name .. ' declares `region` so it takes file, from and to')
+            ok(not (a.node or a.ref), name .. ' declares `region`, not a node handle')
         elseif v.subject == 'graph' then
             ok(not (a.node or a.ref or a.seed or a.plan),
                 name .. ' declares `graph`, so it accepts no subject handle at all')
@@ -1452,6 +1456,9 @@ local SWEEP_CASES = {
     -- an edit on ONE clone carried to its family (CART-1152): the scope is given, so the plan writes all three
     propagate = { files = function () return { ['fe.lua'] = vim.split(PROP_FILE, '\n', { plain = true }) } end,
         args = function () return { node = idof('M.g1'), text = PROP_BODY(1, 9), scope = 'all' } end },
+    -- (CART-1931: a file the graph never parsed — the case the family exists for)
+    text = { files = function () return { ['m.lua'] = SWEEP_M, ['changelog.txt'] = { 'v1', 'v2' } } end,
+        args = function () return { file = 'changelog.txt', from = 2, to = 2, text = 'v2 (edited)' } end },
     replace = { files = function ()
             return { ['m.lua'] = SWEEP_M, ['n.lua'] = SWEEP_N } end,
         args = function () return { node = idof('M.g'),

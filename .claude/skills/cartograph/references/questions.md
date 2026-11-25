@@ -78,6 +78,7 @@ Every verb here PROPOSES: it writes nothing and returns a plan handle for the ne
 | Add a member to a declared container literal | MCP `txn_plan_declare { node, member }` |
 | Attach prose above a definition, in the file's comment style | MCP `txn_plan_annotate { node, text }` |
 | Swap a definition's text for text I supply | MCP `txn_plan_replace { node, text }` |
+| Edit LINES of a file the graph never parsed — info.json, changelog.txt, a manifest — through the same preview / apply / undo and journal as every other edit? | MCP `txn_plan_text { file, from, to, text }` (CART-1931): lines from..to (1-based, inclusive) become `text`'s lines; `to = from - 1` inserts before `from` (`from = n + 1` appends), an empty `text` deletes; a CR LF file keeps its line ends. Any text file under the root, of the graph or not. Refuses `outside-root` (absolute or `..` — LEXICAL containment, txn.contained, CART-0577: a symlink inside the root is not resolved), `no-such-file` (it edits, it does not create), `not-text` (a NUL byte); a range outside the file is a usage error naming the file's line count. Guards: the stamp and `parses` — a real check where a grammar is registered for the path (JSON), a no-claim where none is (.txt); `preserves = 'none'`, the supplied-text hazard, as txn_plan_replace |
 | Inline a synthesized helper back into the sites it was taken from (not undo) | MCP `txn_plan_invert { id }` |
 
 ## Review, apply or take back a change

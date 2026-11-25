@@ -88,9 +88,15 @@ end
 -- detection's
 local function lang_of_path(rel)
     local okp, ts = pcall(require, 'cartograph.providers.treesitter')
-    if okp then return ts.parse_lang(rel) end
+    local l = okp and ts.parse_lang(rel) or nil
+    if l then return l end
+    -- (a file no spec claims — info.json, a YAML manifest — is judged by the grammar its filetype names, where one is
+    -- installed: `parses` had answered NO-CLAIM for every JSON file, so a broken JSON edit applied, CART-1931)
     local ft = vim.filetype.match({ filename = rel })
-    return ft and vim.treesitter.language.get_lang(ft) or nil
+    local gl = ft and vim.treesitter.language.get_lang(ft) or nil
+    if not gl then return nil end
+    local okl, loaded = pcall(vim.treesitter.language.add, gl) -- (`loaded` says whether it loaded: the pcall alone succeeds without it)
+    return okl and loaded and gl or nil
 end
 -- does `text` COMPILE, where the language's spec can say (`spec.compiles`) -> true | false, why | nil[, why]
 -- (a tree-sitter parse accepts what the compiler refuses: 61 upvalues, a goto into a local's scope — CART-1559). Judged
