@@ -2,6 +2,17 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-25 — a move verb notes a target older than the tree's declared version (CART-1940)
+
+- `portability_move`, `portability_move_calls` and `portability_sites` returned a plain answer when the target profile
+  was older than the version the tree declares. Bravest-new-world declares `factorio_version` 2.1, the newest shipped
+  profile is 2.0.72, and nothing said that changes after 2.0.72 were not adjudicated.
+- Such a move now carries a `target-older-than-declared` note. Its evidence holds the target and its version, the
+  declared version and where it is declared, the profile that would describe the declared version (`lua-factorio-21`),
+  whether that profile loads here (`available`), and otherwise the `fetch` command (`tools/apifetch.lua 2.1`).
+- A downport, whose `from` is already at or past the declared version, gets no note: the move itself covers the
+  versions in between.
+
 ## 2026-11-25 — `unknown-file` counts the files `graph_info` counts (CART-1937)
 
 - The `unknown-file` refusal counted `store.files`, which also lists the `file` field of profile-minted externals. That

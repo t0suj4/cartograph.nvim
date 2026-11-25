@@ -2347,6 +2347,43 @@ function M.declared_for(store, runtime)
     return decl
 end
 
+--- ★ A TARGET OLDER THAN THE TREE (CART-1940). BNW's info.json declares factorio_version 2.1; the newest shipped profile
+--- is 2.0.72, and a move scored against it came back plain — every change after 2.0 unadjudicated and nothing saying
+--- so. Compared on the MINOR, the unit a profile describes (apifetch: patch releases share one), on the ecosystem's own
+--- ruler (declared_for). -> nil when the target is not behind (or either version is unknown), else
+--- { declared, target_version, minor, profile = the name a derivation rule gives the declared minor | nil,
+---   available = that profile loads, fetch = the command that distils it | nil }
+--- `from` (optional): a move whose ORIGIN is already at or past the declared minor is a DOWNPORT — the move itself
+--- adjudicates what lies between, so it is not behind
+function M.target_behind(store, runtime, from)
+    local decl = M.declared_for(store, runtime)
+    if not decl then return nil end
+    local pm = require 'cartograph.spec.profile'
+    local prof = pm.load(runtime)
+    local tv = prof and prof.version
+    local dminor = tostring(decl.raw):match('^(%d+%.%d+)')
+    local tminor = tv and tostring(tv):match('^(%d+%.%d+)')
+    if not (dminor and tminor) then return nil end
+    local vf = require 'cartograph.versionfloor'
+    if not vf.older(tminor, dminor) then return nil end
+    local fp = from and pm.load(from)
+    local fminor = fp and fp.version and tostring(fp.version):match('^(%d+%.%d+)')
+    if fminor and not vf.older(fminor, dminor) then return nil end
+    local out = { declared = decl, target_version = tostring(tv), minor = dminor }
+    -- the profile that WOULD describe the declared minor: the derivation rule of this ecosystem names it (CART-1938)
+    local _, econame = require('cartograph.spec.ecosystem').for_profile(runtime)
+    for _, r in ipairs(pm.DERIVE or {}) do
+        if econame and r.ecosystem == econame then
+            local sfx = (dminor:gsub('%.', ''))
+            out.profile = r.profile:format(sfx)
+            out.available = pm.load(out.profile) ~= nil
+            out.fetch = ('nvim --headless -u NONE -l tools/apifetch.lua %s'):format(dminor)
+            break
+        end
+    end
+    return out
+end
+
 --- THE ORIGIN ARTIFACT FOR A DECLARED MOVE (CART-0631) — which shipped class
 --- table describes the version this code SAYS it targets, or nil with the reason.
 ---

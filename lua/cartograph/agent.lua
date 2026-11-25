@@ -3372,9 +3372,24 @@ end
 --- The coverage note EVERY move answer carries, whatever the outcome. A diff is
 --- a statement about the names that WERE examined, and the reader is entitled to
 --- how many that was before believing an empty worklist.
-local function move_notes(store, extra)
+local function move_notes(store, extra, to, from)
     local g = M.graph(store)
     local notes = extra or {}
+    -- ★ THE TARGET IS OLDER THAN THE TREE (CART-1940): what changed after the target's version is not in this answer
+    local tb = to and require('cartograph.portability').target_behind(store, to, from)
+    if tb then
+        local d = tb.declared
+        notes[#notes + 1] = { kind = 'target-older-than-declared', premise = 'version',
+            why = ('the target profile %s is %s, but %s declares %s %s: every change after %s is NOT adjudicated here, so this answer is a floor for the port, not its worklist. %s'):format(
+                to, tb.target_version, tostring(d.source), tostring(d.scale), tostring(d.raw), tb.target_version,
+                not tb.profile and 'No derivation rule names a profile for the declared version.'
+                    or tb.available and ('%s describes %s and loads here: pass to = %q.'):format(tb.profile, tb.minor, tb.profile)
+                    or ('%s would describe %s and is not here: `%s` distils it on demand (it contacts the vendor), then pass to = %q.'):format(
+                        tb.profile, tb.minor, tb.fetch, tb.profile)),
+            evidence = { target = to, target_version = tb.target_version, declared = tostring(d.raw),
+                declared_in = tostring(d.source), profile = nn(tb.profile), available = tb.available or false,
+                fetch = (tb.profile and not tb.available) and tb.fetch or NUL } }
+    end
     if g.frontier.unparsed_files > 0 then
         notes[#notes + 1] = { kind = 'not-everything-was-read', premise = 'unparsed-files',
             why = ('%d file(s) in this graph were never parsed (a bundle, a missing grammar, an unreadable file), so nothing they contain is in this diff either way'):format(g.frontier.unparsed_files),
@@ -3425,7 +3440,7 @@ local function v_portability_move(store, args)
         premise = 'surface',
         why = 'these are names a function — or a file\'s MODULE-LEVEL code: a top-level local, a registration key (CART-2316) — READS and this graph does not define, scored under both profiles. The CALL surface is a different population and a weaker one for a version move: a name that is read and never invoked produces no call record, so portability_move_calls cannot see a data-global rename at all.',
         evidence = { analysed = refs.analysed or 0, modules = refs.modules or 0, unmodelled = refs.unmodelled or 0,
-            withheld = refs.withheld or 0, names_scored = refs.total or 0 } } })
+            withheld = refs.withheld or 0, names_scored = refs.total or 0 } } }, args.to, args.from)
     if #res.gained > 0 then
         -- GAINED IS NOT LOST, and it is not silence either. It rides as a note
         -- rather than as a row because the RESULT of this verb is the port
@@ -3531,7 +3546,7 @@ local function v_portability_move_calls(store, args)
     local notes = move_notes(store, { { kind = 'this-is-the-call-surface',
         premise = 'surface',
         why = 'these are names this code CALLS and does not define. A name that is READ and never invoked produces no call record, so a renamed data global (the largest mechanical item in most version ports) is invisible here whatever this answer says. portability_move scores the READ surface and is the stronger question for a version move.',
-        evidence = { requirement_names = req.total } } })
+        evidence = { requirement_names = req.total } } }, args.to, args.from)
     notes[#notes + 1] = { kind = 'profile-weight', premise = 'artifact-size',
         why = ('the two profiles claim %d and %d symbols — a thin target inflates "lost", and a verdict against a small artifact is worth less than one against a large one'):format(
             res.size_from or 0, res.size_to or 0),
@@ -3786,7 +3801,7 @@ local function v_portability_sites(store, args)
         why = have_sigs
             and 'the profiles answer per NAME: every site of a name carries that name\'s verdict — except `signature-changed`, a SITE\'s: a kept method whose parameters changed, at a site whose argument count breaks or shifts against them (a site that still fits, or whose fit is `unknown` — a table argument — stays `kept` with `arity` said). A changed BEHAVIOUR is not measured'
             or 'the profiles answer per NAME: every site of a name carries that name\'s verdict. `kept` means the NAME is kept, not that the call still works — the api artifacts carry no parameter lists here, so a changed SIGNATURE is not measured, nor a changed BEHAVIOUR',
-        evidence = { not_measured = not_measured } } })
+        evidence = { not_measured = not_measured } } }, args.to, args.from)
     if not fs then
         notes[#notes + 1] = { kind = 'no-member-check', premise = 'class-space',
             why = ('a method on an object was NOT checked by name against the two versions\' classes: %s'):format(tostring(tsp)),
