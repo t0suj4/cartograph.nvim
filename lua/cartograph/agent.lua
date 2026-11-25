@@ -818,7 +818,7 @@ end
 -- exists only as report() lines, it was LEFT OUT rather than scraped — a missing
 -- verb is honest, a scraped one is a latent break. See the file's tail comment
 -- for the list of what was skipped and why.
-local ORDER = { 'graph_info', 'node_find', 'node_at', 'edges_callers', 'edges_callees',
+local ORDER = { 'graph_info', 'node_find', 'node_at', 'scope_at', 'edges_callers', 'edges_callees',
     'why', 'lint_run',
     'clones_find', 'cone', 'ladder', 'territory', 'census', 'sites', 'mentions', 'externals',
     -- THE VERSION AXIS (CART-0595), listed after the external surface because it
@@ -1189,6 +1189,122 @@ local function v_node_find(store, args)
 end
 
 -- ── verb: node_at ───────────────────────────────────────────────────────────
+
+-- ★ THE LOCALS IN SCOPE AT A LINE (CART-1897, flowpath FLOW-0126): node_at addresses DEFINITIONS, so a line inside a
+-- 5,700-line function answered the function, and which of its locals a hook at that line can read was awk and grep. The
+-- language's own scope model (spec.lexical_scopes, cartograph.scope — the binders the resolver uses) answers it: every
+-- binder of every scope enclosing the line that is declared by then, nearest scope first. A binder outside the line's
+-- innermost FUNCTION is an upvalue there; one a nearer scope rebinds is shadowed. `first_assignment`: the declaration's
+-- line when it carries a value, else the first write the language's write classifier (spec.is_write) sees to that same
+-- binder, else null — a parameter is assigned by its call.
+-- -> rows, notes | nil, why
+M.SCOPE_CAP = 500
+function M.scope_at(store, file, line)
+    local tsm, tsutil = require 'cartograph.providers.treesitter', require 'cartograph.spec.tsutil'
+    local lang = tsm.lang_of(file)
+    local spec = lang and tsm.spec[lang]
+    local scopes = spec and spec.lexical_scopes
+    if not scopes then return nil, 'no-scope-model' end
+    local any = ((store.by_file or {})[file] or {})[1]
+    local lines = any and store.content and store.content(any)
+        or require('cartograph.source').line_reader(store.data)(file)
+    if not lines then return nil, 'unreadable' end
+    local l0 = line - 1
+    if l0 < 0 or l0 >= #lines then return nil, 'out-of-range' end
+    local src = table.concat(lines, '\n')
+    local okp, root = pcall(require('cartograph.parsecache').root, require('cartograph.parseview').view(src, lang), lang)
+    if not (okp and root) then return nil, 'unparsed' end
+    local col = ((lines[line] or ''):find('%S') or 1) - 1
+    local node = root:named_descendant_for_range(l0, col, l0, col)
+    local sm = require('cartograph.scope').model(src, scopes)
+    local wg, isw = spec.write_gate, spec.is_write
+    local function first_write(name, b, sn)
+        if not (wg and isw) then return NUL end
+        local best
+        local stack = { sn }
+        while #stack > 0 do
+            local n = table.remove(stack)
+            local k = n:named_child_count()
+            if k == 0 then
+                local r, _, b0 = n:start()
+                local _, _, b1 = n:end_()
+                if r > b.row and b1 - b0 == #name and src:sub(b0 + 1, b1) == name and (not best or r < best) then
+                    local p = tsutil.parent(n)
+                    if p and wg[p:type()] and isw(n, p) and sm.binder(name, n) == b then best = r end
+                end
+            else for i = 0, k - 1 do stack[#stack + 1] = n:named_child(i) end end
+        end
+        return best and best + 1 or NUL
+    end
+    local rows, seen, later, outer = {}, {}, {}, false
+    local n = node
+    while n do
+        local entry = scopes[n:type()]
+        if entry then
+            local tab = sm.symtab(n, entry)
+            local names = {}
+            for nm in pairs(tab) do names[#names + 1] = nm end
+            table.sort(names, function (x, y)
+                local rx, ry = tab[x].row or -1, tab[y].row or -1
+                if rx ~= ry then return rx < ry end
+                return x < y
+            end)
+            local srow = select(1, n:range())
+            for _, nm in ipairs(names) do
+                local b = tab[nm]
+                if b.row == nil or b.row <= l0 then
+                    if #rows < M.SCOPE_CAP then
+                        rows[#rows + 1] = { name = nm, kind = entry.kind, line = (b.row or srow) + 1,
+                            first_assignment = b.row == nil and NUL
+                                or (not (b.byname and not b.alias) and b.row + 1) or first_write(nm, b, n),
+                            upvalue = outer, shadowed = seen[nm] or false,
+                            scope = { type = n:type(), line = srow + 1 } }
+                    end
+                    seen[nm] = true
+                elseif not seen[nm] then later[nm] = (b.row or srow) + 1 end
+            end
+            -- (past the line's innermost FUNCTION — a scope binding parameters — every binder is an upvalue)
+            if entry.kind == 'param' then outer = true end
+        end
+        n = tsutil.parent(n)
+    end
+    local notes = {}
+    local lt = {}
+    for nm, ln in pairs(later) do if not seen[nm] then lt[#lt + 1] = ('%s (line %d)'):format(nm, ln) end end
+    table.sort(lt)
+    if #lt > 0 then
+        notes[#notes + 1] = { kind = 'redeclared-later', premise = 'scope-model',
+            why = ('%d name(s) have their binder in an enclosing scope declared only AFTER this line, so they are not listed: %s. The scope model keeps ONE binder per name per scope (the last declaration): if a name was also declared there EARLIER, that earlier one is live here and missing — read the scope above this line for it'):format(#lt, table.concat(lt, ', ', 1, math.min(#lt, 12))),
+            evidence = { names = lt } }
+    end
+    return rows, notes
+end
+
+local function v_scope_at(store, args)
+    local file, why, hits = resolve_file(store, args.file)
+    if not file then return unknown_file(store, args.file, why, hits, 'file') end
+    local line = math.floor(tonumber(args.line) or 0)
+    local subject = { kind = 'position', file = file, line = line }
+    local rows, notes = M.scope_at(store, file, line)
+    if not rows then
+        return { subject = subject, result = {}, absence = 'frontier', absence_why = { premise = notes,
+            why = notes == 'no-scope-model' and 'this file\'s language declares no scope model (spec.lexical_scopes): its locals cannot be listed'
+                or notes == 'out-of-range' and ('line %d is outside the file'):format(line)
+                or ('the file could not be read as its language (%s)'):format(tostring(notes)),
+            evidence = { file = file } } }
+    end
+    notes[#notes + 1] = { kind = 'in-scope-not-liveness', premise = 'altitude',
+        why = 'the binders VISIBLE at the line, by the language\'s scope model — the names debug.getlocal / an upvalue reach there; whether each still holds a value is a dataflow question this does not answer',
+        evidence = { rows = #rows } }
+    if #rows >= M.SCOPE_CAP then
+        notes[#notes + 1] = { kind = 'clipped', premise = 'limit', why = ('the first %d binders, nearest scope first'):format(M.SCOPE_CAP), evidence = { limit = M.SCOPE_CAP } }
+    end
+    if #rows == 0 then
+        return { subject = subject, result = {}, absence = 'absent', absence_why = { premise = 'no-binder',
+            why = 'no local, parameter or file-level local is in scope at this line', evidence = { file = file, line = line } }, notes = notes }
+    end
+    return { subject = subject, result = rows, notes = notes }
+end
 
 local function v_node_at(store, args)
     local file, why, hits = resolve_file(store, args.file)
@@ -5561,6 +5677,18 @@ M.VERBS = {
             { name = 'line', type = 'integer', required = true, desc = '1-based line' },
         },
         run = v_node_at,
+    },
+    scope_at = {
+        answers = 'where-is-it',
+        refuses = { 'ambiguous-file', 'unknown-file' },
+        summary = 'the locals, parameters and upvalues in scope at file:line — each with its declaration line and first assignment, nearest scope first (CART-1897)',
+        subject = 'position',
+        tier_basis = 'observation', absences = { 'absent', 'frontier' },
+        args = {
+            { name = 'file', type = 'string', required = true, desc = 'path relative to the graph root (a unique trailing /-segment also resolves)' },
+            { name = 'line', type = 'integer', required = true, desc = '1-based line' },
+        },
+        run = v_scope_at,
     },
     edges_callers = {
         answers = 'who-uses-it',

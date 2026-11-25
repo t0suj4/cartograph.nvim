@@ -139,6 +139,7 @@ test('agent: an empty result NEVER arrives as a bare list — every verb names i
     -- is driven over the wire below.
     for _, c in ipairs({
         { 'node_at', { file = 'nosuchfile.lua', line = 1 }, 'unknown-file' },
+        { 'scope_at', { file = 'nosuchfile.lua', line = 1 }, 'unknown-file' },
         { 'edges_callers', {}, 'no-address' },
         { 'edges_callers', { node = 'no::such::id' }, 'unknown-node' },
         { 'edges_callers', { file = 'm.lua', line = 1 }, 'no-subject' },
@@ -340,6 +341,7 @@ test('agent: EVERY verb in the catalogue obeys the envelope invariant', function
     local calls = {
         graph_info = {}, node_find = { query = 'walk' },
         node_at = { file = 'm.lua', line = 3 },
+        scope_at = { file = 'm.lua', line = 3 }, -- (CART-1897)
         edges_callers = { node = idof('M.pub') },
         edges_callees = { node = idof('M.caller') },
         why = { file = 'm.lua', line = 4, col = 26 }, lint_run = {},

@@ -2,6 +2,21 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-25 — `scope_at`: the locals in scope at a file:line (agent surface)
+
+- New verb `scope_at { file, line }`. `node_at` addresses definitions, so a line inside a 5,700-line function answered
+  the function, and finding the locals a hook there can read took awk and grep (flowpath FLOW-0126).
+- It lists every binder of every scope around the line that is declared by then, nearest scope first, each with:
+  - `kind` and `line` (its declaration);
+  - `first_assignment`: the declaration when it has a value, else the first write to that binder;
+  - `upvalue`: declared outside the line's innermost function;
+  - `shadowed`: a nearer scope declares the same name.
+- The answer comes from the language's own scope model, the one the resolver uses. A language with none is a
+  frontier, `no-scope-model`.
+- The model keeps one binder per name per scope. A `redeclared-later` note names binders declared after the line,
+  since an earlier same-named declaration that is live there would be missing.
+- Measured: `flowtype.lua` inside `build()` gives 190 binders in 0.6 s.
+
 ## 2026-11-25 — `mentions` can answer per site and for one file (agent surface)
 
 - `mentions` answered per file, because its index is per (file, name). Grep parity had to be judged by hand, and the
