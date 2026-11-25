@@ -2,6 +2,22 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-25 — `template_counts`: how often a code shape occurs, grouped by one of its parts (agent surface)
+
+- New verb `template_counts { examples, holes, by, files?, trivia?, limit? }`. FLOW-0190 counted `type(x) == '<literal>'`
+  guards by literal with grep (961 table, 1 thread): the toolbelt's `template-sites` lists sites but never groups
+  them, and a read-only host refuses it because its compiled matcher runs generated Lua.
+- It is the same template query, now in `cartograph.templatequery` and shared with the tactic. It uses the algebra's own
+  matcher, so nothing executes and a read-only host runs it.
+- One row per value of the `by` hole, most frequent first, with its count per example, its spellings and the first
+  sites. A string literal is grouped by its content, so every quote style is one row. One holding a backslash is
+  grouped as written and flagged, never decoded. Several examples (`type(x) == t`, `type(x) ~= t`) answer as one
+  table.
+- On this repository: 2,128 sites over 15 values, including table 1,275 (913 `==` / 362 `~=`) and thread 1, in about
+  25 s per ask.
+- Row-joined with a bare-`type(` grep of the same files, every site is confirmed. Grep's 139 extra rows are
+  code-shaped text in comments and string literals, plus the excluded `tests/vendor/` directory.
+
 ## 2026-11-25 — C interpreter: +0 and -0 no longer join into +0 after the JIT warms up (cinterp, CART-1588)
 
 - In a full suite, the C interpreter sometimes answered an unknown condition over `0.0 : -0.0` as +0: the

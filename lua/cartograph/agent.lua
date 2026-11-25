@@ -821,7 +821,7 @@ end
 -- for the list of what was skipped and why.
 local ORDER = { 'graph_info', 'node_find', 'node_at', 'scope_at', 'node_text', 'edges_callers', 'edges_callees',
     'why', 'lint_run',
-    'clones_find', 'cone', 'ladder', 'territory', 'census', 'sites', 'mentions', 'externals',
+    'clones_find', 'cone', 'ladder', 'territory', 'census', 'sites', 'mentions', 'externals', 'template_counts',
     -- THE VERSION AXIS (CART-0595), listed after the external surface because it
     -- is that surface scored twice: the roster first (there is no from/to to
     -- guess at), then the READ diff, then the CALL diff it must not be mistaken
@@ -1567,6 +1567,86 @@ local function v_node_text(store, args)
         to_col = (last_b and last_b < last_len) and ((acol(stop, last_b) ~= NUL) and acol(stop, last_b) - 1 or NUL) or NUL,
         text = table.concat(out, '\n') })
     return { subject = subject, result = { row }, notes = notes }
+end
+
+-- ── verb: template_counts (CART-2054) — how often a code SHAPE occurs, grouped by what one of its holes binds ───────
+-- flowpath FLOW-0190 counted `type(x) == '<literal>'` guards by literal with grep (961 table, 1 thread): the template
+-- query existed as the toolbelt's template-sites, but a read-only host refuses it (its compiled matcher runs generated
+-- Lua, CART-1915) and it lists sites, never groups them. This is the same query (cartograph.templatequery) with the
+-- algebra's own matcher — nothing executes — grouped by the `by` hole's VALUE: a string literal by its content (any
+-- quote style is one row, each spelling counted), a number by its text, anything else by its printed text. Several
+-- `examples` (`type(x) == t`, `type(x) ~= t`) answer as one table, each row split per example.
+M.TEMPLATE_ROWS, M.TEMPLATE_SAMPLES = 50, 3
+local function v_template_counts(store, args)
+    local Q = require 'cartograph.templatequery'
+    local examples, holes = args.examples, args.holes
+    if #examples == 0 then return nil, 'template_counts: `examples` is empty — give at least one expression as code' end
+    local isHole = {}
+    for _, h in ipairs(holes) do isHole[h] = true end
+    if not isHole[args.by] then
+        return nil, ('template_counts: `by` = %q is not one of the holes (%s)'):format(tostring(args.by), table.concat(holes, ', '))
+    end
+    local Ts = {}
+    for i, ex in ipairs(examples) do
+        local T, why = Q.template(ex, holes)
+        if not T then return nil, 'template_counts: ' .. why end
+        Ts[i] = T
+    end
+    local files = (args.files ~= nil and args.files ~= NUL) and args.files or nil
+    local rows, by_value, per_example, total, escaped = {}, {}, {}, 0, 0
+    local read, ruled = 0, 0
+    for i, T in ipairs(Ts) do
+        per_example[i] = 0
+        local r = Q.each_site(store, T, files, { trivia = args.trivia == true, on_site = function (rel, line, values)
+            local value, kind, spelling = Q.value_of(values[args.by])
+            local key = kind:gsub('%-escaped$', '') .. '\0' .. value
+            local row = by_value[key]
+            if not row then
+                row = { value = value, kind = kind:gsub('%-escaped$', ''), n = 0, by_example = {}, spellings = {}, sites = {} }
+                for j, e in ipairs(examples) do row.by_example[j] = { example = e, n = 0 } end
+                by_value[key] = row; rows[#rows + 1] = row
+                if kind == 'string-escaped' then row.escaped = true; escaped = escaped + 1 end
+            end
+            row.n = row.n + 1
+            row.by_example[i].n = row.by_example[i].n + 1
+            row.spellings[spelling] = (row.spellings[spelling] or 0) + 1
+            if #row.sites < M.TEMPLATE_SAMPLES then row.sites[#row.sites + 1] = { file = rel, line = nn(line) } end
+            per_example[i] = per_example[i] + 1
+            total = total + 1
+        end })
+        -- (every example reads the same files; the counts of the LAST pass are the scope's)
+        read, ruled = r.files, r.prefiltered
+    end
+    local subject = { kind = 'template', examples = examples, holes = holes, by = args.by }
+    local notes = { { kind = 'lua-only', premise = 'altitude',
+        why = 'the examples are read as Lua and matched over the graph\'s .lua files (exactly, up to the example\'s own spacing unless trivia = true); other languages are not searched',
+        evidence = { files_read = read, ruled_out_by_text = ruled } } }
+    local tot = {}
+    for i, e in ipairs(examples) do tot[i] = { example = e, n = per_example[i] } end
+    notes[#notes + 1] = { kind = 'totals', premise = 'observation', why = ('%d site(s) over %d value(s)'):format(total, #rows),
+        evidence = { sites = total, values = #rows, by_example = tot } }
+    if escaped > 0 then
+        notes[#notes + 1] = { kind = 'escaped-literal', premise = 'altitude',
+            why = ('%d value(s) are string literals holding a backslash: grouped as written, not decoded (decoding would run them), so the same string spelled with and without an escape is two rows'):format(escaped),
+            evidence = { values = escaped } }
+    end
+    if total == 0 then
+        if read == 0 and ruled == 0 then
+            return { subject = subject, result = {}, absence = 'frontier', absence_why = { premise = 'no-lua-file',
+                why = 'no Lua file of the graph (or of `files`) could be read, so nothing was searched', evidence = { files = files or NUL } }, notes = notes }
+        end
+        return { subject = subject, result = {}, absence = 'absent', absence_why = { premise = 'template-occurs-nowhere',
+            why = ('no site of %s in %d Lua file(s) read (%d more ruled out by text: they lack a fixed token of the template)'):format(table.concat(examples, ' / '), read, ruled),
+            evidence = { files_read = read, ruled_out_by_text = ruled } }, notes = notes }
+    end
+    table.sort(rows, function (a, b) if a.n ~= b.n then return a.n > b.n end if a.kind ~= b.kind then return a.kind < b.kind end return a.value < b.value end)
+    local limit = math.floor(tonumber(args.limit ~= NUL and args.limit or nil) or M.TEMPLATE_ROWS)
+    if #rows > limit then
+        notes[#notes + 1] = { kind = 'clipped', premise = 'limit', why = ('the %d most frequent of %d values'):format(limit, #rows),
+            evidence = { limit = limit, values = #rows } }
+        for i = #rows, limit + 1, -1 do rows[i] = nil end
+    end
+    return { subject = subject, result = rows, notes = notes }
 end
 
 --- BLOCKERS RELEVANT TO "COULD A CALLER BE HIDDEN". lint.alibi computes the
@@ -5812,6 +5892,22 @@ M.VERBS = {
             { name = 'from_col', type = 'integer', desc = '1-based CHARACTER column of line `from` the text starts at, inside the span — to continue inside a long line (a clipped note\'s next_col; CART-2313)' },
         }),
         run = v_node_text,
+    },
+    template_counts = {
+        answers = 'templates',
+        refuses = {},
+        summary = 'how often a code SHAPE occurs across the tree\'s Lua files, grouped by what one of its holes binds — `type(x) == t` and `type(x) ~= t` counted per literal: one row per value (a string by its content, any quote style), its count split per example, its spellings and the first sites. Nothing executes: the algebra\'s own matcher (CART-2054)',
+        subject = 'query',
+        tier_basis = 'observation', absences = { 'absent', 'frontier' },
+        args = {
+            { name = 'examples', type = 'array', items = 'string', required = true, desc = 'expressions as Lua code, each a template (`type(x) == t`); several answer as one table, each row split per example' },
+            { name = 'holes', type = 'array', items = 'string', required = true, desc = 'the identifiers of the examples that are holes (`x`, `t`); every other part is fixed' },
+            { name = 'by', type = 'string', required = true, desc = 'the hole whose bound value groups the rows (`t`)' },
+            { name = 'files', type = 'array', items = 'string', desc = 'restrict to these files (relative to the graph root; default every .lua file)' },
+            { name = 'trivia', type = 'boolean', desc = 'match modulo whitespace and comments (`type(x)==t` is a site of `type(x) == t`)' },
+            { name = 'limit', type = 'integer', desc = 'max rows, most frequent first (default 50); a clip is a note' },
+        },
+        run = v_template_counts,
     },
     edges_callers = {
         answers = 'who-uses-it',
