@@ -23,9 +23,19 @@ for i = 1, 300 do eqs[i] = { 1.5, 1.5 } end
 driver(eqs)
 return driver({ { 0.0, -0.0 }, { 1.5, -1.5 }, { 1.5, 2.5 }, { 1 / 0, -1 / 0 } })
 ]]
+-- (each try from FLUSHED traces, and several tries: in a full-suite worker the traces and hot counters other specs left
+-- can keep the harness from recording its own root trace — the control once did not reproduce there and the test
+-- skipped, CART-2315. -> the count per round)
+local ROUNDS = 5
 local function hot_equal_then_differ(bits)
-    return assert(load(HARNESS, '=bitcast-harness'))(bits)
+    local out = {}
+    for i = 1, ROUNDS do
+        if jit and jit.flush then jit.flush() end
+        out[i] = assert(load(HARNESS, '=bitcast-harness'))(bits)
+    end
+    return out
 end
+local function max(l) local m = 0; for _, x in ipairs(l) do if x > m then m = x end end; return m end
 
 test('bitcast: round trips — a double\'s bits and back, a float\'s, the signed zeros apart (CART-1588)', function ()
     eq(0ULL, BC.f64_bits(0.0))
@@ -40,12 +50,12 @@ end)
 
 test('bitcast: a comparison of bits that went hot on EQUAL values still tells different values apart (CART-1588)', function ()
     if not jit or not jit.status() then skip 'the JIT is off: no trace to record' end
-    eq(0, hot_equal_then_differ(BC.f64_bits), 'f64_bits')
-    eq(0, hot_equal_then_differ(function (x) return BC.f32_bits(x) end), 'f32_bits')
+    eq(0, max(hot_equal_then_differ(BC.f64_bits)), 'f64_bits, every round')
+    eq(0, max(hot_equal_then_differ(function (x) return BC.f32_bits(x) end)), 'f32_bits, every round')
     -- the CONTROL: the pointer-cast pun the helper replaced, its buffers reached through a table (no constant base).
     -- It must reproduce here, or the check above proves nothing on this LuaJIT build.
     local B = { d = ffi.new('double[1]') }; B.u = ffi.cast('uint64_t *', B.d)
-    local bad = hot_equal_then_differ(function (x) local d, u = B.d, B.u; d[0] = x; return u[0] end)
+    local bad = max(hot_equal_then_differ(function (x) local d, u = B.d, B.u; d[0] = x; return u[0] end))
     if bad == 0 then skip 'this LuaJIT build does not reproduce the pointer-cast hazard: the check above is vacuous here' end
-    eq(4, bad, 'the old idiom reports every differing pair equal — the CART-1588 mechanism')
+    eq(4, bad, 'the old idiom reports every differing pair equal in some round — the CART-1588 mechanism')
 end)
