@@ -12,7 +12,7 @@ local M = {}
 
 local ffi = require 'ffi'
 local u64 = ffi.typeof('uint64_t[1]')
-local f64 = ffi.typeof('double[1]')
+local BC = require 'cartograph.bitcast' -- (CART-1588: a union, never a pointer-cast pun)
 
 --- a deterministic xorshift64* generator -> { int(lo, hi), pick(list), chance(p) }
 function M.rng(seed)
@@ -35,9 +35,7 @@ function M.encode(v)
     local t = type(v)
     if t == 'number' then
         if v ~= v then return 'n:nan' end
-        local d = f64(v)
-        local b = ffi.cast('uint64_t*', d)[0]
-        return 'n:' .. bit.tohex(b, 16)
+        return 'n:' .. bit.tohex(BC.f64_bits(v), 16)
     elseif t == 'string' then
         return 's:' .. (v:gsub('.', function (c) return ('%02x'):format(c:byte()) end))
     end
@@ -46,7 +44,7 @@ end
 
 local function hex(s) return (s:gsub('.', function (c) return ('%02x'):format(c:byte()) end)) end
 -- an ARGUMENT's wire form: a number by its bits (`n` + 16 hex digits — tostring() would round it), a string by bytes
-local function bits_of(d) local b = f64(d); return ffi.cast('uint64_t*', b)[0] end
+local function bits_of(d) return BC.f64_bits(d) end
 local function arg_enc(v)
     if type(v) == 'number' then return 'n' .. bit.tohex(bits_of(v), 16) end
     return hex(v)
@@ -61,7 +59,7 @@ local function from_bits(u)
     if bit.band(b[0], 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL and bit.band(b[0], 0x000fffffffffffffULL) ~= 0ULL then
         return bit.band(b[0], 0x8000000000000000ULL) ~= 0ULL and 0 / 0 or -(0 / 0)
     end
-    return ffi.cast('double*', b)[0]
+    return BC.bits_f64(b[0])
 end
 
 M.FAMILIES = {}

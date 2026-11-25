@@ -2,6 +2,20 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-25 — C interpreter: +0 and -0 no longer join into +0 after the JIT warms up (cinterp, CART-1588)
+
+- In a full suite, the C interpreter sometimes answered an unknown condition over `0.0 : -0.0` as +0: the
+  `cinterp_spec` flake, seen 6 times.
+- Cause: doubles were compared by their bits read through a pointer cast (`double[1]` stored, `uint64_t *` loaded).
+  LuaJIT's alias analysis treats different types as never aliasing (`lj_opt_mem.c`, `aa_xref`). A trace recorded on
+  an equal pair therefore reused its first load, and every later double comparison said "equal", including in a fresh
+  analyzer in the same process.
+- Every bit reinterpretation now goes through `cartograph.bitcast`, a union, which LuaJIT reloads. This covers
+  cinterp's comparison, keys and memory reads, the IR interpreter's bitcasts, `ir.lua`'s hex doubles,
+  `numbers-tvis` and `libdiff`.
+- Reproduced deterministically: joining equal doubles 300 times, then asking the unknown case, went wrong in 8 of 8
+  processes before the fix (2 to 5 of 5 rounds each) and 0 after.
+
 ## 2026-11-25 — `node_text` windows by column on a long line (agent surface)
 
 - In a minified file every definition shares one line, so `node_text` answered the line's first 64 KiB: a definition

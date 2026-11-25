@@ -170,9 +170,10 @@ int nan_self(int c) { double n = 0.0 / 0.0; return (n == n) * 10 + (n != n); }
 ]])
     eq('i9LL:32s', ret('both', { CI._int(0), n = 1 }), 'two calls with different doubles are two summaries')
     eq('i10LL:32s', ret('zeros', { CI._int(0), n = 1 }), '1/+0 > 0, 1/-0 < 0: the sign reaches the callee')
-    -- ⚠ FLAKY ONCE IN A FULL PARALLEL RUN (CART-1588): the unknown-condition case answered the c = 1 result. When it
-    -- does, dump what decides a replay — the raw returns, the shared analyzer's memo, a FRESH analyzer's answer
-    -- (shared state vs nondeterminism) and the sign-of-zero probes at that moment — then fail as before.
+    -- ⚠ WAS FLAKY IN FULL SUITES (CART-1588, fixed): the unknown-condition case answered the c = 1 result — a JIT trace
+    -- of veq recorded on an EQUAL pair reused its first bits load (a pointer-cast pun; see cartograph.bitcast), so +0
+    -- and -0 compared equal. The next test reproduces it deterministically. The dump stays: if this case ever fails
+    -- again it records the raw returns, the memo, a FRESH analyzer's answer and the sign-of-zero probes.
     local want = { 'i1LL:32s', 'i0LL:32s', '?' }
     local got, raws = {}, {}
     for i, args in ipairs({ { CI._int(1), n = 1 }, { CI._int(0), n = 1 }, { n = 1 } }) do
@@ -202,4 +203,27 @@ int nan_self(int c) { double n = 0.0 / 0.0; return (n == n) * 10 + (n != n); }
     end
     eq(want, got, 'an unknown condition over +0 / -0 is an unknown sign, not one of them')
     eq('i1LL:32s', ret('nan_self', { CI._int(0), n = 1 }), 'NaN is not equal to itself (C), whatever the key says')
+end)
+
+-- CART-1588: the flake, deterministic. Joining EQUAL doubles hundreds of times makes veq's double comparison a hot trace
+-- RECORDED ON AN EQUAL PAIR; with the old `double[1]` + `uint64_t *` pun, LuaJIT's strict aliasing (different types do
+-- not alias) let that trace reuse the first bits load, so every double comparison after it said "equal" — and a FRESH
+-- analyzer in the same process answered +0 for an unknown condition over +0 / -0, as all six dumps showed.
+test('cinterp: +0 / -0 under an unknown condition stay unknown AFTER the double join has gone hot on equal values (CART-1588)', function ()
+    if not ready() then skip 'no C parser' end
+    local SRC = 'int same(int c) { double r = c ? 1.5 : 1.5; return r > 1.0; }\nint joined(int c) { double r = c ? 0.0 : -0.0; return 1.0 / r > 0; }\n'
+    -- (which trace LuaJIT records varies by process — one round caught the old code in ~5 of 6 processes — so FIVE
+    -- rounds, each from flushed traces: on the old code every one of 8 processes went wrong in 2..5 of them)
+    local wrong = {}
+    for round = 1, 5 do
+        if jit and jit.flush then jit.flush() end
+        for _ = 1, 300 do local _, warm = engine(SRC); warm('same', { n = 1 }) end
+        local _, ret = engine(SRC)
+        local got = ret('joined', { n = 1 })
+        if got ~= '?' then wrong[#wrong + 1] = ('round %d: %s'):format(round, got) end
+    end
+    eq({}, wrong, 'a fresh analyzer after the warm-up: the sign stays unknown, every round')
+    local _, ret = engine(SRC)
+    eq('i1LL:32s', ret('joined', { CI._int(1), n = 1 }))
+    eq('i0LL:32s', ret('joined', { CI._int(0), n = 1 }))
 end)

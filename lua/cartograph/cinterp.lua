@@ -207,9 +207,9 @@ local function kids(n) local o = {} for _, c in tsutil.inext, n, -1 do if c:name
 -- ★ A DOUBLE IS ITS BITS (CART-1322 follow-up): -0.0 == 0.0 and NaN ~= NaN, so `==` is not "the same value" — a join
 -- would merge +0 and -0 into one, and a call's memo key would have no value at all (two calls of sgn(1.5) / sgn(-1.5)
 -- shared one summary: 11 where C says 9)
-local dbits_d = ffi.new('double[1]')
-local dbits_u = ffi.cast('uint64_t *', dbits_d)
-local function dbits(x) dbits_d[0] = x; return dbits_u[0] end
+-- (through cartograph.bitcast's UNION, never a `double[1]` + `uint64_t *` cast: LuaJIT's strict aliasing let a trace
+-- recorded on an equal pair reuse the first load, and +0 / -0 joined into +0 — CART-1588)
+local dbits = require('cartograph.bitcast').f64_bits
 local function veq(a, b)
     if a == nil or b == nil then return a == b end
     if a.k ~= b.k then return false end
@@ -469,8 +469,7 @@ function M.analyzer(ctx)
     }
     local layout, reps = ctx.layout, ctx.reps
     local memory = ctx.memory or {}
-    local mbits = ffi.new('uint64_t[1]')
-    local mdbl = ffi.cast('double *', mbits)
+    local bitcast = require 'cartograph.bitcast' -- (CART-1588: never a pointer-cast pun)
     local function readmem(p)
         if not (p and p.k == 'addr' and p.to) then return nil end
         local base = bit.band(p.v, bit.bnot(I64(7)))
@@ -478,7 +477,7 @@ function M.analyzer(ctx)
         if not h then return nil end
         local u = U64(tonumber(h:sub(1, 8), 16)) * U64(2 ^ 32) + U64(tonumber(h:sub(9), 16))
         local t = p.to
-        if t.k == 'd' then if p.v ~= base then return nil end mbits[0] = u; return { k = 'd', v = mdbl[0] } end
+        if t.k == 'd' then if p.v ~= base then return nil end return { k = 'd', v = bitcast.bits_f64(u) } end
         if t.k == 'p' then if p.v ~= base then return nil end return { k = 'addr', v = I64(u), to = t.to } end
         if t.k ~= 'i' then return nil end
         local off = tonumber(p.v - base)
@@ -486,8 +485,6 @@ function M.analyzer(ctx)
         return int(I64(bit.rshift(u, off * 8)), t.w, t.u)
     end
     local fr = ctx.frame or {}
-    local fbits = ffi.new('uint64_t[1]')
-    local fdbl = ffi.cast('double *', fbits)
     local fcache = {}
     --- a slot's field at one tag, read from that tag's representative
     local function read_field(tag, path)
@@ -509,7 +506,7 @@ function M.analyzer(ctx)
                 -- ★ a NaN comes back CANONICAL: a GC tag's word IS a payload NaN, and an ffi load does not canonicalize
                 if bit.band(u, U64(0x7ff00000) * U64(2 ^ 32)) == U64(0x7ff00000) * U64(2 ^ 32) and bit.band(u, U64(0xfffff) * U64(2 ^ 32) + U64(0xffffffff)) ~= U64(0) then
                     r = { k = 'd', v = 0 / 0 }
-                else fbits[0] = u; r = { k = 'd', v = fdbl[0] } end
+                else r = { k = 'd', v = bitcast.bits_f64(u) } end
             else
                 local w = tonumber(f.cls:match('%d+'))
                 r = int(I64(off == 0 and u or bit.rshift(u, off * 8)), w, f.cls:sub(1, 1) == 'u')

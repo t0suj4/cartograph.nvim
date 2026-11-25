@@ -34,10 +34,7 @@ local function signed(x)
     if top == U64(1) then return ffi.cast('int64_t', x.v) - ffi.cast('int64_t', bit.lshift(U64(1), x.w)) end
     return ffi.cast('int64_t', x.v)
 end
-local dbits = ffi.new('uint64_t[1]')
-local ddbl = ffi.cast('double *', dbits)
-local fbits = ffi.new('uint32_t[1]')
-local fflt = ffi.cast('float *', fbits)
+local BC = require 'cartograph.bitcast' -- (a reinterpretation through a UNION, never a pointer cast: CART-1588)
 
 -- ── per-element vectors ────────────────────────────────────────────────────────────────────────────────────────
 local function at(v, e) if v and v.k == 'vec' then return v.by[e] end return v end
@@ -210,10 +207,10 @@ end
 local function cast(op, v, from, to)
     if v == nil then return nil end
     if op == 'bitcast' or op == 'addrspacecast' then
-        if v.k == 'i' and to.k == 'f' and to.w == 64 then dbits[0] = v.v; return { k = 'f', v = ddbl[0] } end
-        if v.k == 'f' and to.k == 'i' and to.w == 64 then ddbl[0] = v.v; return int(dbits[0], 64) end
-        if v.k == 'i' and to.k == 'f' and to.w == 32 then fbits[0] = tonumber(v.v); return { k = 'f', v = fflt[0] } end
-        if v.k == 'f' and to.k == 'i' and to.w == 32 then fflt[0] = v.v; return int(fbits[0], 32) end
+        if v.k == 'i' and to.k == 'f' and to.w == 64 then return { k = 'f', v = BC.bits_f64(v.v) } end
+        if v.k == 'f' and to.k == 'i' and to.w == 64 then return int(BC.f64_bits(v.v), 64) end
+        if v.k == 'i' and to.k == 'f' and to.w == 32 then return { k = 'f', v = BC.bits_f32(tonumber(v.v)) } end
+        if v.k == 'f' and to.k == 'i' and to.w == 32 then return int(BC.f32_bits(v.v), 32) end
         return v
     end
     if op == 'trunc' then if v.k ~= 'i' then return nil end return int(v.v, to.w) end
@@ -425,7 +422,7 @@ function M.analyzer(prog, ctx)
             local off = p.o - base
             if off + n > 8 then return nil end
             if rty.k == 'p' then if off ~= 0 then return nil end if wd == U64(0) then return { k = 'p', r = 'null', o = 0 } end return { k = 'p', r = 'abs', o = tonumber(wd) } end
-            if rty.k == 'f' and rty.w == 64 and off == 0 then dbits[0] = wd; return { k = 'f', v = ddbl[0] } end
+            if rty.k == 'f' and rty.w == 64 and off == 0 then return { k = 'f', v = BC.bits_f64(wd) } end
             if rty.k == 'i' then return int(off == 0 and wd or bit.rshift(wd, off * 8), rty.w) end
             return nil
         end

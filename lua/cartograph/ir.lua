@@ -63,8 +63,7 @@ function M.int64(text)
     if neg then v = U64(0) - v end
     return v
 end
-local dbits = ffi.new('uint64_t[1]')
-local ddbl = ffi.cast('double *', dbits)
+local BC = require 'cartograph.bitcast' -- (CART-1588: a union, never a pointer-cast pun)
 
 -- ── the parser over one line's tokens ──────────────────────────────────────────────────────────────────────────
 local P = {}
@@ -168,7 +167,7 @@ function P:value(ty)
     if x == 'zeroinitializer' then return { k = 'c', zero = true } end
     if c == '-' or c:match('%d') then
         if ty and ty.k == 'f' then
-            if x:sub(1, 2) == '0x' and ty.w == 64 then dbits[0] = M.int64(x); return { k = 'c', f = ddbl[0] } end
+            if x:sub(1, 2) == '0x' and ty.w == 64 then return { k = 'c', f = BC.bits_f64(M.int64(x)) } end
             if x:sub(1, 2) == '0x' then return { k = 'c', undef = true } end
             return { k = 'c', f = tonumber(x) }
         end
