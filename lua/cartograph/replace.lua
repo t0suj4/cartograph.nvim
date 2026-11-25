@@ -58,6 +58,18 @@ function M.plan(store, opts)
         return nil, ('%s spans lines %d..%d but %s has %d — the graph is stale, re-open it')
             :format(tostring(n.name), s + 1, e + 1, n.file, #lines), 'stale'
     end
+    -- ★ A SPAN INSIDE THE DEFINITION (CART-1932, the BNW port bot): a 4-line change had to resubmit a ~35-line body.
+    -- `opts.from` / `opts.to` (1-based, inclusive) replace those lines only — inside the definition's own span, or the
+    -- call is ill-posed. The guards are the same, and `spans-unchanged` checks exactly the lines being replaced
+    local whole = true
+    if opts.from ~= nil or opts.to ~= nil then
+        local f, t = tonumber(opts.from), tonumber(opts.to)
+        if not (f and t) or f > t or f - 1 < s or t - 1 > e then
+            return nil, ('lines %s..%s are not a span inside %s (lines %d..%d)')
+                :format(tostring(opts.from), tostring(opts.to), tostring(n.name), s + 1, e + 1), 'ill-posed'
+        end
+        s, e, whole = math.floor(f) - 1, math.floor(t) - 1, false
+    end
     -- ★ THE OLD TEXT RIDES ON THE PLAN so a reader can see what is being swapped, and
     -- so a preview's diff is about the definition rather than about the file.
     local old = {}
@@ -69,16 +81,19 @@ function M.plan(store, opts)
         -- verb rather than an omission. `comment-inert` belongs to prose,
         -- `shape-preserved` to a container whose shape was derived; neither has a
         -- counterpart here, because nothing about the payload was derived.
-        guards = { 'parses' },
+        guards = { 'parses', 'spans-unchanged' },
+        rel = n.file, -- (spans-unchanged: the lines being replaced, exactly as captured)
         generation = store.generation,
         touched = { n.file },
         stamps = { [n.file] = txn.disk_stamp(root, n.file) },
         hazards = {},
         target = { id = n.id, name = n.name, file = n.file, ref = store.ref_of(n.id) },
         at = { s = s, e = e },
+        whole = whole,
         old = old,
         new = vim.split(text, '\n', { plain = true }),
     }
+    plan.dels = { { s = s, e = e, old = old } }
     -- ★★★ WHERE THE BYTES CAME FROM, DECLARED (CART-1018). The header's "strictly
     -- weaker guarantee" is true of SUPPLIED text and NOT of text this tree DERIVED -- and
     -- until now the verb could not tell the two apart, so `transplant` (which derives real
@@ -133,7 +148,7 @@ function M.plan(store, opts)
             .. ' derived from the tree: nothing here can claim anything about what it does'
     end
     plan.desc = { name = plan.target.name, file = plan.target.file,
-        origin = origin, derived_by = opts.derived_by }
+        origin = origin, derived_by = opts.derived_by, lines = not whole and { s + 1, e + 1 } or nil }
     return txn.protocol(plan, M.edits_for)
 end
 
@@ -151,6 +166,49 @@ function M.edits_for(plan)
         for i = #plan.new, 1, -1 do table.insert(lines, plan.at.s + 1, plan.new[i]) end
         return table.concat(lines, '\n')
     end
+end
+
+--- THE STATEMENT THAT STARTS ON `line` (1-based) inside definition `n` -> from, to (1-based lines) | nil, why.
+--- A statement is a named child of a BLOCK, and which nodes are blocks the language's own scope model says
+--- (spec.lexical_scopes: a scope of kind local / module — not a function's `param` scope): from the deepest node at the
+--- line's first non-blank column, up to the node whose parent is such a block. A line inside a statement that began
+--- earlier — the second line of a multi-line call — is refused, naming where that statement starts.
+function M.statement_span(store, n, line)
+    local root = store.data.root
+    local src = n and n.file and txn.read_file(root, n.file)
+    if not src then return nil, 'cannot read the definition\'s file', 'stale' end
+    local s, e = atr.sl(n.range), atr.el(n.range)
+    local l0 = math.floor(tonumber(line) or 0) - 1
+    if l0 <= s or l0 > e then
+        return nil, ('line %d is not a line INSIDE %s (lines %d..%d; its first line is the definition itself)'):format(l0 + 1, tostring(n.name), s + 1, e + 1), 'ill-posed'
+    end
+    local text = vim.split(src, '\n', { plain = true })[l0 + 1] or ''
+    local c0 = (text:find('%S') or 0) - 1
+    if c0 < 0 then return nil, ('line %d is blank'):format(l0 + 1), 'ill-posed' end
+    local tsm = require 'cartograph.providers.treesitter'
+    local lang = tsm.parse_lang(n.file)
+    local spec = lang and tsm.spec[tsm.lang_of(n.file) or lang]
+    local scopes = spec and spec.lexical_scopes
+    if not scopes then
+        return nil, ('%s declares no scope model (spec.lexical_scopes), so no statement can be told from a block: give `from` / `to`'):format(tostring(lang)), 'frontier'
+    end
+    local okp, parser = pcall(vim.treesitter.get_string_parser, require('cartograph.parseview').view(src, lang), lang)
+    local okt, tree = false, nil
+    if okp then okt, tree = pcall(function () return parser:parse()[1] end) end
+    if not (okt and tree) then return nil, ('%s does not parse as %s here'):format(n.file, tostring(lang)), 'frontier' end
+    local nd = tree:root():named_descendant_for_range(l0, c0, l0, c0)
+    while nd do
+        local p = nd:parent()
+        if not p then nd = nil; break end
+        local sc = scopes[p:type()]
+        if sc and sc.kind ~= 'param' then break end
+        nd = p
+    end
+    if not nd then return nil, ('no statement starts on line %d'):format(l0 + 1), 'ill-posed' end
+    local sr, _, er = nd:range()
+    if sr <= s then return nil, ('line %d belongs to the definition itself (its header or its end), not to a statement in it'):format(l0 + 1), 'ill-posed' end
+    if sr ~= l0 then return nil, ('line %d is inside a statement that starts on line %d: give that line, or `from` / `to`'):format(l0 + 1, sr + 1), 'ill-posed' end
+    return sr + 1, er + 1
 end
 
 function M.preview(store, plan) return txn.dryrun(store, plan) end

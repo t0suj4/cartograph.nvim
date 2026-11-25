@@ -2,6 +2,18 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-25 — `txn_plan_replace` replaces a statement or a line range inside a definition (agent surface, CART-1932)
+
+- `txn_plan_replace` swapped a whole definition, so a 4-line change resubmitted a ~35-line body (the BNW port bot).
+- It now also takes a span inside the definition, and `text` replaces only those lines.
+  - `target_line`: the statement that starts on that line, its whole span however many lines. A statement is a named
+    child of a block as the language's scope model declares it (`spec.lexical_scopes`), so no statement-type list
+    exists. A continuation line of a multi-line statement, or the definition's own header or `end`, is a usage error
+    naming where its statement starts. So is the body line of an expression-bodied lambda.
+  - `from` / `to`: a line range inside the definition. Outside it, or half-given, is a usage error naming the span.
+- Guards are now `parses` + `spans-unchanged`: the lines being replaced, as the plan captured them, are compared at
+  apply. The preview diff is the same unified diff. The subject kind is `statement`.
+
 ## 2026-11-25 — `txn_plan_text`: write verbs for files outside the graph (agent surface, CART-1931)
 
 - New verb `txn_plan_text { file, from, to, text }`. The write verbs addressed the graph only, so a port's `info.json`

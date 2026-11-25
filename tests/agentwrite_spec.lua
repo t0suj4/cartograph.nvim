@@ -1300,7 +1300,7 @@ test('agentwrite: the plan DECLARES what it did not verify, on every answer', fu
     ok(said.why:find('M.dbl', 1, true), 'naming the definition it will overwrite')
 end)
 
-test('agentwrite: replace declares `parses` and nothing it cannot honour', function ()
+test('agentwrite: replace declares `parses` and `spans-unchanged`, and nothing it cannot honour', function ()
     -- ⚠ THE TRIPWIRE. `comment-inert` belongs to prose and `shape-preserved` to a
     -- container whose shape was DERIVED; neither has a counterpart here, because
     -- nothing about the payload was derived. A verb that declared one would be
@@ -1311,8 +1311,9 @@ test('agentwrite: replace declares `parses` and nothing it cannot honour', funct
     ingest(mkroot { ['r.lua'] = REPL })
     local rp = require 'cartograph.replace'
     local plan = assert(rp.plan(store, { node = idof('M.dbl'), text = 'function M.dbl() end' }))
-    eq(1, #plan.guards, 'exactly one guard')
-    eq('parses', plan.guards[1])
+    -- (CART-1932: and `spans-unchanged` — the lines it replaces, captured by the plan ITSELF, compared at apply: a check it
+    -- can honour, which a span inside the definition needs)
+    eq({ 'parses', 'spans-unchanged' }, plan.guards, 'exactly these two')
     ok(#plan.hazards >= 1, 'and the standing hazard rides on the plan itself')
     ok(plan.hazards[1]:find('supplied, not derived', 1, true),
         'saying the payload was not derived: ' .. plan.hazards[1])

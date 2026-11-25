@@ -4684,7 +4684,22 @@ local function v_txn_plan_replace(store, args)
     local n, bad = write_subject(store, args)
     if not n then return bad end
     local rp = require 'cartograph.replace'
-    local plan, why, class = rp.plan(store, { node = n.id, text = args.text })
+    -- (a SPAN inside the definition, CART-1932: `from`/`to`, or `target_line` — the statement that starts there)
+    local from, to = args.from, args.to
+    if from == NUL then from = nil end
+    if to == NUL then to = nil end
+    local tl = args.target_line ~= NUL and args.target_line or nil
+    if tl ~= nil and (from ~= nil or to ~= nil) then
+        return nil, 'txn_plan_replace: give `target_line` (a statement) OR `from`/`to` (a line range), not both'
+    end
+    if (from == nil) ~= (to == nil) then return nil, 'txn_plan_replace: a line range needs both `from` and `to`' end
+    if tl ~= nil then
+        local f, t = rp.statement_span(store, n, tl)
+        if not f then return nil, 'txn_plan_replace: ' .. tostring(t) end
+        from, to = f, t
+    end
+    local plan, why, class = rp.plan(store, { node = n.id, text = args.text, from = from, to = to })
+    if not plan and class == 'ill-posed' and from ~= nil then return nil, 'txn_plan_replace: ' .. tostring(why) end
     if not plan then
         return refuse('cannot-plan',
             ('%s cannot be replaced: %s'):format(tostring(n.name), tostring(why)),
@@ -4701,6 +4716,7 @@ local function v_txn_plan_replace(store, args)
     return {
         subject = { plan = pid, verb = plan.verb, node = noderow(store, n.id),
             replaced_lines = #(plan.old or {}), new_lines = #(plan.new or {}),
+            from = plan.at.s + 1, to = plan.at.e + 1, whole = plan.whole,
             touched = plan.touched, generation = plan.generation, previewed = false },
         result = { { name = nn(n.name), file = nn(n.file),
             role = ('%d line(s) replaced by %d'):format(#(plan.old or {}), #(plan.new or {})) } },
@@ -6451,8 +6467,8 @@ M.VERBS = {
     txn_plan_replace = {
         answers = 'change-it',
         refuses = { 'ambiguous-file', 'cannot-plan', 'no-address', 'no-subject', 'ref-caveat', 'stale-ref', 'unknown-file', 'unknown-node' },
-        summary = 'PROPOSE swapping a definition\'s text for text YOU supply — the destination for a rendered edit (transplant). ⚠ ITS GUARANTEE IS THE WEAKEST OF THE WRITE VERBS: the text is not derived from this graph, so the plan checks only that the result PARSES and that the file has not moved. It does NOT check that the replacement defines the same name, keeps its arity, or relates to what it replaces',
-        subject = 'node',
+        summary = 'PROPOSE swapping a definition\'s text for text YOU supply — the destination for a rendered edit (transplant). The whole definition, or ONE statement in it (`target_line`) or a line range (`from`/`to`), so a 4-line change resubmits 4 lines (CART-1932). ⚠ ITS GUARANTEE IS THE WEAKEST OF THE WRITE VERBS: the text is not derived from this graph, so the plan checks only that the result PARSES and that the file has not moved. It does NOT check that the replacement defines the same name, keeps its arity, or relates to what it replaces',
+        subject = 'statement', -- (narrowable to ONE statement by target_line, or a line range by from/to: CART-1932)
         tier_basis = 'observation',
         -- ⚠ NO `needs_calls`: this verb does not touch call sites and does not pretend
         -- to. The merge verb needs the call graph because it REWRITES callers; this one
@@ -6468,6 +6484,11 @@ M.VERBS = {
                     desc = 'the replacement source, exactly as it should read. Newlines separate lines; nothing is re-indented, because indentation is part of the text you are supplying' },
             }
             for _, x in ipairs(ADDRESS) do a[#a + 1] = x end
+            -- (CART-1932: a SPAN inside the definition instead of the whole of it — `text` then replaces those lines only)
+            a[#a + 1] = { name = 'target_line', type = 'integer',
+                desc = 'replace ONE statement: the one that starts on this line (1-based) inside the definition — its whole span, however many lines' }
+            a[#a + 1] = { name = 'from', type = 'integer', desc = 'or a line range inside the definition: its first line (1-based) — with `to`' }
+            a[#a + 1] = { name = 'to', type = 'integer', desc = 'the range\'s last line, inclusive' }
             return a
         end)(),
         run = v_txn_plan_replace,
