@@ -92,3 +92,12 @@ test('targetbehind: no note when the target is the declared minor or newer, or t
         vim.fn.delete(root, 'rf')
     end)
 end)
+
+-- CART-1941 (the same bot): `ports` — the external call sites of a port without a target — was never discovered from
+-- the portability verbs. portability_targets now points to it, and the pointer names a verb that exists.
+test('portability_targets points to `ports`, a verb that exists (CART-1941)', function ()
+    local a = agent.answer(store, 'portability_targets', {})
+    local n = note(a, 'sites-without-a-target')
+    ok(n and n.why:find('--no-profile-mint', 1, true), vim.inspect(n))
+    ok(agent.VERBS[n.evidence.verb], 'the verb it names: ' .. tostring(n.evidence.verb))
+end)

@@ -249,6 +249,12 @@ verb returns those rows with `lualib = { verdict, evidence }` and counts them in
 `portability_targets` gives the from/to vocabulary, and lists non-targets with the reason
 they are blocked. Guessing profile names is what it exists to prevent.
 
+`portability_sites` gives each external call site the verdict of a from → to move. Without a
+second version, **`ports`** (the FEDERATE row) lists the same population: every call the band
+left unresolved that its profile disposed, with the callee, the enclosing function and the
+1-based file:line. It needs a host started with `--profile <runtime> --no-profile-mint`; by
+default the host mints those calls into the graph, and `ports` answers `absent`.
+
 A `lost=0` answer is `absent` — a real result meaning the move loses nothing this code
 reads. It is not the same as a refusal (the two profiles cannot be compared) or
 `unavailable` (no profile ships for that version). The three render differently on

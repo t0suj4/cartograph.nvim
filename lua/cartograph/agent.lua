@@ -3422,7 +3422,11 @@ local function v_portability_targets()
     return { result = rows, notes = { { kind = 'a-target-is-not-an-artifact',
         premise = 'capability',
         why = 'every shipped artifact is listed, including the ones that can answer no name question at all — `names` says whether it may be a from/to for portability_move, `data` whether it can answer a prototype question, and `reason` names the mechanism when it can be neither. An artifact that is no target is not a worthless file, it is the wrong key space for this question.',
-        evidence = NUL } } }
+        evidence = NUL },
+        -- (CART-1941: the BNW port bot worked the portability verbs and never found `ports`, the FEDERATE row)
+        { kind = 'sites-without-a-target', premise = 'discovery',
+            why = 'portability_sites gives each external call site a from -> to verdict. Without a second version, `ports` lists the same population — every call the band left unresolved that its profile disposed, with callee, enclosing function and 1-based file:line — on a host started with `--profile <runtime> --no-profile-mint` (a minting host answers `absent`: none is left as a port)',
+            evidence = { verb = 'ports' } } } }
 end
 
 local function v_portability_move(store, args)

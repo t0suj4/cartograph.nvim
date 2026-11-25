@@ -2,6 +2,12 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-25 — `portability_targets` points to `ports` (CART-1941)
+
+- `portability_targets` answers with a `sites-without-a-target` note. It names `ports`: the external call sites of a
+  port with no target version yet, the population `portability_sites` scores. The note says `ports` needs a host
+  started with `--profile <runtime> --no-profile-mint`. The skill's version section says the same.
+
 ## 2026-11-25 — a move verb notes a target older than the tree's declared version (CART-1940)
 
 - `portability_move`, `portability_move_calls` and `portability_sites` returned a plain answer when the target profile
