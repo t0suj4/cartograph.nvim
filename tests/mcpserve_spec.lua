@@ -1558,6 +1558,50 @@ test('agent: a plan survives save/load, and the LOADED handle must still be prev
     vim.fn.delete(root, 'rf')
 end)
 
+-- CART-1923: txn_plan_transplant stashed its invocation as txn_plan_replace WITH TRANSPLANT'S ARGUMENTS (node, a, b), so a
+-- saved transplant recipe re-derived as a replace with no `text` and refused. The family stays replace (the plan applies
+-- through the replace path); the invocation is transplant's own, and txn_load replays it (`mints`, agent.planners).
+test('agent: a TRANSPLANT plan survives save / load and previews the same edit (CART-1923)', function ()
+    if not ready() then return end
+    local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
+    local function w(f, src) local fd = assert(io.open(root .. '/' .. f, 'w')); fd:write(src); fd:close() end
+    -- (the exemplar pair: ONE definition before and after — same name, two files — and a target of another name)
+    w('old.lua', 'local M = {}\nfunction M.f(x) return x + 1 end\nreturn M\n')
+    w('new.lua', 'local M = {}\nfunction M.f(x) return (x + 1) * 2 end\nreturn M\n')
+    w('t.lua', 'local M = {}\nfunction M.g(y) return y + 1 end\nreturn M\n')
+    ingest(root)
+    local function id(f, n) for _, x in ipairs(store.data.nodes) do if x.name == n and x.file == f then return x.id end end end
+    local made = agent.answer(store, 'txn_plan_transplant', { node = id('t.lua', 'M.g'), a = id('old.lua', 'M.f'), b = id('new.lua', 'M.f') })
+    local pid = made.ok and made.subject and made.subject.plan
+    ok(pid ~= nil and pid ~= vim.NIL, 'transplant minted a plan: ' .. vim.inspect(made.refusal))
+    eq('replace', made.subject.verb, 'its family is replace')
+    local function edit(d)
+        local l = {}
+        for _, x in ipairs(d.result[1].diff) do if x:match('^[-+][^-+]') then l[#l + 1] = x end end
+        return l
+    end
+    local before = edit(agent.answer(store, 'txn_preview', { plan = pid }))
+    eq({ '-function M.g(y) return y + 1 end', '+function M.g(y) return (y + 1) * 2 end' }, before, 'the demonstrated edit, on g')
+    local saved = agent.answer(store, 'txn_save', { plan = pid })
+    ok(saved.ok, 'it saves: ' .. vim.inspect(saved.refusal))
+    local path = saved.result[1].path
+    local rec = vim.json.decode(table.concat(vim.fn.readfile(path), '\n'))
+    eq('txn_plan_transplant', rec.steps[1].verb, 'the INVOCATION is transplant\'s')
+    local keys = vim.tbl_keys(rec.steps[1].args); table.sort(keys)
+    eq({ 'a', 'b', 'node' }, keys, 'with its own arguments')
+    eq('replace', rec.family, 'the family stays replace')
+    local loaded = agent.answer(store, 'txn_load', { path = path })
+    ok(loaded.ok, 'it loads: ' .. vim.inspect(loaded.refusal))
+    local row = loaded.result[1]
+    ok(row.plan ~= pid, 'under a fresh handle, re-derived')
+    eq(false, row.previewed)
+    local prev = agent.answer(store, 'txn_preview', { plan = row.plan })
+    ok(prev.ok, 'the loaded plan previews: ' .. vim.inspect(prev.refusal))
+    eq(before, edit(prev), 'the same edit')
+    vim.fn.delete(path)
+    vim.fn.delete(root, 'rf')
+end)
+
 test('agent: a recipe re-derives against the CURRENT tree, never a stale offset', function ()
     if not ready() then return end
     local root = mkfixture()

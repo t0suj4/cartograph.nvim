@@ -154,10 +154,11 @@ test('refuses: each class yields its rows — producers to RETRY with, prerequis
     eq('host-flag:--write', roles(agent.run_candidates(s, 'toolbelt_run', { rule = 'read-only-host' })))
     eq('omit:path', roles(agent.run_candidates(s, 'txn_save', { rule = 'unwritable-path' })))
     eq({}, agent.run_candidates(s, 'helm_chart', { rule = 'unrenderable' }), 'a `none` class is an empty list: a claim')
-    -- plan handles come from the DERIVED planner set (VERB_OF_FAMILY), never a list here
+    -- plan handles come from the DERIVED planner set (VERB_OF_FAMILY and every `mints` verb), never a list here
     local planners = agent.run_candidates(s, 'txn_preview', { rule = 'unknown-plan' })
     local fam = {}
-    for _, v in pairs(agent._families) do fam[v] = true end
+    for _, v in ipairs(agent.planners()) do fam[v] = true end
+    ok(fam.txn_plan_transplant, 'transplant mints plans (a replace plan, CART-1923)')
     for _, x in ipairs(planners) do ok(fam[x.name], x.name .. ' mints plans') end
     eq(vim.tbl_count(fam), #planners)
     -- a site's own rows come FIRST, then the class's

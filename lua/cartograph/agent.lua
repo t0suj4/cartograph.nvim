@@ -736,7 +736,7 @@ local function producers_of(kind)
     local p = ARG_PRODUCERS[kind]
     if p ~= 'planners' then return p or {} end
     local out = {}
-    for _, v in pairs(M._families) do out[#out + 1] = v end -- (VERB_OF_FAMILY, declared below; read at call time)
+    for _, v in ipairs(M.planners()) do out[#out + 1] = v end -- (VERB_OF_FAMILY and every `mints` verb, declared below; read at call time)
     table.sort(out)
     return out
 end
@@ -3844,6 +3844,20 @@ local VERB_OF_FAMILY = {
 --- of the relation, and keeping copies in step is the thing this arc is removing.
 M._families = VERB_OF_FAMILY
 
+--- ★ EVERY VERB THAT MINTS A PLAN (CART-1923): each family's own planner, and a verb whose entry declares `mints = <family>`
+--- — a plan OF that family by another invocation (txn_plan_transplant derives a replacement: a `replace` plan, its own
+--- arguments). The set a recipe may replay and the producers of a plan handle, DERIVED from the two declarations.
+--- -> sorted list of verb names
+function M.planners()
+    local set = {}
+    for _, v in pairs(VERB_OF_FAMILY) do set[v] = true end
+    for name, v in pairs(M.VERBS or {}) do if v.mints then set[name] = true end end
+    local out = {}
+    for v in pairs(set) do out[#out + 1] = v end
+    table.sort(out)
+    return out
+end
+
 local PLAN_CAP = 16
 
 -- CART-1986: what a refusal about a HELD plan can name precisely — the band that serves the plan's root (when this host
@@ -4436,8 +4450,9 @@ local function v_txn_plan_transplant(store, args)
     end
     local rows = { { name = nn(plan.target.name), file = nn(plan.target.file),
         ref = nn(plan.target.ref), role = 'rewritten from the exemplar difference' } }
-    local pid = stash_plan(store, plan, 'replace',
-        { verb = VERB_OF_FAMILY['replace'], args = args })
+    -- (the FAMILY is replace — the plan applies through the replace path — but the INVOCATION is this verb's, with its own
+    -- arguments: recorded as txn_plan_replace with (node, a, b), a saved transplant recipe could not be replayed, CART-1923)
+    local pid = stash_plan(store, plan, 'replace', { verb = 'txn_plan_transplant', args = args })
     return {
         subject = { plan = pid, verb = plan.verb, origin = plan.origin,
             derived_by = plan.derived_by, preserves = plan.preserves,
@@ -5027,7 +5042,7 @@ local function v_txn_load(store, args)
     -- invocations are drawn from, never listed here — a new planner joins it by being registered there.
     -- ⚠ ONE STEP, as txn_save writes: a second would be replayed by nobody and reported by nothing.
     local replayable = {}
-    for _, verb in pairs(VERB_OF_FAMILY) do replayable[verb] = true end
+    for _, verb in ipairs(M.planners()) do replayable[verb] = true end -- (and a `mints` verb: transplant, CART-1923)
     if not replayable[step.verb] or #art.steps ~= 1 then
         local names = vim.tbl_keys(replayable); table.sort(names)
         return refuse('unreplayable-step',
@@ -6315,6 +6330,7 @@ M.VERBS = {
     txn_plan_transplant = {
         answers = 'templates',
         refuses = { 'ambiguous-file', 'cannot-derive', 'no-address', 'no-subject', 'ref-caveat', 'stale-ref', 'unknown-file', 'unknown-node' },
+        mints = 'replace', -- (a replace plan by its own invocation: replayable from a recipe, CART-1923)
         summary = 'PROPOSE the edit demonstrated by one pair applied to a third definition -- a DERIVED replacement, not a supplied one. Give the exemplar pair `a` -> `b` and the target `c`; the operator derives c-prime from the tree and the plan records `origin = derived` and claims `unreviewed` rather than `none`. Writes nothing: returns a plan handle for txn_preview',
         -- THE SUBJECT IS THE DEFINITION BEING REWRITTEN. `a`/`b` are the EXEMPLAR --
         -- a parameter of the edit, not a second subject -- which is why this is a

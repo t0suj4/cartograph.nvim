@@ -2,6 +2,17 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-25 — a saved transplant recipe replays (agent surface, CART-1923)
+
+- `txn_plan_transplant` recorded its invocation as `txn_plan_replace` with transplant's own arguments
+  (`node`, `a`, `b`). Loading the saved recipe therefore re-derived a replace with no `text`, and `txn_load` refused it
+  with `replan-refused`.
+- The plan's family stays `replace`, since it applies through the replace path. The recorded invocation is now
+  `txn_plan_transplant` with its own arguments.
+- A verb entry may declare `mints = <family>`: a verb that makes a plan of another family by its own invocation.
+  `agent.planners()` derives every plan-minting verb from that declaration plus each family's planner. `txn_load`'s
+  replayable set and the producers a plan-handle refusal names both read it, so transplant joins both.
+
 ## 2026-11-25 — `mentions` notes the name as a string literal outside its list (agent surface)
 
 - flowpath FLOW-0050 asked where flowtype models `hooksecurefunc`. `mentions` listed only the files that call it.
