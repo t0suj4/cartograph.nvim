@@ -251,10 +251,17 @@ function M.references(store)
         end
     end
     for _, n in ipairs(data.nodes or {}) do
-        if n.kind == 'function' or n.kind == 'method' then
-            local ok, eo = pcall(expr.of, store, n.id)
+        -- ★ AND EACH FILE'S MODULE-LEVEL CODE (CART-2316): a top-level `local m = defines.x.y`, a registration key
+        -- `script.on_event(defines.events.X, …)` — read at load, by no function, so never on this surface. Through
+        -- expr.of_module (nested function bodies stay opaque there: their reads are M.of's, counted once)
+        local is_mod = n.kind == 'module' and not n.unparsed
+        if n.kind == 'function' or n.kind == 'method' or is_mod then
+            local ok, eo
+            if is_mod then ok, eo = pcall(expr.of_module, store, n.id) else ok, eo = pcall(expr.of, store, n.id) end
             local fl = ok and eo and eo.fl
-            if not fl then
+            if is_mod then
+                if fl then out.modules = (out.modules or 0) + 1 end
+            elseif not fl then
                 -- not modelled (or unreadable): COUNT it, with the language, so the
                 -- caller can say WHY it has nothing rather than implying there is
                 -- nothing to say
@@ -272,9 +279,14 @@ function M.references(store)
                 -- an external name — `p.mineable_properties` where p is a local says
                 -- nothing about the environment.
                 local locals = {}
-                for _, pn in ipairs(fl.params or {}) do locals[pn] = true end
-                for _, r in ipairs(fl.stmts or {}) do
-                    for _, d in ipairs(r.def or {}) do locals[d] = true end
+                -- (a MODULE's own top-level locals are not receivers: in a function the same `local gui = require…`
+                -- is an upvalue and falls to this file's binding below — so in module code too, or `gui.handle` would
+                -- become a member read on an untyped receiver. Its loop binders still are, CART-2316)
+                if not is_mod then
+                    for _, pn in ipairs(fl.params or {}) do locals[pn] = true end
+                    for _, r in ipairs(fl.stmts or {}) do
+                        for _, d in ipairs(r.def or {}) do locals[d] = true end
+                    end
                 end
                 -- and the BINDER-declared names (loop variables), which df never
                 -- records as definitions

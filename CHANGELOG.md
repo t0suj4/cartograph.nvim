@@ -2,6 +2,26 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-25 — the portability read surface includes module-level code (CART-2316)
+
+- `externals.references` walked functions and methods only. A read in a file's top-level code never reached
+  `portability_move`: a top-level `local mode = defines.<dropped>`, or a registration key such as
+  `script.on_event(defines.events.X, …)`.
+- Each parsed file's module-level code is now read through `expr.of_module`. Nested function bodies stay opaque there,
+  so a read inside a handler still counts once.
+- A module's own top-level locals are not receivers, as an upvalue is not inside a function, so
+  `local gui = require…; gui.handle` stays a binding of this file. Its loop binders still are receivers.
+- The `portability_move` note says module-level code is included, its evidence counts `modules`, and a tree with only
+  module-level code is examined rather than answered as a frontier.
+- Drift on six local Factorio mods, HEAD vs this change:
+  - names read: +2 to +187 per mod, 0 gone; some counts up where a name is read both inside functions and at top
+    level;
+  - every new name is a module-level read: registration keys (`defines.events.*`, 23 in BNW and 72 in Space
+    Exploration), data-stage code (`data.*`, 67 in Space Exploration), handlers passed as values, top-level
+    constants;
+  - lost names for 1.1 -> 2.0: unchanged on all six.
+- No gate pins the read surface, so no baseline was re-saved.
+
 ## 2026-11-25 — `portability_move` reports removed members and lost attribute writes on objects (CART-1952)
 
 - The BNW 2.1 port found removed constants and members not scored. A `defines` value 2.1 dropped is already a lost name

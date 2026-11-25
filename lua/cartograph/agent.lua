@@ -3408,8 +3408,8 @@ local function v_portability_move(store, args)
         neither = res.neither, functions_examined = refs.analysed or 0 }
     local notes = move_notes(store, { { kind = 'this-is-the-read-surface',
         premise = 'surface',
-        why = 'these are names a function READS and this graph does not define, scored under both profiles. The CALL surface is a different population and a weaker one for a version move: a name that is read and never invoked produces no call record, so portability_move_calls cannot see a data-global rename at all.',
-        evidence = { analysed = refs.analysed or 0, unmodelled = refs.unmodelled or 0,
+        why = 'these are names a function — or a file\'s MODULE-LEVEL code: a top-level local, a registration key (CART-2316) — READS and this graph does not define, scored under both profiles. The CALL surface is a different population and a weaker one for a version move: a name that is read and never invoked produces no call record, so portability_move_calls cannot see a data-global rename at all.',
+        evidence = { analysed = refs.analysed or 0, modules = refs.modules or 0, unmodelled = refs.unmodelled or 0,
             withheld = refs.withheld or 0, names_scored = refs.total or 0 } } })
     if #res.gained > 0 then
         -- GAINED IS NOT LOST, and it is not silence either. It rides as a note
@@ -3472,7 +3472,7 @@ local function v_portability_move(store, args)
     -- surface is built by re-parsing each function; if none was analysed there is
     -- no population to have lost anything FROM, and calling that `absent` would
     -- turn "no answer" into a clean bill of health.
-    if (refs.analysed or 0) == 0 then
+    if (refs.analysed or 0) == 0 and (refs.modules or 0) == 0 then -- (a file's module-level code is examined too: CART-2316)
         local langs = {}
         for l, k in pairs(refs.unmodelled_langs or {}) do langs[#langs + 1] = ('%s (%d)'):format(l, k) end
         table.sort(langs)
