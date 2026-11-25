@@ -104,6 +104,29 @@ return {
             notes = { why = 'the client calls the handler after the frame\'s existing script, with the same arguments' } },
     },
 
+    -- ── HOST METHODS THAT FIRE SCRIPTS (CART-1960, flowpath FLOW-0144) ─────────
+    -- A frame method can run a REGISTERED script handler inside the client: `frame:Show()` fires OnShow. CART-1955 calls
+    -- a handler at its registration, which is sound for flow-insensitive flow; a flow-SENSITIVE consumer (narrow's facts,
+    -- devirt) must also treat such a method call as a call of the handlers registered for the scripts it fires — a fact
+    -- `state.cur` kept across `frame:Show()` is false when OnShow clears it.
+    -- VERIFIED AGAINST the WoW API documentation (warcraft.wiki.gg, read 2026-11-25; no client run). The pages name the
+    -- TRIGGER; none states whether the handler runs inside the call or later — so the sound reading for a flow-sensitive
+    -- consumer is that it MAY run inside it. Listed only where a page names the method. NOT listed, no page names the
+    -- trigger: SetShown, SetSize / SetWidth / SetHeight / SetPoint -> OnSizeChanged, EditBox:SetText -> OnTextSet /
+    -- OnTextChanged.
+    fires = {
+        { method = 'Show', scripts = { 'OnShow' },
+            evidence = 'API:ScriptRegion_Show — "Fires OnShow if the region was previously hidden."' },
+        { method = 'Hide', scripts = { 'OnHide' },
+            evidence = 'UIHANDLER_OnHide — "Hiding / Showing a frame that is already hidden / visible does not invoke the OnHide event."' },
+        { method = 'SetAttribute', scripts = { 'OnAttributeChanged' },
+            evidence = 'API:Frame_SetAttribute — "Calling Frame:SetAttribute() triggers the OnAttributeChanged script handler."' },
+        { method = 'SetValue', scripts = { 'OnValueChanged' },
+            evidence = 'UIHANDLER_OnValueChanged — userInput is "false if set by Slider:SetValue"' },
+        { method = 'Click', scripts = { 'PreClick', 'OnClick', 'PostClick' },
+            evidence = 'API:Button_Click — "The arguments to this function will be passed to the widget\'s PreClick, OnClick, and PostClick script handlers."' },
+    },
+
     -- WoW addons have no require: files are listed in load order by the .toc and
     -- share one global table. Declaring the absence is not decoration — it is why
     -- no require_form appears here, and why load ORDER (banked) is the axis that

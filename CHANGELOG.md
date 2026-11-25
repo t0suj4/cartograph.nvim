@@ -2,6 +2,22 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-25 — a WoW frame method that fires a registered script is a call of its handlers (narrow)
+
+- The WoW client runs some script handlers from inside frame methods: `frame:Show()` fires OnShow. A flow-sensitive
+  fact (narrow, `facts_at`, devirt) kept across such a call is false when the handler changes the guarded state
+  (flowpath FLOW-0144).
+- The WoW ecosystem now declares a `fires` list: Show → OnShow, Hide → OnHide, SetAttribute → OnAttributeChanged,
+  SetValue → OnValueChanged, and Click → PreClick / OnClick / PostClick.
+  - Each entry carries the API documentation sentence it rests on (warcraft.wiki.gg). The pages name the trigger but
+    not its timing, so the handler may run inside the call.
+  - SetShown, SetSize / SetPoint → OnSizeChanged and SetText → OnTextChanged are not listed: no page names them.
+- narrow's interim rule now never treats such a method call as harmless (category `host-fires`) when the corpus
+  registers a handler (SetScript / HookScript) for one of its scripts. A script name that is not a literal counts as
+  any script.
+- Today the wow profile types no frame, so these calls were already `method~` suspects and no fact changes. The rule
+  keeps the call a suspect if a profile ever types it pure.
+
 ## 2026-11-25 — a to-be-closed variable is a dump gap, `lua54-close` (flowtype)
 
 - Lua 5.4's `local x <close> = v` calls `__close(v, err)` at every exit of its block, with the error object on an

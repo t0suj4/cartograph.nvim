@@ -635,6 +635,58 @@ local function reaches_uvw(store, fid)
 end
 M._reaches_uvw = reaches_uvw
 
+-- ★ A HOST METHOD THAT FIRES A REGISTERED SCRIPT IS A CALL OF ITS HANDLERS (CART-1960, flowpath FLOW-0144): the client
+-- can run a frame's script handler INSIDE a method — `frame:Show()` fires OnShow, which may clear the guarded field. The
+-- file's ecosystem declares which methods fire which scripts (`fires`, verified against the API docs) and the registrar
+-- methods (`handlers`: SetScript / HookScript). An unresolved method call naming a `fires` method is never harmless where
+-- the corpus registers a handler for one of its scripts (a script name that is not a literal registers any). Over every
+-- receiver: which frame holds the handler is not known here, and the sound reading is that this one may.
+-- -> { [method] = true } for the file's ecosystem, or false
+local FIRES = setmetatable({}, { __mode = 'k' })
+local function host_fires(store, file)
+    -- (memoized per GRAPH — the data table an ingest replaces — not per store generation, which an ingest need not move)
+    local data = store.data
+    if not data then return false end
+    local memo = FIRES[data]
+    if not memo then memo = { eco = {} }; FIRES[data] = memo end
+    if memo[file] ~= nil then return memo[file] end
+    local eco
+    local okL, L = pcall(require, 'cartograph.spec.lua')
+    if okL and L.package_of then
+        local okp, _, e = pcall(L.package_of, file, data.root, require('cartograph.source').transport(data))
+        if okp then eco = e end
+    end
+    local out = false
+    if eco then
+        out = memo.eco[eco]
+        if out == nil then
+            out = false
+            local E = require('cartograph.spec.ecosystem').load(eco)
+            if E and E.fires and E.handlers then
+                local callrec, argv = require 'cartograph.callrec', require 'cartograph.argv'
+                local regs, hidx, anyscript = {}, {}, false
+                for _, h in ipairs(E.handlers) do hidx[h.method] = h end
+                for _, c in callrec.each(data) do
+                    local h = hidx[callrec.callee(c)]
+                    if h and (callrec.full(c) or ''):find('[%.:]') then
+                        local a = argv.at(c, h.handler_arg)
+                        if a and a.k == 'lit' and type(a.v) == 'string' and a.v ~= '' then regs[a.v] = true else anyscript = true end
+                    end
+                end
+                for _, f in ipairs(E.fires) do
+                    for _, sc in ipairs(f.scripts) do
+                        if anyscript or regs[sc] then out = out or {}; out[f.method] = true end
+                    end
+                end
+            end
+            memo.eco[eco] = out
+        end
+    end
+    memo[file] = out
+    return out
+end
+M._host_fires = host_fires
+
 local function interim_harmless(store, node)
     local E = require 'cartograph.effects'
     local callrec = require 'cartograph.callrec'
@@ -662,6 +714,8 @@ local function interim_harmless(store, node)
                         if reaches_uvw(store, to) then cat = 'pure-but-upvalue-write' else ok, cat = true, 'pure' end
                     else cat = p or 'nosummary' end
                 end
+            elseif (callrec.full(c) or ''):find('[%.:]') and (host_fires(store, node.file) or {})[callrec.callee(c)] then
+                cat = 'host-fires' -- (it may run a registered script handler, CART-1960)
             else
                 local name = callrec.full(c) or callrec.callee(c)
                 local sig, tier = E.sig_of('lua', name, callrec.method(c))

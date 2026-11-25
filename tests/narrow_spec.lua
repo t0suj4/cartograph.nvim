@@ -874,3 +874,51 @@ test('narrow: a write reaching the guarded table through ANOTHER name stales the
     ok(fact(25, 'a.cur') ~= nil, 'a pure call keeps the fact')
     vim.fn.delete(root, 'rf')
 end)
+
+-- (CART-1960, flowpath FLOW-0144: the WoW client runs a frame's script handler INSIDE some methods — `frame:Show()` fires
+-- OnShow — so a fact kept across the call is false when the handler clears it. The ecosystem's `fires` list (verified
+-- against the API docs) names those methods; one whose script has a registered handler is never a harmless call.
+-- Today the wow profile types no frame, so such a call is `method~` and already a suspect: the profile is stubbed here
+-- to type it pure, as a typed one would, and the guard must hold anyway)
+test('narrow: a host method that FIRES a registered script handler is never harmless — WoW frame:Show() (CART-1960)', function ()
+    if not ready('lua') then return end
+    local E = require 'cartograph.effects'
+    local function facts(body)
+        local root = vim.fn.tempname(); vim.fn.mkdir(root .. '/MyAddon', 'p')
+        local fd = assert(io.open(root .. '/MyAddon/MyAddon.toc', 'w')); fd:write('## Interface: 110000\n## Title: A\nm.lua\n'); fd:close()
+        local lines = { 'local state = {}', 'local frame = CreateFrame("Frame")', body,
+            'local function f()', '  if state.cur then', '    frame:Show()', '    return state.cur.name', '  end', 'end',
+            'local function g()', '  if state.cur then', '    frame:GetWidth()', '    return state.cur.name', '  end', 'end',
+            'return f, g' }
+        fd = assert(io.open(root .. '/MyAddon/m.lua', 'w')); fd:write(table.concat(lines, '\n')); fd:close()
+        local d = ts.extract(root); d.root = root
+        store.ingest(d)
+        local real = E.sig_of
+        E.sig_of = function (lang, name, method)
+            if name == 'frame:Show' or name == 'frame:GetWidth' then return { pure = true }, 'exact' end
+            return real(lang, name, method)
+        end
+        local text = table.concat(lines, '\n')
+        local okf, a, b = pcall(function ()
+            local fa = narrow.facts_at(store, 'MyAddon/m.lua', text, 6, 11)
+            local fb = narrow.facts_at(store, 'MyAddon/m.lua', text, 12, 11)
+            return fa and fa['state.cur'], fb and fb['state.cur']
+        end)
+        E.sig_of = real
+        vim.fn.delete(root, 'rf')
+        assert(okf, a)
+        return a, b
+    end
+    local shown, width = facts('frame:SetScript("OnShow", function (self) state.cur = nil end)')
+    eq(nil, shown, 'OnShow is registered: Show() may run it — the fact is stale')
+    ok(width ~= nil, 'GetWidth fires no script: a typed pure call keeps the fact')
+    shown = facts('frame:SetScript("OnEvent", function (self) end)')
+    ok(shown ~= nil, 'no OnShow registered: Show() runs no tree code, the typed pure call keeps the fact')
+    shown = facts('frame:SetScript(select(1, ...), function (self) state.cur = nil end)')
+    eq(nil, shown, 'a script name that is not a literal may be OnShow')
+    -- (the declared data: every entry names its method, its scripts and the documentation it rests on)
+    for _, f in ipairs(require('cartograph.spec.ecosystem').load('lua-wow').fires) do
+        ok(type(f.method) == 'string' and #f.scripts >= 1 and type(f.evidence) == 'string' and f.evidence:find('—', 1, true),
+            'a fires entry with its evidence: ' .. vim.inspect(f))
+    end
+end)
