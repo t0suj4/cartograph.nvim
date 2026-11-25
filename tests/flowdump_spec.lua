@@ -3980,3 +3980,36 @@ test('flowdump: a twin whose builtin returns its argument writes a fresh result,
         eq(0, flowcheck.check(D).failed, body .. ': closed')
     end
 end)
+
+-- (CART-1985, flowpath FLOW-0053 / CORE.md D31: a to-be-closed variable calls `__close(v, err)` at every exit of its
+-- block — the error object on an error exit — and a generic for's 4th value is one at 5.4. Not modelled: the handler's
+-- parameters held nothing and the dump CERTIFIED that, at the ver 51 a LuaJIT host stamps. Now a gap, `lua54-close`, which
+-- blocks the certificate: `<close>` is 5.4 syntax, so always; a generic for's 4th value only where the dump states 5.4)
+test('flowdump: a to-be-closed variable, and at a stated 5.4 a generic for\'s 4th value, are the gap lua54-close (CART-1985)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local P = require 'cartograph.spec.profile'
+    local function closegaps(src, lv)
+        local root = tree({ ['m.lua'] = src })
+        store.ingest(ts.extract(root))
+        local old, oldp = P.load, store.data.profile
+        P.load = function (nm, ...) if nm == 'stub' then return { lua_version = lv } end return old(nm, ...) end
+        store.data.profile = lv and 'stub' or nil
+        local okr, R = pcall(flowtype.solve, store, { open = false, dump = true })
+        P.load, store.data.profile = old, oldp
+        vim.fn.delete(root, 'rf')
+        if not okr then error(R, 0) end
+        local n = 0
+        for _, g in ipairs(vim.json.decode(R.dump).gaps) do if g.kind == 'lua54-close' then n = n + 1 end end
+        return n
+    end
+    local CLOSE = 'local function c(v, e) end\nlocal E = {}\ndo\n  local x <close> = setmetatable({}, { __close = c })\n  error(E)\nend\n'
+    eq(1, closegaps(CLOSE, nil), '<close>, no stated version: the gap')
+    eq(1, closegaps(CLOSE, '5.1'), '<close> under a stated 5.1: still the gap — the syntax is 5.4')
+    eq(1, closegaps(CLOSE, '5.4'), '<close> at 5.4')
+    eq(0, closegaps('do\n  local x <const> = 1\n  print(x)\nend\n', nil), '<const> closes nothing')
+    local FOR = 'local function it() return function () end, nil, nil, setmetatable({}, { __close = print }) end\nfor l in it() do print(l) end\n'
+    eq(1, closegaps(FOR, '5.4'), 'a generic for at a stated 5.4: its 4th value')
+    eq(0, closegaps(FOR, nil), 'unstated: the dump says ver 51, where nothing is closed')
+    eq(0, closegaps(FOR, '5.3'), 'a stated 5.3: no 4th value')
+    eq(0, closegaps('local t = {}\nfor k, v in pairs(t) do print(k, v) end\n', '5.4'), 'pairs returns three values')
+end)

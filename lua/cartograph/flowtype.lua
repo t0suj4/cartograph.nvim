@@ -5149,6 +5149,21 @@ local function build(store, opts)
             local t = n:type()
             if t == 'variable_declaration' then
                 local a = n:named_child(0)
+                -- ★ A TO-BE-CLOSED VARIABLE IS NOT MODELLED (CART-1985, flowpath FLOW-0053): `local x <close> = v` calls
+                -- `__close(v, err)` at every exit of the block, the error object on an error exit (flowpath CORE.md D31:
+                -- the block as a pcall'd scope). The walk binds x and nothing more, so the handler's parameters held
+                -- nothing and the dump certified that. The attribute is 5.4 syntax: the tree runs on 5.4 whatever the
+                -- stated version, so the gap is unconditional
+                do
+                    -- (a declaration WITHOUT a value binds nil, which closes nothing)
+                    local vl = a and a:type() == 'assignment_statement' and a:named_child(0)
+                    if vl and vl:type() == 'variable_list' then
+                        for _, at in ipairs(vl:field('attribute')) do
+                            local id = at:named_child(0)
+                            if id and txt(id) == 'close' then G7.gap('lua54-close', {}); break end
+                        end
+                    end
+                end
                 if a and a:type() == 'assignment_statement' then
                     local vl, el = a:named_child(0), a:named_child(1)
                     local vals = exprs(el, vl:named_child_count())
@@ -5338,6 +5353,10 @@ local function build(store, opts)
                         -- and a, b are its values; `for x in n:iter_children()` / `s:gmatch(p)` first evaluate the
                         -- triple. tsutil.inext, a TSNode iterator, was 106 of lua/cartograph's empty receivers
                         trip = exprs(el, 3)
+                        -- (at a STATED 5.4 the explist's FOURTH value is to-be-closed — `for l in io.lines(f)` — and its
+                        -- __close runs at the loop's exit: not modelled, a gap (CART-1985). An unstated version's dump says
+                        -- ver 51, where nothing is closed; pairs / ipairs above return three values)
+                        if G7.LUAVSTATED and G7.LUAVER >= 54 then G7.gap('lua54-close', {}) end
                     end
                     local i, V = 0, {}
                     for _, v in tsutil.inamed, vl, -1 do

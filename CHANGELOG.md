@@ -2,6 +2,17 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-25 — a to-be-closed variable is a dump gap, `lua54-close` (flowtype)
+
+- Lua 5.4's `local x <close> = v` calls `__close(v, err)` at every exit of its block, with the error object on an
+  error exit, and a generic for's 4th value is closed the same way. None of this is modelled. The handler's parameters
+  held nothing, and a dump stamped ver 51 (a LuaJIT host) certified that (flowpath FLOW-0053).
+- The dump now records the gap `lua54-close`, which blocks the certificate:
+  - on the function declaring a `<close>` variable with a value, whatever the stated version (the syntax is 5.4's);
+  - on a generic for, other than `pairs` / `ipairs`, at a stated 5.4. An unstated version's dump says ver 51, where
+    nothing is closed.
+- flowpath's own model is CORE.md D31 (the block as a pcall'd scope). Lowering it here is not done yet.
+
 ## 2026-11-24 — a string's metatable set by debug.setmetatable is in the dump's heap (flowdump)
 
 - `debug.setmetatable('', mt)` writes the metatable into the string type's own slot, but the dump left that META cell
