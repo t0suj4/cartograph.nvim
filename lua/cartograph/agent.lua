@@ -3439,6 +3439,18 @@ local function v_portability_move(store, args)
         rows[#rows + 1] = { name = e.name, reads = e.reads, was = nn(e.was),
             file = nn(e.file), files = e.files or {} }
     end
+    -- ★ THE MEMBER SURFACE (CART-1952): a member READ or WRITTEN on a receiver — `ent.fluidbox`, `ent.active = false` —
+    -- by its name across every class of both versions; rows carry `surface` (member-read / member-write) and `verdict`
+    local mrows, mwhy = port.member_findings(store, args.from, args.to)
+    for _, r in ipairs(mrows) do
+        rows[#rows + 1] = { name = r.name, member = r.member, surface = r.surface, verdict = r.verdict,
+            reads = r.reads or NUL, writes = r.writes or NUL, classes = r.classes or {}, files = r.files or {} }
+    end
+    subject.members_lost = #mrows
+    notes[#notes + 1] = { kind = 'member-surface', premise = 'class-space',
+        why = ('%d member read(s) / write(s) on a receiver the move breaks — adjudicated by the MEMBER NAME across every class of both versions, no receiver typing: a read of a member no target class has, a write to an attribute no target class lets be written (write-removed: still readable) or only some do (write-moved)%s'):format(#mrows,
+            mwhy and ('. ' .. mwhy) or ''),
+        evidence = { members = #mrows } }
     if #rows > cap then
         notes[#notes + 1] = { kind = 'clipped',
             why = ('%d name(s) lost, %d returned — raise `limit` to see the rest'):format(#rows, cap),
@@ -3454,7 +3466,7 @@ local function v_portability_move(store, args)
     -- absence is TRUE. Two guards, deliberately redundant: cap can never clip to
     -- nothing, and the branch reads the unclipped set so the two cannot diverge
     -- again if the clamp is ever removed.
-    if #lost_set > 0 then return { subject = subject, result = rows, notes = notes } end
+    if #lost_set > 0 or #mrows > 0 then return { subject = subject, result = rows, notes = notes } end
 
     -- NOTHING WAS EXAMINED is not the same claim as NOTHING WAS LOST. The read
     -- surface is built by re-parsing each function; if none was analysed there is

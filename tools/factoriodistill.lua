@@ -324,7 +324,16 @@ for _, c in ipairs(api.classes or {}) do
         parent = nil
     end
     if parent then n_parent = n_parent + 1 end
-    classes[c.name] = { parent = parent, members = mem, abstract = c.abstract or nil }
+    -- (and which ATTRIBUTES may be WRITTEN — an attribute that turned read-only is a port finding a presence set cannot
+    -- see: LuaEntity.active / .minable lost their writers in 2.1, CART-1952. v6 `write_type`, v5 `write`)
+    local wr
+    for _, a in ipairs(c.attributes or {}) do
+        local v6 = a.read_type ~= nil or a.write_type ~= nil
+        if (v6 and a.write_type ~= nil) or (not v6 and a.write) then
+            wr = wr or {}; wr[a.name] = true
+        end
+    end
+    classes[c.name] = { parent = parent, members = mem, abstract = c.abstract or nil, writes = wr }
     n_class = n_class + 1
 end
 

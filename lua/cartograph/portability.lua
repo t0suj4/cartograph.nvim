@@ -1087,6 +1087,32 @@ function M.class_space_verdict(from_space, to_space, member)
     return 'member-moved', { from_n = na, to_n = nb, lost_classes = lost }
 end
 
+--- A WRITE ON A RECEIVER, adjudicated by the member name alone (CART-1952): `ent.active = false` where 2.1 made
+--- LuaEntity.active read-only. Both write spaces (classmatch.write_space) must exist — a table distilled before
+--- writability was recorded (1.1) cannot tell "read-only" from "not recorded", so the answer is nil there.
+---   write-removed   some origin class let it be written; no target class does, though one still has the member
+---   member-removed  the member is on no target class at all
+---   write-moved     some origin classes that wrote it no longer do; others still do (which one this receiver is decides)
+---   write-supplied  every origin class that wrote it still does
+--- -> verdict, detail | nil (not a writable member in the origin, or no write space on one side)
+function M.class_space_write_verdict(from_w, to_w, to_space, member)
+    if not from_w or not to_w or type(member) ~= 'string' then return nil end
+    local a, b = from_w[member], to_w[member]
+    if not a then return nil end -- (the origin never let it be written: nothing to port)
+    local cls = {}
+    for cn in pairs(a) do cls[#cls + 1] = cn end
+    table.sort(cls)
+    if not b then
+        if to_space and to_space[member] then return 'write-removed', { from_classes = cls } end
+        return 'member-removed', { from_classes = cls }
+    end
+    local lost = {}
+    for cn in pairs(a) do if not b[cn] then lost[#lost + 1] = cn end end
+    if #lost == 0 then return 'write-supplied', { from_classes = cls } end
+    table.sort(lost)
+    return 'write-moved', { from_classes = cls, lost_classes = lost }
+end
+
 --- READS ON A RECEIVER, adjudicated by the MEMBER NAME ALONE (CART-0650).
 ---
 --- ★★ THE TEST NEEDS NO RECEIVER, AND THE READS WERE NEVER OFFERED IT. Two surfaces
@@ -1253,7 +1279,51 @@ function M.class_spaces(from, to)
     if tostring(va) == tostring(vb) then
         return nil, ('both class tables are %s — a version diffed against itself decides nothing'):format(tostring(va))
     end
-    return cm.space(cta), cm.space(ctb), { from = na, to = nb, from_version = va, to_version = vb }
+    return cm.space(cta), cm.space(ctb), { from = na, to = nb, from_version = va, to_version = vb,
+        from_w = cm.write_space(cta), to_w = cm.write_space(ctb) } -- (writable members: nil where not recorded, CART-1952)
+end
+
+--- THE MEMBER SURFACE OF A MOVE (CART-1952): every member READ or WRITTEN on a receiver (a chain rooted at a local —
+--- `ent.fluidbox`, `ent.active = false`), adjudicated by its name over every class of both versions — no receiver
+--- typing. Rows for what the move breaks: a read member no target class has (`member-removed`), a written attribute no
+--- target class lets be written (`write-removed` — still readable, read-only now — or `member-removed`) and one only
+--- some still do (`write-moved`). -> rows, why (why when the class tables are not both available)
+function M.member_findings(store, from, to)
+    local fs, ts_, meta = M.class_spaces(from, to)
+    if not fs then return {}, ts_ end
+    local refs = require('cartograph.externals').references(store)
+    local rows = {}
+    local function files_of(set) local l = {}; for f in pairs(set or {}) do l[#l + 1] = f end; table.sort(l); return l end
+    for chain, n in pairs(refs.receiver_reads or {}) do
+        local member = chain:match('^[%w_]+[.:]([%w_]+)')
+        if member and not (refs.receiver_writes or {})[chain] then
+            local v, d = M.class_space_verdict(fs, ts_, member)
+            if v == 'member-removed' then
+                rows[#rows + 1] = { name = chain, member = member, surface = 'member-read', verdict = v, reads = n,
+                    classes = d and d.from_classes, files = files_of(refs.receiver_files[chain]) }
+            end
+        end
+    end
+    local wnote
+    if not (meta.from_w and meta.to_w) then
+        wnote = ('%s does not record which attributes are writable (distilled before CART-1952): writes were not adjudicated'):format(meta.from_w and meta.to or meta.from)
+    else
+        for chain, n in pairs(refs.receiver_writes or {}) do
+            local member = chain:match('^[%w_]+[.:]([%w_]+)$')
+            if member then
+                local v, d = M.class_space_write_verdict(meta.from_w, meta.to_w, ts_, member)
+                if v and v ~= 'write-supplied' then
+                    rows[#rows + 1] = { name = chain, member = member, surface = 'member-write', verdict = v, writes = n,
+                        classes = d and (d.lost_classes or d.from_classes), files = files_of(refs.receiver_wfiles[chain]) }
+                end
+            end
+        end
+    end
+    table.sort(rows, function (a, b)
+        if a.surface ~= b.surface then return a.surface < b.surface end
+        return a.name < b.name
+    end)
+    return rows, wnote
 end
 
 -- ── SIGNATURES (CART-1934) ──────────────────────────────────────────────────────────────────────────────────────────

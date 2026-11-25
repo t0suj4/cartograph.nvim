@@ -2,6 +2,26 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-25 — `portability_move` reports removed members and lost attribute writes on objects (CART-1952)
+
+- The BNW 2.1 port found removed constants and members not scored. A `defines` value 2.1 dropped is already a lost name
+  through the derived on-demand profile's `enums` (CART-1938). What was missing is the member surface on objects.
+- `portability_move` now reports, beside the lost names, every member read or written on a receiver (a chain rooted at
+  a local) that the move breaks. Rows carry `surface = member-read / member-write` and a `verdict`:
+  - `member-removed`: no target class has the member;
+  - `write-removed`: the attribute is still readable but no target class lets it be written;
+  - `write-moved`: some origin classes that wrote it no longer do, and `classes` names them.
+- The member is judged by its name over every class of both versions, with no receiver typing. A `member-surface` note
+  counts the rows.
+- `tools/factoriodistill.lua` records each class's writable attributes (`classes[c].writes`; API v6 `write_type`, v5
+  `write`), and `classmatch.write_space` reads them. The shipped 2.0 artifacts were regenerated from the identical
+  2.0.72 input; only `writes` changed (644 writable attributes). 1.1's input is not local, so a pair with 1.1 does not
+  adjudicate writes, and the note says so.
+- Measured on Factorio 2.1.8 (BNW's runtime-api.json): LuaEntity lost `fluidbox`, `mining_progress`, `neighbours` and
+  `pump_rail_target`. `minable` became read-only (`write-removed`), and `active` became read-only on LuaEntity while
+  LuaLogisticSection still writes it (`write-moved`). 25 `defines` leaves were dropped. BNW's own tree, already ported
+  in s6, reports nothing 2.0 -> 2.1.
+
 ## 2026-11-25 — Factorio registrations are recorded and territory roots their handlers (CART-1935)
 
 - Territory listed about 130 apparent roots on bravest-new-world. Measured, the registration relation did not record

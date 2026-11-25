@@ -233,7 +233,7 @@ function M.references(store)
         -- report simply omitted its section. A caller must be able to tell an EMPTY
         -- answer from an ABSENT one.
         analysed = 0, unmodelled = 0, unmodelled_langs = {}, shadowed = {},
-        receiver_reads = {}, receiver_files = {} }
+        receiver_reads = {}, receiver_files = {}, receiver_writes = {}, receiver_wfiles = {} }
     local fileset, shadowset, rfileset = {}, {}, {}
     local data = store.data or {}
     -- names this graph DEFINES, AND IN WHICH FILE. Bare def names, since a read's
@@ -304,7 +304,24 @@ function M.references(store)
                     if rk then rowseen[rk] = true end
                     local got = {}
                     for _, e in ipairs((r.expr or {}).rhs or {}) do expr.dotted_reads(e, got) end
-                    for _, e in ipairs((r.expr or {}).lhs or {}) do expr.dotted_reads(e, got) end
+                    local lgot = {}
+                    for _, e in ipairs((r.expr or {}).lhs or {}) do expr.dotted_reads(e, got); expr.dotted_reads(e, lgot) end
+                    -- (the assignment TARGETS too, apart: a chain on the left rooted at a local is a WRITE to that
+                    -- receiver's member — `ent.active = false` — which a version can take away while keeping the
+                    -- member readable, CART-1952. Its read count above is unchanged)
+                    if #lgot > 0 then
+                        for _, chain in ipairs(lgot) do
+                            local rootname = chain:match('^([%w_]+)')
+                            if rootname and locals[rootname] and chain:find('[.:]') then
+                                out.receiver_writes[chain] = (out.receiver_writes[chain] or 0) + 1
+                                if n.file then
+                                    local wf = out.receiver_wfiles[chain]
+                                    if not wf then wf = {}; out.receiver_wfiles[chain] = wf end
+                                    wf[n.file] = true
+                                end
+                            end
+                        end
+                    end
                     -- ⚠ `cond` IS NOT WALKED, AND THAT IS NOT AN OVERSIGHT (CART-0634).
                     -- A row that has a condition ALSO carries that condition in `rhs`,
                     -- so reading both counted every read inside an `if` TWICE. It

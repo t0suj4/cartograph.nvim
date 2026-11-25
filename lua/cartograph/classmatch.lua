@@ -149,8 +149,10 @@ local function build(art, artname)
             :format(artname or art.runtime or '?')
     end
     local classes, order, n_parent = {}, {}, 0
+    local has_writes = false
     for name, c in pairs(decl) do
-        classes[name] = { parent = c.parent, own = c.members or {}, abstract = c.abstract }
+        classes[name] = { parent = c.parent, own = c.members or {}, abstract = c.abstract, own_writes = c.writes }
+        if c.writes then has_writes = true end
         order[#order + 1] = name
         if c.parent then n_parent = n_parent + 1 end
     end
@@ -159,14 +161,15 @@ local function build(art, artname)
     -- self-referential parent chain in a future export must not hang the query.
     for _, name in ipairs(order) do
         local e = classes[name]
-        local all, seen, cur, depth = {}, {}, name, 0
+        local all, wall, seen, cur, depth = {}, {}, {}, name, 0
         while cur and classes[cur] and not seen[cur] do
             seen[cur] = true
             for m in pairs(classes[cur].own) do all[m] = true end
+            for m in pairs(classes[cur].own_writes or {}) do wall[m] = true end -- (writable, inherited too: CART-1952)
             cur = classes[cur].parent
             depth = depth + 1
         end
-        e.all, e.depth = all, depth - 1
+        e.all, e.writes, e.depth = all, wall, depth - 1
     end
     -- `lang`/`version` ride in the meta because a CONSUMER that adjudicates against
     -- this table has to check that it describes the SAME environment it is reporting
@@ -175,6 +178,7 @@ local function build(art, artname)
     -- of bug 44b8a2a is named for. The check belongs to the consumer; saying WHICH
     -- environment this is belongs here.
     return { classes = classes, order = order, n = #order, n_parent = n_parent,
+        has_writes = has_writes or nil, -- (the artifact says which attributes are writable: CART-1952)
         meta = { artifact = artname or art.runtime, version = art.version,
             lang = art.lang, api_version = art.api_version } }
 end
@@ -256,6 +260,26 @@ function M.space(ct)
         end
     end
     space_cache[ct] = s
+    return s
+end
+
+--- THE WRITE SPACE (CART-1952): member -> the classes on which it may be WRITTEN (an attribute with a writer, inherited
+--- too) — nil when the artifact does not say (one distilled before writability was recorded: the 1.1 table), so a
+--- caller can tell "no class writes it" from "nobody recorded it".
+local wspace_cache = setmetatable({}, { __mode = 'k' })
+function M.write_space(ct)
+    if type(ct) ~= 'table' or type(ct.classes) ~= 'table' or not ct.has_writes then return nil end
+    local hit = wspace_cache[ct]
+    if hit then return hit end
+    local s = {}
+    for cn, c in pairs(ct.classes) do
+        for m in pairs(c.writes or {}) do
+            local set = s[m]
+            if not set then set = {}; s[m] = set end
+            set[cn] = true
+        end
+    end
+    wspace_cache[ct] = s
     return s
 end
 
