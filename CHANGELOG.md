@@ -2,6 +2,26 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-25 — a partial flow answer names where its escaped object escaped (flowtype)
+
+- A partial verdict used to say only that it rested on an escaped object. On a large tree nearly every reached object
+  escapes (WoW w3: 709 of 711 partial answers), so that told a reader nothing.
+- Every solve, not only `explain` / dump, now records one ORIGIN per escaped object:
+  - the first saturated port it reached;
+  - unknown code's port, for an object handed to unknown code;
+  - the port where fuel stopped it;
+  - or the tainted port whose `escmore` rule released it.
+  An object escaping with a carrier takes the carrier's origin.
+- Each partial verdict carries `reason = { class, origin, at, object, loc? }`:
+  - `class` is the escape class, which says which remedy applies;
+  - `origin` is the port, and `at` its label (a parameter, global or field name);
+  - `loc` gives file:line where the dump keeps port locations.
+  One fix at an origin clears every answer behind it.
+- Measured, HEAD vs this change (solve only):
+  - verdicts are identical;
+  - solve time is within noise (lazy.nvim 24.8-28.7 s vs 24.4-28.1 s);
+  - every partial gets a reason: telescope 39 on 4 origins, plenary 64 on 10, lazy.nvim 38 on 11, nvim-nio 9 on 1.
+
 ## 2026-11-25 — WoW's frame:GetScript hands back what SetScript / HookScript registered (flowtype)
 
 - `frame:GetScript(name)` was an unknown-receiver host method that returned nothing, so two routes were missing

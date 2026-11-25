@@ -6037,3 +6037,77 @@ test('flowtype (ts): .mts and .cts files are extracted as typescript and walked;
     ok(not (by['s.ts:0:own'] or ''):find('exact', 1, true), 'an .mts top level is not global: ' .. vim.inspect(by))
     ok(not (by['s.ts:1:cj'] or ''):find('exact', 1, true), 'a .cts top level is not global: ' .. vim.inspect(by))
 end)
+
+-- (CART-1900, flowpath FLOW-0126: a partial answer said only THAT it rested on an escaped object, and nearly every
+-- reached object escapes on a large tree. In the ANSWERING solve — no explain, no dump — each escaped object keeps one
+-- ORIGIN, and a partial verdict carries `reason = { class, origin, at, object }`: the class says which remedy, the origin
+-- where one fix clears every answer behind it)
+test('flowtype: a partial verdict names its escaped object\'s class and ORIGIN, in the plain solve (CART-1900)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local function verdict(lines, opts)
+        local root = tree({ ['m.lua'] = table.concat(lines, '\n') .. '\n' })
+        store.ingest(ts.extract(root))
+        local R = flowtype.solve(store, vim.tbl_extend('force', { open = false }, opts or {}))
+        vim.fn.delete(root, 'rf')
+        local callrec = require 'cartograph.callrec'
+        for _, c in ipairs(store.data.calls) do if callrec.full(c) == 'p:m' then return R.verdict(c) end end
+    end
+    local HEAD = { 'local A, B = {}, {}', 'function A.m(self) return 1 end', 'function B.m(self) return 2 end' }
+    -- (a hub parameter past CAP: `a` escapes AT put's parameter)
+    local hub = vim.list_extend(vim.deepcopy(HEAD), { 'local hub = {}', 'local function put(x) hub[#hub + 1] = x end' })
+    for i = 1, 80 do hub[#hub + 1] = ('put({ k%d = %d })'):format(i, i) end
+    vim.list_extend(hub, { 'local a = setmetatable({}, { __index = A })', 'put(a)',
+        'local function use(p) return p:m() end', 'use(a); use(setmetatable({}, { __index = B }))' })
+    local v = verdict(hub)
+    ok(v and v.partial and v.reason, 'a partial verdict with a reason: ' .. vim.inspect(v))
+    eq('saturated', v.reason.class)
+    eq('a:m.lua::put@4:1', v.reason.at, 'its origin: put\'s parameter, which saturated')
+    eq('tbl:m.lua:85:23', v.reason.object, 'the escaped object: a')
+    eq(nil, v.reason.loc, 'no port locations in the answering solve')
+    -- (a already IN the port when it saturates: the same origin, recorded at the saturation)
+    local early = vim.list_extend(vim.deepcopy(HEAD), { 'local hub = {}', 'local function put(x) hub[#hub + 1] = x end',
+        'local a = setmetatable({}, { __index = A })', 'put(a)' })
+    for i = 1, 80 do early[#early + 1] = ('put({ k%d = %d })'):format(i, i) end
+    vim.list_extend(early, { 'local function use(p) return p:m() end', 'use(a)' })
+    -- (recorded at the saturation itself; the answering solve's — a dump's solve merges no ⊤ port, and its escapes differ)
+    local e = verdict(early)
+    eq({ 'saturated', 'a:m.lua::put@4:1', 'tbl:m.lua:5:23' },
+        { e and e.reason and e.reason.class, e and e.reason and e.reason.at, e and e.reason and e.reason.object },
+        'already held when it saturated: ' .. vim.inspect(e))
+    -- (a escaping WITH a carrier — a field of an escaped table — takes the carrier's origin)
+    local carried = vim.list_extend(vim.deepcopy(HEAD), { 'local hub = {}', 'local function put(x) hub[#hub + 1] = x end' })
+    for i = 1, 80 do carried[#carried + 1] = ('put({ k%d = %d })'):format(i, i) end
+    vim.list_extend(carried, { 'local a = setmetatable({}, { __index = A })', 'put({ inner = a })',
+        'local function use(p) return p:m() end', 'use(a); use(setmetatable({}, { __index = B }))' })
+    local cv = verdict(carried)
+    eq({ 'saturated', 'a:m.lua::put@4:1' }, { cv and cv.reason and cv.reason.class, cv and cv.reason and cv.reason.at },
+        'a field of the escaped table: its origin: ' .. vim.inspect(cv))
+    -- (a lost call releases its argument: the escmore rule's class, and its tainted port — located when the dump keeps
+    -- port locations)
+    local lost = vim.list_extend(vim.deepcopy(HEAD), { 'local a = setmetatable({}, { __index = A })', 'local src = ...',
+        'local f = loadstring(src)', 'f(a)', 'local function use(p) return p:m() end',
+        'use(a); use(setmetatable({}, { __index = B }))' })
+    local w = verdict(lost, { dump = true })
+    ok(w and w.partial and w.reason and tostring(w.reason.class):match('^escmore:'), vim.inspect(w))
+    ok(type(w.reason.origin) == 'number' and w.reason.loc == 'm.lua:8', 'the tainted port, at the lost call p:m(): ' .. vim.inspect(w.reason))
+    -- (handed to UNKNOWN CODE itself: that class, and unknown code as the origin)
+    local handed = vim.list_extend(vim.deepcopy(HEAD), { 'local a = setmetatable({}, { __index = A })', 'local src = ...',
+        'local f = loadstring(src)', 'f(a)', 'local function use(p) return p:m() end', 'use(a)' })
+    local u = verdict(handed)
+    eq({ 'unknown-code', 'unknown code (what the tree hands to code outside it)' },
+        { u and u.reason and u.reason.class, u and u.reason and u.reason.at }, vim.inspect(u))
+    -- (stopped by FUEL: the queued port fuel left it in; and the GN contract: a named _G read a computed key may write)
+    local fueled = vim.list_extend(vim.deepcopy(HEAD), { 'local a = setmetatable({}, { __index = A })', 'local t = { a }',
+        'local u = t[1]', 'local function use(p) return p:m() end', 'use(u)' })
+    local fv = verdict(fueled, { fuel = 20 })
+    eq({ 'fuel', 'a:m.lua::A.m@1:1' }, { fv and fv.reason and fv.reason.class, fv and fv.reason and fv.reason.at }, vim.inspect(fv))
+    local gn = vim.list_extend(vim.deepcopy(HEAD), { 'local k = "Foo"', '_G[k] = setmetatable({}, { __index = A })',
+        'Foo = setmetatable({}, { __index = B })', 'local function use(p) return p:m() end', 'use(Foo)' })
+    local gv = verdict(gn)
+    ok(gv and gv.reason and gv.reason.class == 'contract-gn' and type(gv.reason.origin) == 'number', vim.inspect(gv))
+    -- (a WHOLE answer rests on nothing that escaped: no reason)
+    local whole = vim.list_extend(vim.deepcopy(HEAD), { 'local function use(p) return p:m() end',
+        'use(setmetatable({}, { __index = A })); use(setmetatable({}, { __index = B }))' })
+    local x = verdict(whole)
+    ok(x and not x.partial and x.reason == nil, vim.inspect(x))
+end)

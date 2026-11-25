@@ -587,10 +587,11 @@ local function build(store, opts)
             elseif s and s.bs then for o in bs_iter(s) do ESCAT[o] = ESCAT[o] or p end
             elseif s then for o in pairs(s) do ESCAT[o] = ESCAT[o] or p end end
         end
+        local EO = G7.EORIG
         if G7.RG and G7.RG[p] then G7.RTOP[p] = true; G7.rheld(s, p) -- (refl-scope: a region top escapes nothing, CART-1817)
-        elseif type(s) == 'number' then escaped[s] = true
-        elseif s and s.bs then for o in bs_iter(s) do escaped[o] = true end
-        elseif s then for o in pairs(s) do escaped[o] = true end end
+        elseif type(s) == 'number' then escaped[s] = true; EO[s] = EO[s] or p
+        elseif s and s.bs then for o in bs_iter(s) do escaped[o] = true; EO[o] = EO[o] or p end
+        elseif s then for o in pairs(s) do escaped[o] = true; EO[o] = EO[o] or p end end
         if opts.keepsat then
             local snap = {}
             if type(s) == 'number' then snap[1] = s elseif s and s.bs then for o in bs_iter(s) do snap[#snap + 1] = o end elseif s then for o in pairs(s) do snap[#snap + 1] = o end end
@@ -641,7 +642,7 @@ local function build(store, opts)
         return b
     end
     local function addobj(p, o)
-        if top[p] then if p == G7.EXTCALL then G7.XHB[o] = true end; if not (G7.RTOP and G7.RTOP[p]) then escaped[o] = true; if ESCAT then ESCAT[o] = ESCAT[o] or p end else G7.rheld(o, p) end; return end
+        if top[p] then if p == G7.EXTCALL then G7.XHB[o] = true end; if not (G7.RTOP and G7.RTOP[p]) then if not escaped[o] then G7.EORIG[o] = G7.EORIG[o] or G7.eorigin(p) end; escaped[o] = true; if ESCAT then ESCAT[o] = ESCAT[o] or p end else G7.rheld(o, p) end; return end
         local s = pts[p]
         local n -- (cnt holds only a SET's count - a number in pts is one object)
         if s == nil then pts[p] = o; n = 1
@@ -678,7 +679,7 @@ local function build(store, opts)
     end
     -- the bitset d into q: word by word, what was new becomes q's delta
     local function addbits(q, d)
-        if top[q] then if q == G7.EXTCALL then G7.xheld(d) end; if not (G7.RTOP and G7.RTOP[q]) then for o in bs_iter(d) do escaped[o] = true; if ESCAT then ESCAT[o] = ESCAT[o] or q end end else G7.rheld(d, q) end return end
+        if top[q] then if q == G7.EXTCALL then G7.xheld(d) end; if not (G7.RTOP and G7.RTOP[q]) then for o in bs_iter(d) do if not escaped[o] then G7.EORIG[o] = G7.EORIG[o] or G7.eorigin(q) end; escaped[o] = true; if ESCAT then ESCAT[o] = ESCAT[o] or q end end else G7.rheld(d, q) end return end
         local t = tobits(q)
         if t.nw < d.nw then bs_grow(t, d.nw) end
         local tb, db = t.bs, d.bs
@@ -758,11 +759,11 @@ local function build(store, opts)
     end
     function G7.resucc(p) -- p's saturated successors replaced by ⊤
         local s, T = succ[p], G7.TOPL
-        if type(s) == 'number' then if top[s] and s ~= T and not G7.owntop(s) then succ[p] = T end; return end
+        if type(s) == 'number' then if top[s] and s ~= T and not G7.owntop(s) then G7.TOPFROM[p] = G7.TOPFROM[p] or s; succ[p] = T end; return end
         if s == nil then return end
         local dead
         for q in pairs(s) do if top[q] and q ~= T and not G7.owntop(q) then dead = dead or {}; dead[#dead + 1] = q end end
-        if dead then for i = 1, #dead do s[dead[i]] = nil end; s[T] = true end
+        if dead then G7.TOPFROM[p] = G7.TOPFROM[p] or dead[1]; for i = 1, #dead do s[dead[i]] = nil end; s[T] = true end
     end
     -- a reader list's saturated readers are PARKED (G7.PARK[l]: a load's result port carries its own metadata — the
     -- error port an __index function's raise reaches, LOADERR — so prototype replays and __index calls still see them)
@@ -832,7 +833,7 @@ local function build(store, opts)
     local function edge(a, b) -- pts(b) ⊇ pts(a)
         if a == b then return end
         if G7.RG and G7.RG[a] and not G7.RG[b] then G7.rgflag(b) end
-        if G7.TOPL and top[b] and not G7.owntop(b) then b = G7.TOPL; if a == b then return end end -- CART-1742
+        if G7.TOPL and top[b] and not G7.owntop(b) then G7.TOPFROM[a] = G7.TOPFROM[a] or b; b = G7.TOPL; if a == b then return end end -- CART-1742
         -- (a port's successors as its objects are: ONE is the port number itself, more a set — a set per source port was
         -- the census's second site, 0.64 M per run. The set is grown key by key, as before: its pairs ORDER is the
         -- propagation order, and a constructor would lay the hash out differently)
@@ -850,7 +851,11 @@ local function build(store, opts)
         local ts, tk, es = G7.TSRC, G7.TKIND, G7.ESRC
         if G7.TR then G7.TSRC, G7.TKIND = a, 'edge' end
         if G7.XARR then G7.ESRC = a end
+        -- (into a saturated port, what a already holds escapes HERE, from a: the origin's source, CART-1900)
+        local ep = G7.EPSRC
+        if top[b] then G7.EPSRC = a end
         if type(sa) == 'table' and sa.bs then addbits(b, sa) else for o in each(a) do addobj(b, o) end end
+        G7.EPSRC = ep
         if G7.TR then G7.TSRC, G7.TKIND = ts, tk end
         if G7.XARR then G7.ESRC = es end
     end
@@ -2023,6 +2028,18 @@ local function build(store, opts)
     -- E-reading writes EXT into them; with a bare `table` as ONE shared object, 134 s. A named class (`lsp.Range`) is
     -- a table too, but its name does not say so
     G7.HKINDS, G7.CREATES, G7.FRESH, G7.EROOTC, G7.HFIELDS = {}, {}, {}, {}, {}
+    -- ★ AN ESCAPED OBJECT'S ORIGIN, IN EVERY SOLVE (CART-1900, flowpath FLOW-0126): EROOTC is its escape CLASS — nearly the
+    -- base rate on a large tree (w3: 709 of 711 partial answers rest on an escaped object) — and the class alone does not
+    -- say WHERE. G7.EORIG[o] is the port it first escaped at: a saturated port it reached (the real one: through the one
+    -- merged ⊤ port it is the saturated port its source fed, G7.TOPFROM, else that source), the queued port fuel stopped,
+    -- unknown code's port, or the tainted port whose rule (escmore) released it; what escaped WITH a carrier takes the
+    -- carrier's. One number per object. ESCAT (opts.explain / dump) keeps the full chains; this is the answering solve's
+    G7.EORIG, G7.TOPFROM = {}, {}
+    function G7.eorigin(q) -- (the origin of an object delivered into the saturated port q from the port being solved)
+        if q ~= G7.TOPL and q ~= G7.TOPS then return q end
+        local src = G7.EPSRC
+        return src and (G7.TOPFROM[src] or src) or q
+    end
     G7.NSCLASS, G7.NSKINDS = {}, {} -- (a library namespace's class, iolib for io; its members' measured kinds — CART-2043)
     G7.NSDECL = {} -- (a namespace's table members ANOTHER version has, by the meta's `---@version`: package.searchers, CART-2034)
     G7.HOSTMODS, G7.HOSTUSED = {}, {} -- (the host models' module ports; the keys a call bound to a model, CART-1785)
@@ -2608,6 +2625,7 @@ local function build(store, opts)
             local p = pop()
             if order == 'fifo' and head > tail then head, tail = 1, 0 end
             inwl[p] = nil
+            G7.EPSRC = p -- (the port being solved: an object it delivers into ⊤ escaped here, CART-1900)
             if top[p] then
                 G7.mtcopy(p)
                 -- (SPREAD only: without it a saturated port DROPS OUT — the taint phase covers what it lost. A port queued
@@ -6346,7 +6364,7 @@ local function build(store, opts)
         for p in pairs(inwl) do
             UNFIN[#UNFIN + 1] = p
             local d = delta[p]
-            local function esc1(o) if not escaped[o] then escaped[o] = true; G7.EROOTC[o] = G7.EROOTC[o] or 'fuel'; if ESCAT then ESCAT[o] = ESCAT[o] or p end end end
+            local function esc1(o) if not escaped[o] then escaped[o] = true; G7.EROOTC[o] = G7.EROOTC[o] or 'fuel'; G7.EORIG[o] = G7.EORIG[o] or p; if ESCAT then ESCAT[o] = ESCAT[o] or p end end end
             if type(d) == 'number' then esc1(d) elseif d and d.bs then for o in bs_iter(d) do esc1(o) end
             elseif d then for _, o in ipairs(d) do esc1(o) end end
         end
@@ -6519,7 +6537,7 @@ local function build(store, opts)
         local i = 1
         while i <= #q do
             local o = q[i]; i = i + 1
-            if not escaped[o] then escaped[o] = true; if ESCAT then ESCAT[o] = ESCAT[o] or G7.EXTCALL end end
+            if not escaped[o] then escaped[o] = true; G7.EORIG[o] = G7.EORIG[o] or G7.EXTCALL; if ESCAT then ESCAT[o] = ESCAT[o] or G7.EXTCALL end end
             G7.EROOTC[o] = 'unknown-code' -- (outside code holds it: the root that no refinement removes)
             for _, fp in pairs(ofield[o] or NOTHING) do for x in each(fp) do if not skip(x) and not XESC[x] then XESC[x] = true; q[#q + 1] = x; if G7.XPAR then G7.XPAR[x] = o end end end end
             for c in pairs(protos[o] or NOTHING) do if not skip(c) and not XESC[c] then XESC[c] = true; q[#q + 1] = c; if G7.XPAR then G7.XPAR[c] = o end end end
@@ -6611,7 +6629,7 @@ local function build(store, opts)
         local function gntop(dst, name)
             if top[dst] then return end
             G7.TOPWHY[dst] = name
-            for o in each(dst) do if not escaped[o] and not G7.EROOTC[o] then G7.EROOTC[o] = 'contract-gn' end end
+            for o in each(dst) do if not escaped[o] and not G7.EROOTC[o] then G7.EROOTC[o] = 'contract-gn' end end -- (its origin: dst, recorded by the settop below, CART-1900)
             settop(dst)
         end
         for name in sorted(names) do
@@ -6694,9 +6712,9 @@ local function build(store, opts)
             local o = esc[i]; i = i + 1
             local m = ofield[o] or NOTHING
             for _, fk in ipairs(okeys(o)) do -- (field NAMES in one order: pairs over strings is the process's hash order, CART-1834)
-                for x in each(m[fk]) do if not escaped[x] and x ~= EXT and not G7.XC[x] and not G7.ISG[x] and not G7.NOESC[x] then escaped[x] = true; G7.EROOTC[x] = G7.EROOTC[o]; esc[#esc + 1] = x; if ESCAT then ESCAT[x] = { o } end end end
+                for x in each(m[fk]) do if not escaped[x] and x ~= EXT and not G7.XC[x] and not G7.ISG[x] and not G7.NOESC[x] then escaped[x] = true; G7.EROOTC[x] = G7.EROOTC[o]; G7.EORIG[x] = G7.EORIG[x] or G7.EORIG[o]; esc[#esc + 1] = x; if ESCAT then ESCAT[x] = { o } end end end
             end
-            for c in pairs(protos[o] or NOTHING) do if not escaped[c] and c ~= EXT and not G7.XC[c] and not G7.ISG[c] and not G7.NOESC[c] then escaped[c] = true; G7.EROOTC[c] = G7.EROOTC[o]; esc[#esc + 1] = c; if ESCAT then ESCAT[c] = { o } end end end
+            for c in pairs(protos[o] or NOTHING) do if not escaped[c] and c ~= EXT and not G7.XC[c] and not G7.ISG[c] and not G7.NOESC[c] then escaped[c] = true; G7.EROOTC[c] = G7.EROOTC[o]; G7.EORIG[c] = G7.EORIG[c] or G7.EORIG[o]; esc[#esc + 1] = c; if ESCAT then ESCAT[c] = { o } end end end
             -- (ESCRET, the dual of the params rule: what an escaped function RETURNS escapes. A lost call may have
             -- called it, and its result port, tainted, holds only escaped objects. `local r = h()` through a lost h
             -- that was mk returned mk's table, whose method r.go then ran unseen; the old `.f` rule had covered it by
@@ -6705,7 +6723,7 @@ local function build(store, opts)
             local fpp = fnports[o]
             if fpp then
                 for _, r in pairs(G7.escouts(fpp)) do
-                    for x in each(r) do if not escaped[x] and x ~= EXT and not G7.XC[x] and not G7.ISG[x] and not G7.NOESC[x] then escaped[x] = true; G7.EROOTC[x] = G7.EROOTC[o]; esc[#esc + 1] = x; if ESCAT then ESCAT[x] = { o } end end end
+                    for x in each(r) do if not escaped[x] and x ~= EXT and not G7.XC[x] and not G7.ISG[x] and not G7.NOESC[x] then escaped[x] = true; G7.EROOTC[x] = G7.EROOTC[o]; G7.EORIG[x] = G7.EORIG[x] or G7.EORIG[o]; esc[#esc + 1] = x; if ESCAT then ESCAT[x] = { o } end end end
                 end
             end
         end
@@ -6826,6 +6844,8 @@ local function build(store, opts)
         local q, i = { o0 }, 1
         escaped[o0] = true
         G7.EROOTC[o0] = 'escmore:' .. (why or '?')
+        -- (its origin: the tainted port whose rule released it — CART-1900, as ESCREL records it for the dump)
+        G7.EORIG[o0] = G7.EORIG[o0] or (type(TCUR) == 'number' and TCUR) or (type(TCUR) == 'table' and TCUR[1]) or nil
         if G7.ESCHO then G7.ESCHO[o0] = G7.HOCUR end
         -- (the tainted port whose rule released it, for the dump's pescport, CART-1824)
         if G7.ESCREL then G7.ESCREL[o0] = type(TCUR) == 'number' and TCUR or (type(TCUR) == 'table' and TCUR[1]) or nil end
@@ -6853,13 +6873,13 @@ local function build(store, opts)
                 local fp = m[fk]
                 if escf then local l = escf[fk]; if not l then l = {}; escf[fk] = l end; l[#l + 1] = fp end
                 if field_hit[fk] then TCUR = why_('the outside may write any field of what escaped'); taint(fp) end
-                for x in each(fp) do if not escaped[x] and x ~= EXT and not G7.XC[x] and not G7.ISG[x] and not G7.NOESC[x] then escaped[x] = true; G7.EROOTC[x] = G7.EROOTC[o]; if ESCAT then ESCAT[x] = ESCAT[x] or { o } end; q[#q + 1] = x end end
+                for x in each(fp) do if not escaped[x] and x ~= EXT and not G7.XC[x] and not G7.ISG[x] and not G7.NOESC[x] then escaped[x] = true; G7.EROOTC[x] = G7.EROOTC[o]; G7.EORIG[x] = G7.EORIG[x] or G7.EORIG[o]; if ESCAT then ESCAT[x] = ESCAT[x] or { o } end; q[#q + 1] = x end end
             end
-            for c in pairs(protos[o] or NOTHING) do if not escaped[c] and not G7.ISG[c] and not G7.NOESC[c] then escaped[c] = true; G7.EROOTC[c] = G7.EROOTC[o]; if ESCAT then ESCAT[c] = ESCAT[c] or { o } end; q[#q + 1] = c end end
+            for c in pairs(protos[o] or NOTHING) do if not escaped[c] and not G7.ISG[c] and not G7.NOESC[c] then escaped[c] = true; G7.EROOTC[c] = G7.EROOTC[o]; G7.EORIG[c] = G7.EORIG[c] or G7.EORIG[o]; if ESCAT then ESCAT[c] = ESCAT[c] or { o } end; q[#q + 1] = c end end
             local fpp = fnports[o]
             if fpp then -- (escret, as above: an escaped function's returns and what it raises escape with it, CART-1753/1826)
                 for _, r in pairs(G7.escouts(fpp)) do
-                    for x in each(r) do if not escaped[x] and x ~= EXT and not G7.XC[x] and not G7.ISG[x] and not G7.NOESC[x] then escaped[x] = true; G7.EROOTC[x] = G7.EROOTC[o]; if ESCAT then ESCAT[x] = ESCAT[x] or { o } end; q[#q + 1] = x end end
+                    for x in each(r) do if not escaped[x] and x ~= EXT and not G7.XC[x] and not G7.ISG[x] and not G7.NOESC[x] then escaped[x] = true; G7.EROOTC[x] = G7.EROOTC[o]; G7.EORIG[x] = G7.EORIG[x] or G7.EORIG[o]; if ESCAT then ESCAT[x] = ESCAT[x] or { o } end; q[#q + 1] = x end end
                 end
             end
             if fpp and params_hit then TCUR = why_('an escaped function may be called with anything: its parameters'); G7.tparams(fpp) end
@@ -7361,6 +7381,52 @@ local function build(store, opts)
         if released then goto drain end
     end
     local partial_hit -- (set by targets: a field port it read was tainted)
+    -- (a PORT as a reader names it — a global / module name, `field <object>.f`, `param i of <fn>`, else `port N`. Memoized:
+    -- a partial answer's escape origin is labelled with it, CART-1900; opts.explain's taint paths too)
+    -- (on G7, not locals: this builder is at Lua's local limit, CART-2042)
+    G7.PLS = { labels = {} } -- (port_label's memo: labels, and the name / parameter maps it builds once)
+    function G7.port_label(q)
+        if q == nil then return nil end
+        local P = G7.PLS
+        local l = P.labels[q]
+        if l then return l end
+        if not P.named_of then P.named_of = {}; for k, x in pairs(named) do P.named_of[x] = k end end
+        if q == G7.EXTCALL then l = 'unknown code (what the tree hands to code outside it)'
+        elseif P.named_of[q] then l = tostring(P.named_of[q])
+        elseif fowner[q] then l = 'field ' .. tostring(obinfo[fowner[q]] or fowner[q]) .. '.' .. tostring(fname[q])
+        else
+            if not P.parof then
+                P.parof = {}
+                for o, f in pairs(fnports) do for i, pp in ipairs(f.params or NOTHING) do P.parof[pp] = P.parof[pp] or { i, o } end end
+            end
+            local pp = P.parof[q]
+            l = pp and ('param ' .. pp[1] .. ' of ' .. tostring(obinfo[pp[2]] or pp[2])) or ('port ' .. tostring(q))
+        end
+        P.labels[q] = l
+        return l
+    end
+    -- ★ WHY A PARTIAL ANSWER IS PARTIAL (CART-1900): the escaped object it rests on — the receiver object that lacked the
+    -- member, else any escaped object the receiver holds — its escape CLASS (G7.EROOTC: which remedy) and ORIGIN (G7.EORIG:
+    -- where; one fix there clears every answer behind it). A partial that read only a TAINTED port names that port
+    -- -> { class, origin = port, at = its label, object = the object's label, loc = 'file:line' where the walk made the
+    -- port — only where the solve keeps port locations (the dump, experiment `loc`): one per port is too much for every
+    -- solve, and a named port's label already says where } | nil
+    function G7.partial_reason(recvs, pesc, tport)
+        local o = pesc
+        if not o then
+            for _, r in ipairs(recvs) do
+                for x in each(r) do if escaped[x] then o = x; break end end
+                if o then break end
+            end
+        end
+        if o then
+            local org = G7.EORIG[o]
+            return { class = G7.EROOTC[o] or 'saturated', origin = org, at = G7.port_label(org), object = tostring(obinfo[o] or o),
+                loc = G7.LOCP and org and G7.LOCP[org] or nil }
+        end
+        if type(tport) == 'number' then return { class = 'tainted', origin = tport, at = G7.port_label(tport), loc = G7.LOCP and G7.LOCP[tport] or nil } end
+        return nil
+    end
     -- ── the verdicts ────────────────────────────────────────────────────────────────────────────────
     local verdicts = {}
     local stats = { probes = #probes, exact = 0, narrowed = 0, string = 0, typed = 0, unknown = 0, none = 0, same = 0, loadvisits = LOADV, instances = INSTN, fuel_cut = OUT and #UNFIN or nil, handlers = G7.HANDLERCALLS, hostcalls_hooks = G7.HOOKCALLS, hgskip = G7.HGSKIP,
@@ -7528,6 +7594,7 @@ local function build(store, opts)
         end
         if v and partial_hit then
             v.partial = true; stats.partial = stats.partial + 1
+            v.reason = G7.partial_reason(g.recvs, G7.PESC, partial_hit)
             if TFROM and type(partial_hit) == 'number' then v.ptport = partial_hit end -- (the tainted port it read)
             -- (or the ESCAPED receiver object that lacked the member, how it escaped — the carriers, then the port its
             -- escape began at: ESCAT, CART-1824)
@@ -7775,18 +7842,7 @@ local function build(store, opts)
     end
     if TFROM then
         -- (a partial verdict's v.ptport walked back to its SEED: { label… }, the last a reason)
-        local named_of = {}
-        for k, q in pairs(named) do named_of[q] = k end
-        local function label(q)
-            if named_of[q] then return tostring(named_of[q]) end
-            if fowner[q] then return 'field ' .. tostring(obinfo[fowner[q]] or fowner[q]) .. '.' .. tostring(fname[q]) end
-            local fp = nil
-            for o, f in pairs(fnports) do
-                for i, pp in ipairs(f.params or NOTHING) do if pp == q then fp = 'param ' .. i .. ' of ' .. tostring(obinfo[o] or o) end end
-                if fp then break end
-            end
-            return fp or ('port ' .. tostring(q))
-        end
+        local label = G7.port_label -- (CART-1900: one labeller, memoized)
         -- (how an object escaped: { object label, …, the saturated port's label }, following carriers)
         R.escape_of = function (o)
             local out, seen = {}, {}
