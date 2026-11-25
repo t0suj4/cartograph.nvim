@@ -70,6 +70,8 @@ test('node_text: a definition\'s whole span, by id, by ref and by a line inside 
     eq(want, r.text)
     eq(nil, note(a, 'clipped'), 'the whole span fits: no clip note')
     eq(nil, note(a, 'unstamped'), 'a stamped, unchanged file: no age note')
+    eq({ vim.NIL, vim.NIL }, { r.from_col, r.to_col }, 'whole lines: no column cut (CART-2313)')
+    eq({ 1, 3 }, { r.start_col, r.end_col }, 'the span\'s columns: `local` .. `end` of line 7')
     -- (the durable ref from the same row addresses the same text; a line inside it too)
     eq(want, agent.answer(store, 'node_text', { ref = r.ref }).result[1].text)
     eq(want, agent.answer(store, 'node_text', { file = 'a.lua', line = 4 }).result[1].text)
@@ -132,8 +134,10 @@ test('node_text: a window\'s first line longer than the byte cap is cut at a CHA
         ok(pcall(vim.json.encode, c), 'and the answer still encodes')
         local n = note(c, 'clipped')
         eq(true, n.evidence.line_cut)
-        eq(vim.NIL, n.evidence.next_from, 'nothing to continue from inside one line')
+        eq(2, n.evidence.next_from, 'the cut line itself is where to continue (CART-2313)')
+        eq(vim.str_utfindex(t) + 1, n.evidence.next_col, 'the CHARACTER after the cut (`é` before it: not bytes + 1)')
         eq(2, c.result[1].to)
+        eq(vim.str_utfindex(t), c.result[1].to_col, 'the last character returned')
     end
     -- from the span's start the first line fits, so the long one is left whole for the next ask
     agent.TEXT_BYTES = 30
@@ -163,4 +167,88 @@ test('node_text: a file changed since the graph read it REFUSES `stale-file` —
     eq('ok', st2)
     ok(note(b, 'unstamped'), 'the answer says the file\'s age is unknown: ' .. vim.inspect(b.notes))
     vim.fn.delete(root, 'rf')
+end)
+
+-- ── CART-2313: a minified file — every definition on ONE line ─────────────────────────────────────────────────────
+-- (`é` before the target makes the agent's CHARACTER columns differ from bytes: a byte column passed as from_col, or
+-- returned as next_col, lands elsewhere)
+local function minified(body_len)
+    local parts = { 'local M={}' }
+    for i = 1, 12 do parts[#parts + 1] = ('local function f%d() return "é%d" end'):format(i, i) end
+    local target = 'local function target() return "' .. ('é'):rep(body_len) .. 'z" end'
+    parts[#parts + 1] = target
+    parts[#parts + 1] = 'local function after() return 1 end return M'
+    return table.concat(parts, ' '), target
+end
+
+local function with_cap(cap, fn)
+    local B = agent.TEXT_BYTES
+    agent.TEXT_BYTES = cap
+    local okc, r = pcall(fn)
+    agent.TEXT_BYTES = B
+    assert(okc, r)
+    return r
+end
+
+test('node_text: a definition PAST the cap on a minified line is its own columns, not the line\'s first bytes (CART-2313)', function ()
+    local line, target = minified(3)
+    local root = open({ ['min.lua'] = line .. '\n' })
+    local a = with_cap(200, function () return agent.answer(store, 'node_text', { node = idof('target') }) end)
+    local r = a.result[1]
+    ok(line:find(target, 1, true) > 200, 'the fixture puts it past the cap')
+    eq(target, r.text)
+    eq(nil, note(a, 'clipped'), 'the span fits: no clip')
+    local b0 = line:find(target, 1, true) - 1
+    local c0 = vim.str_utfindex(line:sub(1, b0)) + 1
+    eq(c0, r.start_col, 'a CHARACTER column')
+    eq(c0, r.from_col)
+    eq(c0 + vim.str_utfindex(target) - 1, r.end_col)
+    eq(r.end_col, r.to_col)
+    -- (a line under the cap stays whole, as before)
+    eq(line, with_cap(1e6, function () return agent.answer(store, 'node_text', { node = idof('target') }) end).result[1].text)
+    vim.fn.delete(root, 'rf')
+end)
+
+test('node_text: a long definition on one line continues by next_col until the span is read, exactly (CART-2313)', function ()
+    local line, target = minified(120) -- (~250 bytes of body: several asks at a 64-byte cap)
+    local root = open({ ['min.lua'] = line .. '\n' })
+    local got, args, asks = {}, { node = idof('target') }, 0
+    repeat
+        asks = asks + 1
+        local a, st = with_cap(64, function () return { agent.answer(store, 'node_text', args) } end)[1], nil
+        local r = a.result[1]
+        ok(#r.text <= 64 and #r.text > 0, #r.text)
+        got[#got + 1] = r.text
+        local n = note(a, 'clipped')
+        if n then
+            eq(true, n.evidence.line_cut)
+            eq(1, n.evidence.next_from)
+            args = { node = idof('target'), from = n.evidence.next_from, from_col = n.evidence.next_col }
+        end
+    until not n or asks > 20
+    ok(asks > 3, 'it took several asks: ' .. asks)
+    eq(target, table.concat(got), 'the pieces are the span, no byte lost or repeated')
+    vim.fn.delete(root, 'rf')
+end)
+
+test('node_text: from_col outside the span, or past the line, is a usage error naming the span (CART-2313)', function ()
+    local line = minified(3)
+    local root = open({ ['min.lua'] = line .. '\n' })
+    local id = idof('target')
+    local start = agent.answer(store, 'node_text', { node = id }).result[1].start_col
+    for _, fc in ipairs({ 1, start - 1, vim.str_utfindex(line) + 5 }) do
+        local a, st = agent.answer(store, 'node_text', { node = id, from_col = fc })
+        eq('usage', st, 'from_col ' .. fc)
+        ok(a.error.reason:find('the span starts at column ' .. start, 1, true), a.error.reason)
+    end
+    eq('ok', select(2, agent.answer(store, 'node_text', { node = id, from_col = start + 2 })))
+    vim.fn.delete(root, 'rf')
+    -- (a MIDDLE line of a multi-line span: the end-of-line position is a column pos accepts, and still no character)
+    local root2 = open({ ['a.lua'] = table.concat(SRC, '\n') .. '\n' })
+    local a, st = agent.answer(store, 'node_text', { node = idof('gfilter'), from = 3, from_col = #SRC[3] + 1 })
+    eq('usage', st)
+    ok(a.error.reason:find('from_col', 1, true), a.error.reason)
+    eq('return nil\nend', agent.answer(store, 'node_text', { node = idof('gfilter'), from = 6, from_col = 3 }).result[1].text,
+        'a from_col inside a short line starts there')
+    vim.fn.delete(root2, 'rf')
 end)

@@ -1469,6 +1469,10 @@ end
 -- since the graph read it REFUSES (`stale-file`) rather than slicing new text by an old range. A caller holding a
 -- 5,700-line function asks a window (`from` / `to`, inside the span — never clamped); an unwindowed answer is clipped
 -- at TEXT_LINES lines or TEXT_BYTES bytes, the note naming where to continue.
+-- ★ BY COLUMN TOO (CART-2313): in a minified file every definition shares one line, so whole lines answered the line's
+-- first 64 KiB, which need not hold the definition. A window line longer than TEXT_BYTES is cut to the span's own
+-- columns on it (its first line from the span's start, its last to the span's end); `from_col` (a CHARACTER column of
+-- line `from`, the agent's unit) starts the text inside a line; a cut inside a line names `next_col` to continue from.
 M.TEXT_LINES, M.TEXT_BYTES = 400, 65536
 local function v_node_text(store, args)
     local n, bad, refnote = subject_node(store, args)
@@ -1507,29 +1511,61 @@ local function v_node_text(store, args)
             why = 'this graph keeps no stamp for the file, so whether it changed since it was read is not known: the text is the file as it is now',
             evidence = { file = n.file } }
     end
-    local out, bytes, stop, cut = {}, 0, to, false
+    local P = require 'cartograph.pos'
+    local sc, ec = atr.sc(n.range), atr.ec(n.range) -- (bytes, 0-based, the end exclusive)
+    local function acol(l1, b0) -- a byte boundary of line l1 as the agent's 1-based CHARACTER column
+        local q = P.to(P.new(l1 - 1, b0, 'GRAPH'), 'AGENT', lines[l1] or '')
+        return q and q.col or NUL
+    end
+    local a0 = 0 -- where the text starts on line `from` (a byte)
+    if args.from_col ~= nil and args.from_col ~= NUL then
+        local fc = math.floor(tonumber(args.from_col))
+        local g, why = P.to(P.new(from, fc, 'AGENT'), 'GRAPH', lines[from] or '')
+        if not g or g.col >= #(lines[from] or '') or (from == sl and g.col < sc) or (from == el and g.col >= ec) then
+            return nil, ('node_text: from_col %d is not a column of line %d inside %s\'s span (%s; the span starts at column %s of line %d and ends at column %s of line %d)')
+                :format(fc, from, tostring(n.name), tostring(why or 'outside the span'), tostring(acol(sl, sc)), sl, tostring(acol(el, ec) ~= NUL and acol(el, ec) - 1 or NUL), el)
+        end
+        a0 = g.col
+    end
+    local out, bytes, stop, cut, first_a, last_b, last_len = {}, 0, to, false, 0, nil, nil
     for i = from, to do
         local t = lines[i] or ''
         if i - from >= M.TEXT_LINES then stop = i - 1; break end
-        if bytes + #t > M.TEXT_BYTES then
+        local a, b = (i == from) and a0 or 0, #t
+        if #t > M.TEXT_BYTES then -- (a long line: the span's own columns on it)
+            if i == sl and a < sc then a = sc end
+            if i == el then b = ec end
+        end
+        local piece = t:sub(a + 1, b)
+        if bytes + #piece > M.TEXT_BYTES then
             if #out > 0 then stop = i - 1; break end
-            -- (the window's FIRST line alone is past the cap — a minified file: cut it at a character boundary, back to
-            -- the start of the character holding the byte after the cap, so the cut never splits one)
+            -- (the window's FIRST piece alone is past the cap: cut it at a character boundary, back to the start of the
+            -- character holding the byte after the cap, so the cut never splits one; the caller continues at that column)
             local k = M.TEXT_BYTES
-            k = k + vim.str_utf_start(t, k + 1)
-            out[1], stop, cut = t:sub(1, k), i, true
+            k = k + vim.str_utf_start(piece, k + 1)
+            out[1], stop, cut, first_a, last_b, last_len = piece:sub(1, k), i, a + k, a, a + k, #t
             break
         end
-        out[#out + 1] = t
-        bytes = bytes + #t + 1
+        if i == from then first_a = a end
+        out[#out + 1] = piece
+        bytes = bytes + #piece + 1
+        last_b, last_len = b, #t
     end
     if stop < to or cut then
+        local next_col = cut and acol(stop, cut) or NUL
         notes[#notes + 1] = { kind = 'clipped', premise = 'limit',
-            why = cut and ('line %d alone is longer than %d bytes: the text ends inside it'):format(stop, M.TEXT_BYTES)
+            why = cut and ('line %d is longer than %d bytes: the text ends inside it; ask again with from = %d, from_col = %s'):format(stop, M.TEXT_BYTES, stop, tostring(next_col))
                 or ('lines %d..%d of the window %d..%d (cap: %d lines or %d bytes); ask again with from = %d'):format(from, stop, from, to, M.TEXT_LINES, M.TEXT_BYTES, stop + 1),
-            evidence = { limit_lines = M.TEXT_LINES, limit_bytes = M.TEXT_BYTES, window_end = to, next_from = (not cut) and stop + 1 or NUL, line_cut = cut } }
+            evidence = { limit_lines = M.TEXT_LINES, limit_bytes = M.TEXT_BYTES, window_end = to,
+                next_from = cut and stop or stop + 1, next_col = next_col, line_cut = cut and true or false } }
     end
-    local row = noderow(store, n.id, { start_line = sl, end_line = el, from = from, to = stop, text = table.concat(out, '\n') })
+    -- (`from_col` / `to_col`: where the text starts on line `from` and its last character on line `to`, in characters —
+    -- null where it starts or ends at the line's edge, as whole lines do)
+    local row = noderow(store, n.id, { start_line = sl, end_line = el, from = from, to = stop,
+        start_col = acol(sl, sc), end_col = (acol(el, ec) ~= NUL) and acol(el, ec) - 1 or NUL,
+        from_col = first_a > 0 and acol(from, first_a) or NUL,
+        to_col = (last_b and last_b < last_len) and ((acol(stop, last_b) ~= NUL) and acol(stop, last_b) - 1 or NUL) or NUL,
+        text = table.concat(out, '\n') })
     return { subject = subject, result = { row }, notes = notes }
 end
 
@@ -5773,6 +5809,7 @@ M.VERBS = {
         args = vim.list_extend(vim.deepcopy(ADDRESS), {
             { name = 'from', type = 'integer', desc = 'first line of the window, 1-based, inside the span (default: the span\'s start)' },
             { name = 'to', type = 'integer', desc = 'last line of the window, inside the span (default: the span\'s end)' },
+            { name = 'from_col', type = 'integer', desc = '1-based CHARACTER column of line `from` the text starts at, inside the span — to continue inside a long line (a clipped note\'s next_col; CART-2313)' },
         }),
         run = v_node_text,
     },

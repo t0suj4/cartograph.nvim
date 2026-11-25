@@ -2,6 +2,22 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-25 — `node_text` windows by column on a long line (agent surface)
+
+- In a minified file every definition shares one line, so `node_text` answered the line's first 64 KiB: a definition
+  starting past it was not in the text, and the clip note had no `next_from`.
+- A window line longer than the byte cap is now cut to the span's own columns on it: the first line from the span's
+  start, the last to its end. A shorter line stays whole, as before.
+- A piece still past the cap is cut at a character boundary. The note gives `next_from` and `next_col`, and the caller
+  continues with the new argument `from_col`, a 1-based character column, in the agent's unit since protocol 2. A
+  `from_col` outside the span, or past the line, is a usage error naming the span.
+- Rows gain `start_col` / `end_col` (the span) and `from_col` / `to_col` (the text; null where it starts or ends at a
+  line's edge). All are character columns.
+- Reach measured on our corpora: no parsed file has a definition on a line over 64 KiB. Every such file is either CSS
+  (no definitions) or JS/TS that extraction already leaves unparsed as a bundle (a line over 5,000 bytes in its first
+  32 KiB): wordpress, nocodb, arktype's `dts`, hugo's `renderkatex.bundle.js`. The behaviour is pinned on Lua fixtures,
+  a language with no bundle rule.
+
 ## 2026-11-25 — `id` is accepted for `node` on every verb that takes a node (agent surface)
 
 - Every row names its session handle `id`, while every verb about a node takes it as `node`. A caller copying the
