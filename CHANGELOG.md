@@ -2,6 +2,22 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-25 — WoW's frame:GetScript hands back what SetScript / HookScript registered (flowtype)
+
+- `frame:GetScript(name)` was an unknown-receiver host method that returned nothing, so two routes were missing
+  (flowpath FLOW-0144):
+  - a hook chain's wrapper, `local old = f:GetScript("OnEvent")` then `old(self, ...)`, called nothing;
+  - a moved handler, `B:SetScript("OnShow", A:GetScript("OnShow"))`, was never called with `self = B`.
+- The WoW ecosystem now declares the handler read (`handler_reads`: GetScript), and each registrar's `name_arg`.
+- flowtype keeps the script slots as one host-side table: library site `lib:frame-scripts`, keyed by script name.
+  - A registration stores the handler there; GetScript loads it. Both are real IR `store` / `load`, so the dump's
+    checker sees them.
+  - A name that is not a literal is the dynamic key: it stores, and reads, every slot.
+  - The slots are not per receiver. Most frames reach the walk holding nothing (CreateFrame, CART-1695), so a
+    per-receiver slot would read nothing. A read gets every handler registered under the name, on any frame.
+- On the ticket's shapes: the wrapper now calls the original, plus itself, the documented over-approximation. The
+  moved handler's `self` holds B. The dump checks closed with flowpath's checker.
+
 ## 2026-11-25 — a WoW frame method that fires a registered script is a call of its handlers (narrow)
 
 - The WoW client runs some script handlers from inside frame methods: `frame:Show()` fires OnShow. A flow-sensitive

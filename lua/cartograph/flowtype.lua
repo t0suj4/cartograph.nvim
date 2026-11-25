@@ -3351,6 +3351,30 @@ local function build(store, opts)
         end
         return m and m[method] or nil
     end
+    -- (a method the file's ecosystem declares a handler READ — WoW's frame:GetScript — or nil, CART-1962)
+    G7.HREADF = {}
+    function G7.handlerread(file, method)
+        local m = G7.HREADF[file]
+        if m == nil then
+            local E = G7.ecoof(file)
+            m = false
+            for _, h in ipairs(E and E.handler_reads or NOTHING) do m = m or {}; m[h.method] = h end
+            G7.HREADF[file] = m
+        end
+        return m and m[method] or nil
+    end
+    -- ★ THE SCRIPT SLOTS (CART-1962): what a registrar puts in a frame's script slot, a handler read takes back out — one
+    -- host-side table, a library site that never escapes, keyed by the SCRIPT NAME (a name that is not a literal is the
+    -- dynamic key `[]`). Not keyed by the receiver: most frames reach the walk holding nothing (CreateFrame's result,
+    -- CART-1695), so a read keyed by them would read nothing — this one reads every handler registered under the name on
+    -- any frame, which covers every receiver the call may be. A fresh port per site, `new p lib:frame-scripts`
+    function G7.scriptslots()
+        if not G7.SCRIPTO then G7.SCRIPTO = newobj('lib:frame-scripts'); G7.libsite(G7.SCRIPTO) end
+        local sp = new()
+        addobj(sp, G7.SCRIPTO)
+        G7.ins({ 'new', sp, G7.SCRIPTO })
+        return sp
+    end
     function G7.chunkva(file)
         local va = port('va:chunk:' .. file)
         if G7.CHUNKVA[file] == va then return va, nil end
@@ -4546,6 +4570,26 @@ local function build(store, opts)
                         hargs.spread = 2
                         G7.ins({ 'call', { hr }, hp, { recvp, va, spread = 2 } }, 'contract:host-handlers')
                         callc(hp, hargs, hr, nil, curerr())
+                        -- (and the handler goes into its script's SLOT, where a handler read finds it, CART-1962)
+                        if hf.name_arg then
+                            local nm = argn[hf.name_arg]
+                            local key = nm and nm:type() == 'string' and strval(nm) or '[]'
+                            local sp = G7.scriptslots()
+                            storec(sp, key, hp)
+                            G7.ins({ 'store', sp, key, hp })
+                        end
+                    end)
+                end
+                -- (a handler READ — frame:GetScript("OnShow") — returns what the slot holds: every handler registered under
+                -- the name, on any frame; `[]` too for a name that is not a literal, CART-1962)
+                local hr = G7.handlerread(file, txt(f:field('method')[1]))
+                if hr and resl[1] then
+                    G7.mu(function ()
+                        local nm = argn[hr.name_arg]
+                        local key = nm and nm:type() == 'string' and strval(nm) or '[]'
+                        local sp = G7.scriptslots()
+                        edge(field(sp, key), resl[1])
+                        G7.ins({ 'load', resl[1], sp, key })
                     end)
                 end
             end

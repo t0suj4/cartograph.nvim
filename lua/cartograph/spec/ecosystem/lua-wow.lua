@@ -97,11 +97,23 @@ return {
     --
     -- MEASURED IN ~/work/wow_addons: `:SetScript(` 7,268 lines / 1,071 files,
     -- `:HookScript(` 186 lines / 92 files.
+    -- (`name_arg`: the argument, after the receiver, that names the SCRIPT — the slot the handler goes into, CART-1962)
     handlers = {
-        { method = 'SetScript', handler_arg = 2, kind = 'replace',
+        { method = 'SetScript', handler_arg = 2, name_arg = 1, kind = 'replace',
             notes = { why = 'the client calls the handler at each of the frame\'s script events' } },
-        { method = 'HookScript', handler_arg = 2, kind = 'post-hook',
+        { method = 'HookScript', handler_arg = 2, name_arg = 1, kind = 'post-hook',
             notes = { why = 'the client calls the handler after the frame\'s existing script, with the same arguments' } },
+    },
+    -- ── THE HANDLER HANDED BACK (CART-1962, flowpath FLOW-0144) ───────────────
+    -- `frame:GetScript("OnEvent")` returns the handler a SetScript / HookScript put in that script's slot: a hook chain
+    -- (`local old = f:GetScript("OnEvent"); f:SetScript("OnEvent", function (self, ...) old(self, ...) end)`) calls
+    -- the original through it, and `B:SetScript("OnShow", A:GetScript("OnShow"))` moves a handler to another frame,
+    -- which the client then calls with self = B. The method's own callee is a host method no profile declares (it
+    -- returned nothing). `name_arg`: the argument, after the receiver, naming the script.
+    -- MEASURED IN ~/work/wow_addons (2026-11-05, FLOW-01): `:GetScript(` 311 lines / 116 files.
+    handler_reads = {
+        { method = 'GetScript', name_arg = 1,
+            notes = { why = 'returns the handler registered for that script on the frame (nil when none)' } },
     },
 
     -- ── HOST METHODS THAT FIRE SCRIPTS (CART-1960, flowpath FLOW-0144) ─────────
