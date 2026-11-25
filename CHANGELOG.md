@@ -2,6 +2,18 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-25 — `id` is accepted for `node` on every verb that takes a node (agent surface)
+
+- Every row names its session handle `id`, while every verb about a node takes it as `node`. A caller copying the
+  handle (flowpath FLOW-0038's `edges_callers {id}`) got a usage error.
+- `id` is now an alias of `node`, the mechanism CART-1936 added for `query`/`name`. It covers ADDRESS (`edges_callers`,
+  `edges_callees`, `node_text`, `cone`, `ladder` and the planners that share it) and the three write planners that
+  declare their own `node` (`txn_plan_declare`, `txn_plan_annotate`, `txn_plan_transplant`).
+- The schema publishes `id` as its own property, never required, described as an alias of `node`. graph_info's
+  `aliases` column lists `id -> node`. Both spellings with different values are a usage error.
+- No verb taking a node has an `id` of another meaning: `journal_get` and `txn_plan_invert` take a journal entry `id` and
+  no node, and are unchanged. A spec derives this from the verb table, so a later verb that breaks it fails by name.
+
 ## 2026-11-25 — `node_text`: a definition's source text (agent surface)
 
 - New verb `node_text { node | ref | file+line, from?, to? }`. Before it, verbs could find a definition and its callers

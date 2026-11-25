@@ -5376,8 +5376,11 @@ for _, a in ipairs(M.ANSWERS) do M.QUESTION[a[1]] = a[2] end
 ---   file+line  a position, resolved to the innermost enclosing function
 --- Sharing the table is not just brevity: it is what guarantees a verb added
 --- later cannot accidentally accept an id without also accepting a ref.
+--- ★ `id` IS AN ALIAS OF `node` (CART-2312): every row names this handle `id`, so a caller copying it passes `id`
+--- (flowpath FLOW-0038's edges_callers {id}). The same reading as CART-1936's `name` for `query`; no verb taking a
+--- node has an `id` of another meaning (the journal verbs' `id` is on verbs that take no node).
 local ADDRESS = {
-    { name = 'node', type = 'string', desc = 'an `id` from a node_find / node_at row (this graph generation only)' },
+    { name = 'node', type = 'string', desc = 'an `id` from a node_find / node_at row (this graph generation only)', aliases = { 'id' } },
     { name = 'ref', type = 'object', shape = 'ref',
         desc = 'or the DURABLE `ref` from the same row — {file, kind, name, ordinal?, witness?}; a ref that no longer resolves REFUSES with rule `stale-ref` rather than guessing' },
     { name = 'file', type = 'string', desc = 'or address by position: path' },
@@ -6150,7 +6153,7 @@ M.VERBS = {
         absences = { 'unavailable' },
         args = {
             { name = 'node', type = 'string',
-                desc = 'the definition to rewrite (from a node_find / node_at row, this graph generation only)' },
+                desc = 'the definition to rewrite (from a node_find / node_at row, this graph generation only)', aliases = { 'id' } }, -- (CART-2312, as ADDRESS)
             { name = 'ref', type = 'object', shape = 'ref',
                 desc = 'or the DURABLE ref from the same row; a stale or caveated ref REFUSES, as on every write verb' },
             { name = 'a', type = 'string', required = true,
@@ -6285,7 +6288,7 @@ M.VERBS = {
         absences = {},
         args = {
             { name = 'node', type = 'string',
-                desc = 'the declared symbol whose value is the container (from a node_find / node_at row, this graph generation only)' },
+                desc = 'the declared symbol whose value is the container (from a node_find / node_at row, this graph generation only)', aliases = { 'id' } }, -- (CART-2312, as ADDRESS)
             { name = 'ref', type = 'object', shape = 'ref',
                 desc = 'or the DURABLE ref from the same row; a ref that no longer resolves REFUSES (`stale-ref`), and one resolving only WITH A CAVEAT also refuses (`ref-caveat`) — on the write side a probable handle is not good enough' },
             { name = 'member', type = 'string',
@@ -6307,7 +6310,7 @@ M.VERBS = {
         absences = {},
         args = {
             { name = 'node', type = 'string',
-                desc = 'the definition to annotate (from a node_find / node_at row, this graph generation only)' },
+                desc = 'the definition to annotate (from a node_find / node_at row, this graph generation only)', aliases = { 'id' } }, -- (CART-2312, as ADDRESS)
             { name = 'ref', type = 'object', shape = 'ref',
                 desc = 'or the DURABLE ref from the same row; a stale or caveated ref REFUSES, as on every write verb' },
             { name = 'text', type = 'string', required = true,

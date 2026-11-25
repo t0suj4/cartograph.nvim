@@ -298,7 +298,8 @@ ok  verb  graph  subject  result  tier  absence  absence_why  notes  refusal
   unique tail, a write tactic refuses it naming the qualified ref to pass.
 - Argument ALIASES: a verb may accept a sibling verb's spelling of the same subject —
   `node_find` takes `name` for `query`, `mentions` takes `query` for `name`
-  (CART-1936). The schema publishes each alias (never required), graph_info's
+  (CART-1936), and every verb taking `node` takes `id` — the field a row names
+  the handle (CART-2312). The schema publishes each alias (never required), graph_info's
   `aliases` column lists them, and both spellings with different values refuse.
 
 ## Writing
