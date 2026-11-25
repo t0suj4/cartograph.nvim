@@ -450,6 +450,11 @@ local function build(store, opts)
     -- (opts.dump: the program in the core IR, with this solve's solution — flowdump.lua, CART-1710. G7.mu runs a builtin
     -- translated by hand with its inner primitives MUTED; G7.ins / G7.gap record into the current function)
     if opts.dump then G7.REC = require('cartograph.flowdump').recorder(); G7.M = 0; G7.INSAT = {}; G7.PFN = {} end -- (PFN: each port's creating function, for the dump's `declares`, CART-1987)
+    -- ★ ENVIRONMENTS THROUGH THE CLOSURE SLOT (CART-1775 tier 2, flowpath D19): opts.envk — set by the dump's own re-solve
+    -- when a setfenv may target a tree closure — gives each function an ENVIRONMENT PORT (G7.EP: the objects its `self`'s
+    -- slot ENVK may hold: _G, and every environment a setfenv applied to it or to a function it was created in); its global
+    -- reads and writes go through that port, so `setfenv(1, ns)` sends a later `function y() end` into ns. Only for a dump
+    G7.ENVK = (opts.dump and opts.envk) and true or nil
     function G7.mu(f)
         if not G7.REC then return f() end
         G7.M = G7.M + 1
@@ -3059,6 +3064,7 @@ local function build(store, opts)
     end
     G7.useenv(G7.mkenv('default'))
     G7.GR, G7.KIDS, G7.FENV, G7.GCPEND = {}, {}, {}, {}
+    G7.EP, G7.GETFENVS = {}, {} -- (envk: function id -> its environment port; getfenv(f) sites for the dump, CART-1775)
     G7.SSTAT = nil
     -- (opts.litkeys, CART-1729: a constant local's port -> its string, a key through it is that name; the names each
     -- file assigns; value-keyed instances)
@@ -3111,11 +3117,26 @@ local function build(store, opts)
         e.G0SET[#e.G0SET + 1] = env
         if e.G0P then edge(env, e.G0P) end
     end
+    -- (envk: function id -> the port of what its ENVK slot holds — _G from its creation; recording off: in the dump the
+    -- port is `load e self ENVK`, never a `new`)
+    function G7.envport(id)
+        local p = G7.EP[id]
+        if not p then
+            p = port('env:' .. id)
+            G7.EP[id] = p
+            if G7.REC then G7.M = G7.M + 1 end
+            addobj(p, G7.GOBJ)
+            if G7.REC then G7.M = G7.M - 1 end
+        end
+        return p
+    end
     function G7.fenv(id, env, seen)
         seen = seen or {}
         if seen[id] then return end
         seen[id] = true
-        for name, dst in pairs(G7.GR[id] or NOTHING) do edge(field(env, name), dst) end
+        -- (envk: the environment joins the function's slot, and each function created in it — reads and writes follow)
+        if G7.ENVK then edge(env, G7.envport(id))
+        else for name, dst in pairs(G7.GR[id] or NOTHING) do edge(field(env, name), dst) end end
         for _, k in ipairs(G7.KIDS[id] or NOTHING) do G7.fenv(k, env, seen) end
     end
     function G7.gread(name)
@@ -3739,6 +3760,14 @@ local function build(store, opts)
         -- whole answer, CART-1806. The read side loads through _G already: G7.gread)
         local function gstore(name, v, nd)
             local p, glob = lookup(name)
+            -- (envk: a global write stores into the running function's environment — ns after `setfenv(1, ns)`, CART-1775)
+            local gid = glob and G7.ENVK and not G7.HOSTWALK and (fnstack[#fnstack] and fnstack[#fnstack].id or G7.CHUNK)
+            if gid then
+                local ep = G7.envport(gid)
+                storec(ep, name, v)
+                local kp = new(); addobj(kp, STR); local s0 = at(nd); metastore(ep, name, kp, v, curerr()); G7.WSITE = s0
+                return
+            end
             edge(v, p)
             if glob then local kp = new(); addobj(kp, STR); local s0 = at(nd); metastore(G7.GPORT, name, kp, v, curerr()); G7.WSITE = s0 end
         end
@@ -4099,6 +4128,29 @@ local function build(store, opts)
                 if G7.REC and G7.W then G7.G0SITES[#G7.G0SITES + 1] = G7.cur() end
                 return G7.g0p()
             end
+            -- (envk, CART-1775 / D19: a call directly under `return` is a TAIL call — on LuaJIT and nvim setfenv / getfenv then
+            -- act on the CALLER (FLOW-0052): a level-2 access, so a gap, in every dialect)
+            local tailcall = G7.ENVK and n:parent() and n:parent():type() == 'expression_list' and n:parent():named_child_count() == 1
+                and n:parent():parent() and n:parent():parent():type() == 'return_statement'
+            if isbuiltin('getfenv') and G7.ENVK and not tailcall and not argn[2] then
+                local gid = fnstack[#fnstack] and fnstack[#fnstack].id or G7.CHUNK
+                local a1 = argn[1]
+                if gid and (not a1 or (a1:type() == 'number' and txt(a1) == '1')) then
+                    -- (getfenv() / getfenv(1): the running function's environment — its port, `load e self ENVK` in the dump)
+                    local x = new(); edge(G7.envport(gid), x); return x
+                elseif a1 and a1:type() ~= 'number' then
+                    -- (getfenv(f): `load x f ENVK` — what any environment may be, _G and every one setfenv set; the dump keeps
+                    -- the gap where f may hold anything but a tree closure)
+                    local fp = expr(a1)
+                    local x = new()
+                    if G7.REC then G7.M = G7.M + 1 end
+                    edge(G7.FENVP, x)
+                    if G7.REC then G7.M = G7.M - 1 end
+                    G7.ins({ 'load', x, fp, '\1env' })
+                    G7.GETFENVS[#G7.GETFENVS + 1] = { fn = G7.cur(), port = fp }
+                    return x
+                end
+            end
             if isbuiltin('getfenv') then for _, a in ipairs(argn) do expr(a) end; G7.gap('getfenv', {}); return G7.FENVP end
             if argn[2] and isbuiltin('setfenv') then
                 -- (no gap here: the DUMP decides from the solution whether this call can set a TREE function's
@@ -4111,9 +4163,20 @@ local function build(store, opts)
                     local fp = expr(fa)
                     -- (lvl: the environment the readings of a LEVEL apply in, if fp ends empty — CART-1840)
                     G7.FENV[#G7.FENV + 1] = { port = fp, env = env, lvl = G7.ENV, site = key_of(n) }
-                    G7.SETFENVS[#G7.SETFENVS + 1] = { fn = G7.cur(), port = fp }
+                    -- (envk: `storeRaw f ENVK t` — the dump keeps a gap where f may hold anything but a tree closure)
+                    if G7.ENVK and not tailcall then G7.ins({ 'storeRaw', fp, '\1env', env }) end
+                    G7.SETFENVS[#G7.SETFENVS + 1] = { fn = G7.cur(), port = fp, envk = G7.ENVK and not tailcall or nil }
                     return fp
-                elseif txt(fa) == '1' and (pf or G7.CHUNK) then G7.FENV[#G7.FENV + 1] = { id = pf and pf.id or G7.CHUNK, env = env }
+                elseif txt(fa) == '1' and (pf or G7.CHUNK) then
+                    G7.FENV[#G7.FENV + 1] = { id = pf and pf.id or G7.CHUNK, env = env }
+                    -- (envk: level 1 is the running function's own closure — `storeRaw self ENVK t`; a chunk's self is the
+                    -- closure init makes and calls)
+                    local sp = pf and pf.dself or not pf and G7.CHUNKSELF[G7.CHUNK]
+                    if G7.ENVK and not tailcall and sp then
+                        G7.ins({ 'storeRaw', sp, '\1env', env })
+                        G7.SETFENVS[#G7.SETFENVS + 1] = { fn = G7.cur(), level = '1', envk = true }
+                        return new()
+                    end
                 else proto(G7.GPORT, env) end
                 G7.SETFENVS[#G7.SETFENVS + 1] = { fn = G7.cur(), level = txt(fa) }
                 return new()
@@ -5009,6 +5072,9 @@ local function build(store, opts)
             local m = G7.GR[gid]
             if not m then m = {}; G7.GR[gid] = m end
             local q = m[nm]
+            -- (envk: a load through the function's environment port — non-strict, so a plain environment table is read
+            -- whole; on _G the load is strict as the identifier read always was, flowtype's load rule)
+            if not q and G7.ENVK and not G7.HOSTWALK then q = field(G7.envport(gid), nm); m[nm] = q end
             if not q then q = new(); edge(G7.gread(nm), q); m[nm] = q end
             -- (`arg` in a vararg function is PUC 5.1's arg table when the function never names `...` — read here as
             -- a global; the dump decides it once the whole body is walked, CART-1924)
@@ -5546,7 +5612,7 @@ local function build(store, opts)
         -- (the TEXT gate is a cost choice only: a file's chunk port where its text names setfenv. Whether environments
         -- are FIXED is the walk's scope resolution — a reference to the global setfenv or a load of a field named so,
         -- above (CART-1775): the text scan had counted a comment, a model's among them, CART-1785)
-        G7.CHUNK = not G7.HOSTWALK and src:find('setfenv', 1, true) and ('chunk:' .. file) or nil
+        G7.CHUNK = not G7.HOSTWALK and (G7.ENVK or src:find('setfenv', 1, true)) and ('chunk:' .. file) or nil
         if G7.REC and not G7.HOSTWALK then G7.CHUNKSELF['chunk:' .. file] = port('s:chunk:' .. file) end -- (CART-1825)
         -- (the RECORDER's state is the enclosing walk's when this one is NESTED — a literal load's chunk, CART-1796: it was
         -- left off, and every instruction after `loadstring("…")` in the caller went missing from the dump — the checker
@@ -8421,7 +8487,8 @@ local function build(store, opts)
         if here then psha, pvia = FD.producer((here:gsub('/lua/cartograph$', ''))) end
         -- (a dump to a FILE streams there — R.dump stays nil; dump = true returns the text, CART-1664)
         local dfd = type(opts.dump) == 'string' and assert(io.open(opts.dump, 'w')) or nil
-        R.dump = FD.build(G7.REC, {
+        local XX -- (the dump's decisions, read back: whether an envk re-solve is wanted, CART-1775)
+        R.dump = FD.build(G7.REC, (function (t) XX = t; return t end)({
             N = N, NO = NO, each = each, top = top, tainted = tainted, tfrom = TFROM, obinfo = obinfo, fnports = fnports,
             ofield = ofield, okeys = okeys, TNAME = TNAME, hostkind = G7.hostkind, ANYSETFENV = G7.ANYSETFENV,
             MODE = open and 'open' or 'closed', NATIVE = G7.NATIVE, NATKEYS = G7.NATKEYS, NATOBJ = G7.NATOBJ, LOADCONTRACT = G7.ANYLOAD and not G7.EXP['loaded-globals'] or nil, EROOTC = G7.EROOTC, REACH = G7.REACH, OUTWD = G7.OUTWD, HOSTM = G7.HOSTM, HOSTUSED = G7.HOSTUSED, GOBJ = G7.ENVL[1].GOBJ, GPORT = G7.ENVL[1].GPORT, ENVL = G7.ENVL, EXT = EXT, GERR = GERR,
@@ -8438,9 +8505,11 @@ local function build(store, opts)
             -- without .git inside another repository reported THAT repository's HEAD, CART-1724)
             -- (CART-1997: from a .git-less snapshot too — CARTOGRAPH_COMMIT, .cartograph-commit, git archive's COMMIT)
             sha = psha, sha_via = pvia,
-            corpus = store.data.root, corpus_sha = FD.head(store.data.root, true) },
+            corpus = store.data.root, corpus_sha = FD.head(store.data.root, true),
+            ENVK = G7.ENVK, EP = G7.EP, GETFENVS = G7.GETFENVS, MULTI = G7.MULTI }),
             dfd and function (s) dfd:write(s) end)
         if dfd then dfd:close() end
+        R.envkwant = XX.ENVKWANT
     end
     return R
 end
@@ -8466,6 +8535,14 @@ build = function (store, opts)
     return R
 end
 build2 = function (store, opts)
+    -- (a DUMP whose setfenv may target a tree closure is solved AGAIN with environments through the closure slot: the
+    -- dump's own decision, so a fixed-env tree — the self tree's setfenv(loadstring(…), env) sandboxes — solves once, as
+    -- before; CART-1775 tier 2)
+    if opts.dump and not opts.envk and opts.envk ~= false then
+        local R = build1(store, opts)
+        if not R.envkwant then return R end
+        return build1(store, setmetatable({ envk = true }, { __index = opts }))
+    end
     if opts.ctx == false or opts.ctxfns or opts.dump then return build1(store, opts) end
     local R1 = build1(store, setmetatable({ keepsat = true, ctxsel = true }, { __index = opts }))
     if (R1.nctx or 0) == 0 then return R1 end

@@ -639,10 +639,12 @@ test('flowdump: getfenv is no gap under fixed environments, and stays one when a
     local D = dump('\nlocal G = getfenv(0)\nreturn G\n')
     ok(not kinds(D).getfenv, 'no getfenv gap without setfenv')
     ok(D.contracts.clauses['fixed-env'] ~= nil, 'the fixed-env clause is stated')
-    -- (level 1, the calling function's: getfenv(0) is the thread's, no gap under thread-env since CART-1838)
+    -- (level 1, the calling function's: getfenv(0) is the thread's, no gap under thread-env since CART-1838. With a setfenv
+    -- of the chunk itself the dump goes through the closure slot — tier 2: getfenv(1) / setfenv(1) read and store it, no
+    -- gap, and the env-slot clause replaces fixed-env; tests/fenvk_spec.lua)
     D = dump('\nlocal G = getfenv(1)\nsetfenv(1, {})\nreturn G\n')
-    ok(kinds(D).getfenv, 'with a setfenv the getfenv gap stays')
-    ok(D.contracts.clauses['fixed-env'] == nil, 'and the fixed-env clause is not stated')
+    ok(not kinds(D).getfenv and not kinds(D).setfenv, 'level 1 is the chunk\'s slot: no gap (tier 2)')
+    ok(D.contracts.clauses['fixed-env'] == nil and D.contracts.clauses['env-slot'] ~= nil, 'env-slot, not fixed-env')
     -- (by the walk's SCOPE resolution, not the text, CART-1785: a comment or a string naming it, or a LOCAL called
     -- setfenv, is no reference to the builtin; an alias, debug.setfenv, `_G["setfenv"]` are)
     for _, src in ipairs {
@@ -652,9 +654,15 @@ test('flowdump: getfenv is no gap under fixed environments, and stays one when a
     end
     -- (CART-1813: from the SOLUTION, not from a reference — a call that may set a TREE function's environment, by name or
     -- by value, withholds the claim; an alias never called, or a call on loaded code, does not)
+    -- (by NAME — or a local alias of the builtin, which the walk resolves to it — a tree closure's: translated through
+    -- the slot, tier 2, no gap)
     for _, src in ipairs {
         '\nlocal function f() return x end\nsetfenv(f, {})\nlocal G = getfenv(0)\nreturn G\n',
-        '\nlocal sf = setfenv\nlocal function f() return x end\nsf(f, {})\nlocal G = getfenv(0)\nreturn G\n',
+        '\nlocal sf = setfenv\nlocal function f() return x end\nsf(f, {})\nlocal G = getfenv(0)\nreturn G\n' } do
+        local D2 = dump(src)
+        ok(D2.contracts.clauses['fixed-env'] == nil and D2.contracts.clauses['env-slot'] ~= nil and not kinds(D2).setfenv, 'the slot: ' .. src)
+    end
+    for _, src in ipairs {
         '\nlocal function f() return x end\ndebug.setfenv(f, {})\nlocal G = getfenv(0)\nreturn G\n',
         '\nlocal sf = debug.setfenv\nlocal function f() return x end\nsf(f, {})\nlocal G = getfenv(0)\nreturn G\n' } do
         local D2 = dump(src)

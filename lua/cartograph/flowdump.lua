@@ -231,6 +231,7 @@ M.CONTRACTS = {
     ['strict-global'] = 'GN, one run hypothesis with computed-global: a DYNAMIC step on _G — a key computed at run time: `_G[k]`, `rawget(_G, k)`, `rawset(_G, k, v)`, next / pairs over _G — never reaches a NAMED global: a string key the tree uses on _G as a constant (`x`, `_G.x`, `_G["x"]`, `rawget(_G, "x")`, lowered to static fields) or a global the environment defines by name. A numeric key is no name. So a named global read does not see a dynamic-key write (tag contract:strict-global; a `#` load is untagged, CART-1799)',
     ['globals-per-program'] = 'each program of the tree has its own globals table: other programs do not read this program\'s globals (stated only when the tree holds several programs; false for WoW addons and Neovim plugins, which share _G)',
     ['fixed-env'] = 'no setfenv / debug.setfenv in the tree targets a tree function (by the solution: each one\'s function argument holds only loaded code or nothing — CART-1813), and outside code does not set a tree function\'s environment: every tree function\'s environment is the globals table (stated only when that holds)',
+    ['env-slot'] = 'Lua 5.1 / LuaJIT environments through the closure slot ENVK (flowpath D19, CART-1775; stated when a setfenv may target a tree closure): every file chunk runs as a closure init makes, whose slot holds the globals table; a closure takes its creator\'s environment when it is made; a global read or write goes through the running function\'s slot; setfenv(f, t) / setfenv(1, t) store the slot, getfenv(f) / getfenv(1) read it. Outside code does not set a tree function\'s environment. A setfenv / getfenv at another level, a tail-called one, or one whose function argument may hold anything but a tree closure carries its gap',
     ['thread-env'] = 'getfenv(0) is the globals table: no setfenv in the tree sets the thread\'s environment — none at a literal level 0, and none whose first argument may hold anything but a function (by the solution: a number, unknown code, a value past CAP) — and outside code does not set it (CART-1838, experiment no-getfenv0 withholds it; stated only when a getfenv(0) site exists and fixed-env is not stated)',
     ['computed-global'] = 'GN (stated under strict-global): a dynamic read on _G — `_G[k]` with k unknown, rawget(_G, k), next / pairs over _G — sees dynamic-key writes and EXT, not the named globals',
     ['globals-never-escape'] = 'GE, a run hypothesis (flowpath FLOW-0057): _G may escape, but its named globals and its metatable slot are touched only by an ENVIRONMENT access — a static access whose base points to exactly {_G} — never through another value, an __index chain or outside code (outside code may consult its metamethods implicitly; the metatable and its handlers then escape). So the globals site is kept out of the escape closure and a write through a cap-cut value that may be _G is not followed. Known violations: require("_G").x (an external site, the host contract), debug.setmetatable(_G, …); package.loaded._G.x is an environment access since CART-1797',
@@ -246,7 +247,7 @@ M.CONTRACTS = {
     ['hidden-fields'] = 'a dynamic key never reads or writes the metatable slot (Lua; the core\'s loadDyn / storeDyn range over it)',
 }
 
-local RESERVED = { ['\1mt'] = 100, __index = 101, __newindex = 102, __call = 103, __gc = 105, __mode = 106 }
+local RESERVED = { ['\1mt'] = 100, __index = 101, __newindex = 102, __call = 103, ['\1env'] = 104, __gc = 105, __mode = 106 } -- (104: a closure's environment slot ENVK, D19 / CART-1775)
 
 function M.recorder()
     local R = { fns = {}, forder = {}, tags = {}, gaps = {}, objvar = {}, errp = {}, rerr = {} }
@@ -381,6 +382,21 @@ function M.build(rec, X, sink)
                     if not any then bad = true end
                 end
             end
+            -- (envk, CART-1775: a level-1 call the walk translated, or a function argument holding only TREE closures, is
+            -- the IR's storeRaw of the slot — no gap)
+            if bad and X.ENVK and sf.envk then
+                if sf.level == '1' then bad = false
+                elseif sf.port and not (X.top and X.top[sf.port]) then
+                    local only, any = true, false
+                    for o in X.each(sf.port) do any = true; if not X.fnports[o] then only = false; break end end
+                    if any and only then bad = false end
+                end
+            end
+            -- (and the plain solve WANTS the envk re-solve where such a call would be translated: 5.1 / LuaJIT, one program)
+            if bad and not X.ENVK and not X.MULTI and (X.LUAVER or 51) < 52 then
+                if sf.level == '1' then X.ENVKWANT = true
+                elseif sf.port then for o in X.each(sf.port) do if X.fnports[o] then X.ENVKWANT = true; break end end end
+            end
             if bad then
                 harmful = harmful + 1
                 -- (by VALUE the call has no walk position: init carries its gap. The getfenv gap had stood in for it,
@@ -390,7 +406,13 @@ function M.build(rec, X, sink)
         end
         -- (5.2+: a binding or assignment of _ENV, or a load handed an env, gives some function another environment than
         -- the globals table: those functions carry their gaps and the claim is withheld, CART-2061)
-        X.FIXEDENV = harmful == 0 and (X.ENVMARKS or 0) == 0
+        X.FIXEDENV = harmful == 0 and (X.ENVMARKS or 0) == 0 and not X.ENVK
+        -- (envk: getfenv(f) is `load x f ENVK` where f holds only tree closures; else its gap)
+        for _, gf in ipairs(X.ENVK and X.GETFENVS or {}) do
+            local only, any = not (X.top and X.top[gf.port]), false
+            if only then for o in X.each(gf.port) do any = true; if not X.fnports[o] then only = false; break end end end
+            if not (only and any) then rec.gap(gf.fn, 'getfenv', { gf.port }) end
+        end
     end
     -- (THE THREAD'S ENVIRONMENT — CART-1838, off under experiment no-getfenv0: getfenv(0) was the globals table and what a setfenv at
     -- a literal level 0 set. That is exact while no setfenv may set level 0: none at a literal 0, and none whose first
@@ -517,7 +539,11 @@ function M.build(rec, X, sink)
         solution = { v = {}, top = {}, h = {}, hdyn = {}, htop = {}, taint = { ports = {} } }, contracts = {} } or nil
     -- field ids
     local fid, fnames, nextf = {}, {}, 0
-    for nm, id in pairs(RESERVED) do fid[nm] = id; fnames[id] = nm == '\1mt' and '<meta>' or nm end
+    for nm, id in pairs(RESERVED) do
+        fid[nm] = id
+        -- (the environment slot is NAMED only where the dump uses it — a fixed-env dump's names stay as they were, CART-1775)
+        if nm ~= '\1env' or X.ENVK then fnames[id] = nm == '\1mt' and '<meta>' or nm == '\1env' and '<env>' or nm end
+    end
     local function F(nm)
         local id = fid[nm]
         if id then return id end
@@ -572,6 +598,32 @@ function M.build(rec, X, sink)
         init[#init + 1] = { 'call', { V(X.XRES) }, V(X.EXTCALL), { X.XA, X.XA, X.XA, X.XA } }
     end
     local inittags = { { #init - 1, 'gap:unknown-code' } }
+    -- ★ ENVK (CART-1775 tier 2, D19 / FLOW-0051): each file chunk runs AS A CLOSURE — made (a site of its own, past the
+    -- solve's), its slot given the globals table, and called, so the chunk's `self` is bound and its `setfenv(1, ns)`
+    -- stores the chunk's own slot. In a function of its own, `envk:boot`, not init: the checker knows init by its SHAPE
+    -- (`new`s and the unknown-code call: outsideFree), and a call in it made every envk dump "outside code may run"
+    local chsites, boot = {}, {}
+    if X.ENVK then
+        local names = {}
+        -- (a FILE's chunk only: a literal load's chunk `chunk:load:<site>` runs when the loaded function is called, and its
+        -- environment is the globals table — D30 — never by init)
+        for name in pairs(rec.fns) do
+            if name:find('^chunk:') and not name:find('^chunk:load:') and X.CHUNKSELF and X.CHUNKSELF[name] then names[#names + 1] = name end
+        end
+        table.sort(names)
+        local nx = X.NO
+        for _, name in ipairs(names) do
+            nx = nx + 1
+            chsites[#chsites + 1] = { nx, name }
+            sitesof[name] = { nx }
+            local cv = newvar()
+            rec._self = rec._self or {}
+            rec._self[cv] = { nx } -- (a dump variable: its value stated, as a `self`'s is)
+            boot[#boot + 1] = { 'new', V(cv), nx }
+            boot[#boot + 1] = { 'storeRaw', V(cv), F('\1env'), V(X.GPORT) }
+            boot[#boot + 1] = { 'call', {}, V(cv), {} }
+        end
+    end
     -- instruction operands to JSON, naming every variable they use
     local function vars(l) for _, p in ipairs(l) do V(p) end; return l end
     -- (a list's POSITIONAL part: a recorded list may carry `spread` / `rest`, which the dump states apart — CART-1924, 1948)
@@ -685,9 +737,20 @@ function M.build(rec, X, sink)
         local body, tags, map = {}, {}, {}
         CUR = {}
         maps[name] = map
+        -- (envk, CART-1775: the function's environment first — `load e self ENVK`, the port its global accesses go through
+        -- — and after each closure it makes, that closure's slot takes it: `storeRaw c ENVK e`; a function with no port
+        -- runs in _G, the globals port)
+        local ep = X.ENVK and X.EP and X.EP[name] or nil
+        local sv = ep and (byname[name] and byname[name].dself or X.CHUNKSELF and X.CHUNKSELF[name]) or nil
+        if ep and sv then body[#body + 1] = { 'load', V(ep), V(sv), F('\1env') } end
         for i, ins in ipairs(rec.fns[name] or {}) do
             local e = enc(ins)
-            if e then body[#body + 1] = e; map[i - 1] = #body - 1 end
+            if e then
+                body[#body + 1] = e; map[i - 1] = #body - 1
+                if X.ENVK and ins[1] == 'new' and X.fnports[ins[3]] then
+                    body[#body + 1] = { 'storeRaw', V(ins[2]), F('\1env'), V(ep and sv and ep or X.GPORT) }
+                end
+            end
         end
         for _, t in ipairs(rec.tags[name] or {}) do if map[t[1]] then tags[#tags + 1] = { map[t[1]], t[2] } end end
         do
@@ -793,6 +856,12 @@ function M.build(rec, X, sink)
         rec._self = rec._self or {}
         rec._self[self] = sitesof[name]
     end
+    if #boot > 0 then
+        local bself = newvar()
+        rec._self[bself] = {}
+        CUR = {}
+        emitfn('envk:boot', {}, bself, boot, {})
+    end
     local iself = X.ISELF or newvar()
     rec._self[iself] = {}
     local ij = {}
@@ -818,6 +887,11 @@ function M.build(rec, X, sink)
         local hk = kind == 'type' and (X.NATIVE and X.NATIVE[o] and 'prim' or X.hostkind and X.TNAME[o] and X.hostkind(X.TNAME[o])) or nil
         sj[#sj + 1] = ('{"id":%d,"kind":"%s","label":%s,"fn":%s%s}'):format(o, kind, jstr(info), fn, hk and (',"host":"' .. hk .. '"') or '')
         if LD then LD.sites[#LD.sites + 1] = { id = o, kind = kind, label = info, fn = tonumber(fn) or vim.NIL, host = hk } end
+    end
+    -- (envk: each chunk's closure, the site init makes it at — CART-1775)
+    for _, cs in ipairs(chsites) do
+        sj[#sj + 1] = ('{"id":%d,"kind":"function","label":%s,"fn":%d}'):format(cs[1], jstr(cs[2]), FN(cs[2]))
+        if LD then LD.sites[#LD.sites + 1] = { id = cs[1], kind = 'function', label = cs[2], fn = FN(cs[2]) } end
     end
     -- the solution
     -- (refl-scope, CART-1817 stage 3: the REGION — a region top whose holdings did not escape, and a port the region's
@@ -1049,6 +1123,12 @@ function M.build(rec, X, sink)
             if #ss > 0 then ej[#ej + 1] = ('[%d,%s]'):format(FN(name), jarr(ss)) end
         end
         if p and X.tainted[p] then etaint[#etaint + 1] = tostring(FN(name)) end
+    end
+    -- (envk: boot CALLS every chunk — what a chunk raises, boot raises: the chunks' shared port, CART-1775)
+    if #boot > 0 and X.GERR then
+        if X.top[X.GERR] then etop[#etop + 1] = tostring(FN('envk:boot'))
+        else local ss = sites(X.GERR); if #ss > 0 then ej[#ej + 1] = ('[%d,%s]'):format(FN('envk:boot'), jarr(ss)) end end
+        if X.tainted[X.GERR] then etaint[#etaint + 1] = tostring(FN('envk:boot')) end
     end
     -- (init CALLS UNKNOWN CODE — the EXTCALL call — which may raise anything: its error port is tainted. Nothing
     -- catches an error leaving init, but unstated, it was the last E-reading failure on vimruntime and WoW, CART-1760)
@@ -1328,6 +1408,21 @@ function M.build(rec, X, sink)
         if LD then LD.program_vars = pv end
     end
     sj, fjson = nil, nil -- (written: the strings go, the labels below need only LD)
+    -- (envk, CART-1775: every closure's ENVK cell — its function's environment port: _G and what setfenv applied to it or
+    -- to a function it was made in; a chunk's, its own; a function with no port runs in _G)
+    if X.ENVK then
+        local EK = F('\1env')
+        local function cell(o, id)
+            local p = X.EP and X.EP[id]
+            if p and X.top[p] then htj[#htj + 1] = ('[%d,%d]'):format(o, EK); if LD then LD.solution.htop[#LD.solution.htop + 1] = { o, EK } end; return end
+            local l = {}
+            if p then for e in X.each(p) do l[#l + 1] = e end else l[1] = X.GOBJ end
+            table.sort(l)
+            hj[#hj + 1] = ('[%d,%d,%s]'):format(o, EK, jarr(l)); if LD then LD.solution.h[#LD.solution.h + 1] = { o, EK, l } end
+        end
+        for o = 1, X.NO do local fp = X.fnports[o]; if fp and fp.id then cell(o, fp.id) end end
+        for _, cs in ipairs(chsites) do cell(cs[1], cs[2]) end
+    end
     put('"solution":{"v":['); putl(vj); put('],"top":['); putl(topj); put('],"h":['); putl(hj)
     put('],"hdyn":['); putl(hdj); put('],"htop":['); putl(htj); put('],"htaint":['); putl(hxj); put('],"hkeys":['); putl(hkj)
     put('],"hkeystop":' .. jarr(hktop) .. ',"err":{"fn":['); putl(ej)
@@ -1362,7 +1457,7 @@ function M.build(rec, X, sink)
         .. ',"clauses":' .. (function () -- (by name: the dump is compared byte for byte, pairs order varies by process)
             local ks, kv = {}, {}
             for k in pairs(M.CONTRACTS) do
-                if not (k == 'fixed-env' and not X.FIXEDENV) and not (k == 'thread-env' and not X.THREADENV) and not (k == 'globals-per-program' and #(X.ENVL or {}) < 2)
+                if not (k == 'fixed-env' and not X.FIXEDENV) and not (k == 'env-slot' and not X.ENVK) and not (k == 'thread-env' and not X.THREADENV) and not (k == 'globals-per-program' and #(X.ENVL or {}) < 2)
                     and not (k == 'host-model' and #hmj == 0) and not (k == 'loaded-code' and not X.LOADCONTRACT)
                     and not (k == 'loader-args' and #(X.CHUNKINIT or {}) == 0)
                     and not (k == 'env-marked' and (X.LUAVER or 51) < 52)

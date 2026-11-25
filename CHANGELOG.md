@@ -2,6 +2,29 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-25 — flowdump: environments through the closure slot when a setfenv targets a tree function (CART-1775 tier 2)
+
+- A tree whose setfenv may set a tree function's environment used to carry a `setfenv` gap, so its dump could not
+  certify. Its dump is now solved a second time with flowpath D19's translation: each closure's environment is the
+  hidden slot ENVK (field 104).
+  - Each file chunk runs as a closure: a function `envk:boot` makes it at a site of its own, stores the globals table
+    in its slot and calls it. It is not `init`, because the checker recognises `init` by its shape.
+  - A closure takes its creator's environment when it is made: `load e self ENVK`, then `storeRaw c ENVK e`.
+  - Global reads and writes go through the running function's environment, so `setfenv(1, ns)` followed by
+    `function y() end` puts `y` in `ns`, and an environment's `__index` / `__newindex` run as on any table.
+  - `setfenv(f, t)` and `setfenv(1, t)` store the slot; `getfenv(f)` and `getfenv()` / `getfenv(1)` read it.
+- These keep their gap: levels 2 and up, `setfenv(0, …)`, a call directly under `return` (on LuaJIT and nvim a
+  tail-called setfenv acts on the caller, FLOW-0052), a function argument that may hold anything but a tree closure,
+  `debug.setfenv`, and a setfenv taken out of a table.
+- The dump states the new clause `env-slot` instead of `fixed-env`. A fixed-env tree solves once, and its dump is
+  byte-identical to before; checked on LuaJIT's `jit/` runtime and on a `setfenv(loadstring(…))` sandbox.
+- Measured:
+  - flowpath's checker certifies R42, R43 and the route fixtures `setfenv`, `setfenv_chunk` and `setfenv_nested`.
+  - Each cut of a value the translation forces is refused at the instruction that forces it.
+  - combo k=2 (3,042 programs): 216 of the 592 programs with a fenv step certify (0 before), with 0 WRONG and 0
+    VMISS. Every one still refused is refused with `field` in place of the fenv step too. No other program's verdict
+    changed.
+
 ## 2026-11-25 — `template_counts`: how often a code shape occurs, grouped by one of its parts (agent surface)
 
 - New verb `template_counts { examples, holes, by, files?, trivia?, limit? }`. FLOW-0190 counted `type(x) == '<literal>'`
