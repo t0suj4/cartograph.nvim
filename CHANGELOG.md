@@ -2,6 +2,20 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-25 — `mentions` notes the name as a string literal outside its list (agent surface)
+
+- flowpath FLOW-0050 asked where flowtype models `hooksecurefunc`. `mentions` listed only the files that call it.
+  flowtype recognises builtins by spelling (`fname == 'hooksecurefunc'`), and a string literal is not an identifier,
+  so it is not a mention. The same held for every builtin recognised that way.
+- A corpus-wide `mentions` now adds a note, `string-literal-only`, when files it does not list hold the name as a
+  string literal. The note gives those files, the site count and the functions holding most of them, and points at
+  `sites { name, kind = "literal" }` (CART-1983), which lists each site.
+- The scan is shared with that verb (`agent.literal_sites`) and confirms each literal by parsing. Its text filter now
+  reads only files where the name appears between string delimiters, so a file holding `loader` is not parsed for
+  `load`. `sites` answers exactly as before.
+- On this repository, `hooksecurefunc` has 2 more files and 4 sites beyond its 7 mentioning files (flowtype's model
+  among them), and `load` 10 files and 14 sites. A warm ask costs 0.2-0.4 s; the first ask in a session about 1 s.
+
 ## 2026-11-25 — flowdump: environments through the closure slot when a setfenv targets a tree function (CART-1775 tier 2)
 
 - A tree whose setfenv may set a tree function's environment used to carry a `setfenv` gap, so its dump could not

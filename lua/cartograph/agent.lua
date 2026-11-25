@@ -2692,6 +2692,69 @@ M.BYTE_SCAN_CAP = 32 * 1024 * 1024
 -- not, and every reference edge with its sites; this reads them. A call row says what it reached: the target, a
 -- refusal (rule), external (no definition in this graph), or unresolved. A name only WRITTEN somewhere and never
 -- called / referenced through the graph is not a site here — `mentions` is the name-level answer for that.
+--- EVERY STRING LITERAL WHOSE CONTENT IS `name` (CART-1983; shared with mentions' literal note, CART-1992): files are
+--- pre-filtered by their text, every candidate confirmed by PARSING it (a syntax fact, never a text match), each row
+--- naming its enclosing function. `files`: the files to read (default every parsed file of the graph); `skip`: a set of
+--- files left out. -> rows { kind = 'literal', file, line, col, fn, status }, byfn { fn id | '<file> (file scope)' -> n }
+local LITTEXT = setmetatable({}, { __mode = 'k' }) -- (lines table -> its joined text)
+function M.literal_sites(store, name, files, skip)
+    local P = require 'cartograph.pos'
+    local tsm = require 'cartograph.providers.treesitter'
+    local rows, byfn = {}, {}
+    if not files then
+        files = {}
+        for f in pairs(store.by_file or {}) do files[#files + 1] = f end
+        table.sort(files)
+    end
+    local function inner(t)
+        local body = t:match('^%[(=*)%[.*%]%1%]$') and t:match('^%[=*%[(.*)%]=*%]$')
+        if body then return body end
+        t = t:gsub('^[%a_]+(["\'`])', '%1') -- (a python / c++ prefix: r'…', u8"…")
+        local q = t:sub(1, 1)
+        if (q == '"' or q == "'" or q == '`') and #t >= 2 and t:sub(-1) == q then return t:sub(2, -2) end
+        return nil
+    end
+    for _, f in ipairs(files) do
+        local lines = not (skip and skip[f]) and store.content({ file = f }) or nil
+        -- (each file's text joined once per content generation: store.content hands back the SAME lines table while the
+        -- file is unchanged, so the join is memoized on it — a corpus-wide ask re-reads no text, CART-1992)
+        local src = lines and LITTEXT[lines]
+        if lines and not src then src = table.concat(lines, '\n'); LITTEXT[lines] = src end
+        -- (the text gate, a COST filter only — the parse decides: a literal whose content IS the name shows it between its
+        -- delimiters, `"name"` / `'name'` / `` `name` `` / `[[name]]` / `[=[name]=]`; a file that only holds the name
+        -- inside other words — `loader` for `load` — is not parsed)
+        if src and (src:find('"' .. name .. '"', 1, true) or src:find("'" .. name .. "'", 1, true)
+            or src:find('`' .. name .. '`', 1, true) or src:find('%[=*%[' .. vim.pesc(name) .. '%]=*%]')) then
+            local plang = tsm.parse_lang(f)
+            local okp, parser = pcall(vim.treesitter.get_string_parser,
+                require('cartograph.parseview').view(src, plang), plang)
+            local okt, tree = false, nil
+            if okp then okt, tree = pcall(function () return parser:parse()[1] end) end
+            if okt and tree then
+                local function walk(nd)
+                    local ty = nd:type()
+                    -- (the OUTER string node: its text carries the delimiters `inner` strips; the walk stops there)
+                    if ty:find('string', 1, true) then
+                        local sr, sc0 = nd:range()
+                        if inner(vim.treesitter.get_node_text(nd, src)) == name then
+                            local fnode = M.enclosing_fn(store, f, sr, sc0)
+                            local q = P.to(P.new(sr, sc0, 'GRAPH'), 'AGENT', lines[sr + 1])
+                            rows[#rows + 1] = { kind = 'literal', file = f, line = sr + 1, col = q and q.col or nil,
+                                fn = fnode and fnode.id or NUL, status = 'literal' }
+                            local k = fnode and fnode.id or (f .. ' (file scope)')
+                            byfn[k] = (byfn[k] or 0) + 1
+                            return
+                        end
+                    end
+                    for _, c in tsutil.inamed, nd, -1 do walk(c) end
+                end
+                walk(tree:root())
+            end
+        end
+    end
+    return rows, byfn
+end
+
 local function v_sites(store, args)
     local name = args.name
     local only
@@ -2784,52 +2847,9 @@ local function v_sites(store, args)
     -- on its name. Only on request: a literal is not a use.
     local byfn = {}
     if want == 'literal' then
-        local tsm = require 'cartograph.providers.treesitter'
-        local files, fseen = {}, {}
-        if only then files[1] = only
-        else
-            for f in pairs(store.by_file or {}) do if not fseen[f] then fseen[f] = true; files[#files + 1] = f end end
-            table.sort(files)
-        end
-        local function inner(t)
-            local body = t:match('^%[(=*)%[.*%]%1%]$') and t:match('^%[=*%[(.*)%]=*%]$')
-            if body then return body end
-            t = t:gsub('^[%a_]+(["\'`])', '%1') -- (a python / c++ prefix: r'…', u8"…")
-            local q = t:sub(1, 1)
-            if (q == '"' or q == "'" or q == '`') and #t >= 2 and t:sub(-1) == q then return t:sub(2, -2) end
-            return nil
-        end
-        for _, f in ipairs(files) do
-            local lines = store.content({ file = f })
-            local src = lines and table.concat(lines, '\n')
-            if src and src:find(name, 1, true) then
-                local plang = tsm.parse_lang(f)
-                local okp, parser = pcall(vim.treesitter.get_string_parser,
-                    require('cartograph.parseview').view(src, plang), plang)
-                local okt, tree = false, nil
-                if okp then okt, tree = pcall(function () return parser:parse()[1] end) end
-                if okt and tree then
-                    local function walk(nd)
-                        local ty = nd:type()
-                        -- (the OUTER string node: its text carries the delimiters `inner` strips; the walk stops there)
-                        if ty:find('string', 1, true) then
-                            local sr, sc0 = nd:range()
-                            if inner(vim.treesitter.get_node_text(nd, src)) == name then
-                                local fnode = M.enclosing_fn(store, f, sr, sc0)
-                                local q = P.to(P.new(sr, sc0, 'GRAPH'), 'AGENT', lines[sr + 1])
-                                rows[#rows + 1] = { kind = 'literal', file = f, line = sr + 1, col = q and q.col or nil,
-                                    fn = fnode and fnode.id or NUL, status = 'literal' }
-                                local k = fnode and fnode.id or (f .. ' (file scope)')
-                                byfn[k] = (byfn[k] or 0) + 1
-                                return
-                            end
-                        end
-                        for _, c in tsutil.inamed, nd, -1 do walk(c) end
-                    end
-                    walk(tree:root())
-                end
-            end
-        end
+        local lrows
+        lrows, byfn = M.literal_sites(store, name, only and { only } or nil)
+        for _, r in ipairs(lrows) do rows[#rows + 1] = r end
     end
     table.sort(rows, function (a, b)
         if a.file ~= b.file then return a.file < b.file end
@@ -2995,6 +3015,26 @@ local function v_mentions(store, args)
             and 'a mention is an IDENTIFIER OCCURRENCE in a file. Nothing here claims the name refers to the same thing in two files. The index is per (file, name); the SITES are each file\'s parse-tree leaves spelled as the name (identifiers, field names, string contents — no comment), and their kind is the graph\'s: a call record or a definition there, else other'
             or 'a mention is an IDENTIFIER OCCURRENCE in a file. Nothing here claims the name refers to the same thing in two files, and files are reported rather than sites because the index is per (file, name) by construction — ask with `sites` for each file\'s occurrences (line, kind).',
         evidence = { indexed_files = ev.indexed } }
+    -- ★ THE NAME AS A STRING LITERAL, where no identifier names it (CART-1992, flowpath FLOW-0050): the code that MODELS a
+    -- builtin recognises it by spelling — `fname == 'hooksecurefunc'` — which is no mention, so the files that handle it
+    -- were missing from this answer with nothing saying so. Counted (parse-confirmed, M.literal_sites) in the files the
+    -- answer does NOT list, and pointed at the verb that ranks them. Corpus-wide questions only
+    if not from and not only and args.name and args.name ~= '' then
+        local listed = {}
+        for _, r in ipairs(rows) do listed[r.file] = true end
+        local lrows, byfn = M.literal_sites(store, args.name, nil, listed)
+        if #lrows > 0 then
+            local lf, seenf = {}, {}
+            for _, r in ipairs(lrows) do if not seenf[r.file] then seenf[r.file] = true; lf[#lf + 1] = r.file end end
+            local top = {}
+            for k, n in pairs(byfn) do top[#top + 1] = { fn = k, sites = n } end
+            table.sort(top, function (a, b) if a.sites ~= b.sites then return a.sites > b.sites end return a.fn < b.fn end)
+            for i = #top, 4, -1 do top[i] = nil end
+            notes[#notes + 1] = { kind = 'string-literal-only', premise = 'altitude',
+                why = ('%d more file(s) hold %q only as a STRING LITERAL (%d site(s), parse-confirmed) — code that handles it by name, `x == %q`; no identifier, so no mention above. sites { name, kind = "literal" } lists each with its enclosing function'):format(#lf, args.name, #lrows, args.name),
+                evidence = { files = vim.list_slice(lf, 1, 10), files_total = #lf, sites = #lrows, top_functions = top } }
+        end
+    end
     if from then
         notes[#notes + 1] = { kind = 'scope-confined', premise = 'resolution-scope',
             why = ev.confined
