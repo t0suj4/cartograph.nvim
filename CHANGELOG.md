@@ -2,6 +2,15 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-25 — `unknown-file` counts the files `graph_info` counts (CART-1937)
+
+- The `unknown-file` refusal counted `store.files`, which also lists the `file` field of profile-minted externals. That
+  field holds the profile's name (`lua-factorio`), so on bravest-new-world the refusal said "14 files extracted" where
+  `graph_info` reported 13.
+- A file of the graph is now one with a module node, the population `graph_info.counts.files` counts. The refusal
+  counts those, and a `file` argument resolves only to them: `file = "lua-factorio"` is now `unknown-file`, not a
+  file with no definitions.
+
 ## 2026-11-25 — the portability read surface includes module-level code (CART-2316)
 
 - `externals.references` walked functions and methods only. A read in a file's top-level code never reached

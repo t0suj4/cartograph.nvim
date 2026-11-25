@@ -187,15 +187,30 @@ local function nn(v) if v == nil then return NUL end return v end
 --- the store's file key for a caller-supplied path: exact, root-relative, or a
 --- unique trailing /-segment (the same courtesy optapply.at extends). Returns
 --- (key) or (nil, 'unknown'|'ambiguous', hits).
+--- ★ A FILE OF THE GRAPH is one with a MODULE node (its id is the path) — what graph_info counts. store.files also lists
+--- the `file` a profile-minted external carries, which is the PROFILE's name (`lua-factorio`): the unknown-file
+--- refusal counted it ("14 files extracted" where graph_info said 13) and a file argument resolved to it (CART-1937)
+local function is_graph_file(store, f)
+    local m = store.by_id and store.by_id[f]
+    return m ~= nil and m.kind == 'module'
+end
+local function graph_file_count(store)
+    local n = 0
+    for _, f in ipairs(store.files or {}) do if is_graph_file(store, f) then n = n + 1 end end
+    return n
+end
+
 local function resolve_file(store, path)
     if not path or path == '' then return nil, 'unknown', {} end
     local root = store.data and store.data.root
     if root and path:sub(1, #root + 1) == root .. '/' then path = path:sub(#root + 2) end
-    if store.by_file and store.by_file[path] then return path end
+    if store.by_file and store.by_file[path] and is_graph_file(store, path) then return path end
     local hits = {}
     for _, f in ipairs(store.files or {}) do
+        if not is_graph_file(store, f) then goto nextf end
         if f == path then return f end
         if #f > #path and f:sub(-(#path + 1)) == '/' .. path then hits[#hits + 1] = f end
+        ::nextf::
     end
     if #hits == 1 then return hits[1] end
     if #hits > 1 then return nil, 'ambiguous', hits end
@@ -808,7 +823,7 @@ local function unknown_file(store, path, why, hits, argname)
             { candidates = arg_rows(argname or 'file', hits), candidates_total = #hits })
     end
     return refuse('unknown-file',
-        ('%q is not a file in this graph (%d files extracted)'):format(path, #(store.files or {})),
+        ('%q is not a file in this graph (%d files extracted)'):format(path, graph_file_count(store)),
         'pass a path relative to the graph root, or any unique trailing /-segment of one; node_find reports the exact keys')
 end
 
