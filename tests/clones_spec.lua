@@ -416,6 +416,61 @@ test('clones: a python loop binder rebinding a parameter leaves params, stays a 
     vim.fn.delete(root, 'rf')
 end)
 
+-- (CART-2329: a function whose every row key is over RESCUE_CAP is blind at any count — the shape CART-2328 gave
+-- core.lua::setkey once its loop rows merged across spellings. Seventy decoys hold each of the pair's rows, in REVERSE
+-- order, so every row key is in 72 functions; only the forward RUNS are the pair's own)
+test('clones: a pair whose every row is common is found by its RUNS of rows (CART-2329)', function ()
+    local rows = {}
+    for i = 1, 6 do rows[i] = ('  g%d(x)'):format(i) end
+    local fwd = table.concat(rows, '\n')
+    local rev = {}
+    for i = 6, 1, -1 do rev[#rev + 1] = rows[i] end
+    rev = table.concat(rev, '\n')
+    local decoys = {}
+    for i = 1, 70 do decoys[#decoys + 1] = ('local function d%d(x)\n%s\n  return k%d(x)\nend'):format(i, rev, i) end
+    local root = proj {
+        ['a.lua'] = fn('runa', 'x', fwd .. '\n  return h1(x)'),
+        ['b.lua'] = fn('runb', 'x', fwd .. '\n  return h2(x)'),
+        ['decoys.lua'] = table.concat(decoys, '\n') .. '\nreturn d1\n',
+    }
+    local p = near_pair(clones.near(store, {}), 'runa', 'runb')
+    ok(p and p.dist == 1, 'runa ~ runb at distance 1: ' .. vim.inspect(p and p.dist))
+    local id
+    for _, n in ipairs(store.data.nodes) do if n.name == 'runa' then id = n.id end end
+    ok(near_pair(clones.near_of(store, id, {}), 'runa', 'runb'), 'and near_of agrees')
+    -- (the cost guard: the decoys' own runs are held by 70 functions, over RESCUE_CAP, so they admit nothing — two decoys
+    -- ARE distance 1 apart, and pairing them is exactly the hundreds-of-candidates cost a capped key exists to refuse)
+    ok(not near_pair(clones.near(store, {}), 'd1', 'd2'), 'a run over RESCUE_CAP is no candidate')
+    vim.fn.delete(root, 'rf')
+end)
+
+-- (CART-2329: EVERY run length, not the first that admits one. runa / runc are distance 1 apart and share only runs of
+-- three; a rare two-row run already rescues each of them with ANOTHER partner (runb, rund). The decoys hold every row and
+-- every two-row run of runa / runc, so neither has a rare row or a shared rare pair of rows)
+test('clones: a function rescued by one short run still escalates to the longer run it shares with another (CART-2329)', function ()
+    local g = {}
+    for i = 1, 6 do g[i] = ('  g%d(x)'):format(i) end
+    local fwd = table.concat(g, '\n')
+    local decoys = {}
+    for i = 1, 70 do
+        local r = {}
+        for k = 1, 5 do r[#r + 1] = g[k]; r[#r + 1] = g[k + 1]; r[#r + 1] = '  z(x)' end
+        r[#r + 1] = '  h1(x)'; r[#r + 1] = '  z(x)'; r[#r + 1] = '  h2(x)'; r[#r + 1] = '  z(x)'
+        decoys[#decoys + 1] = ('local function d%d(x)\n%s\n  return k%d(x)\nend'):format(i, table.concat(r, '\n'), i)
+    end
+    local tail = '\n  y1(x)\n  y2(x)\n  y3(x)\n  y4(x)\n  y5(x)\n'
+    local root = proj {
+        ['a.lua'] = fn('runa', 'x', fwd .. '\n  h1(x)'),
+        ['c.lua'] = fn('runc', 'x', fwd .. '\n  h2(x)'),
+        ['b.lua'] = fn('runb', 'x', tail .. g[6] .. '\n  h1(x)'),
+        ['d.lua'] = fn('rund', 'x', tail:gsub('y', 'w') .. g[6] .. '\n  h2(x)'),
+        ['decoys.lua'] = table.concat(decoys, '\n') .. '\nreturn d1\n',
+    }
+    local p = near_pair(clones.near(store, {}), 'runa', 'runc')
+    ok(p and p.dist == 1, 'runa ~ runc at distance 1, through their shared run of three: ' .. vim.inspect(p and p.dist))
+    vim.fn.delete(root, 'rf')
+end)
+
 test('clones: two bodies differing by ONE statement are a near-clone (1 hole)', function ()
     -- identical but for a single substituted row (foo→bar) — distance 1, the rest template
     local body_a = '  local a = load(src)\n  local b = trim(a)\n  local c = foo(b)\n'

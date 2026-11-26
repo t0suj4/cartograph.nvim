@@ -978,7 +978,51 @@ end
 --- cannot disagree about the same pair, which a "the focus is blind" rule would allow.
 --- @return table keys  rescued key -> true
 --- @return table blind index -> true
-local function rescue_keys(fns, post)
+--- ★★ THE ROW-RUN ESCALATION (CART-2329). A function blind at the row level whose keys are all over `RESCUE_CAP` too is
+--- not rescued by any count: CART-2328 made every one-variable `for k in pairs(x)` row ONE key whatever its variable's
+--- spelling, the collect-keys rows went from 36-58 functions to 349-1126, and `algebra/core.lua::setkey` lost its four
+--- distance-1 partners — still distance 1 by `try_pair`, never a candidate. THE BETTER THE KEY NORMALIZES, THE MORE
+--- GENERIC HELPERS A FIXED COUNT HIDES, so the floor is not a bigger count: it is a LONGER KEY. Such a function
+--- escalates to RUNS of n consecutive row keys, n = 2, 3, … `RUN_MAX`: a run is rarer than any of its rows
+--- (`local t = {}; for …; t[#t + 1] = k; table.sort(t)` is a few helpers, each row of it hundreds). A run held by
+--- 2..`RESCUE_CAP` functions is admitted and, like a rescued row key, pairs up its whole posting list — KEYED BY THE
+--- RUN, so `near` and `near_of` agree. The postings count every function's runs; only the runs some blind function
+--- holds are kept.
+--- ⚠ EVERY LENGTH, NOT THE FIRST THAT ADMITS ONE. A function rescued at n = 2 by one partner can share with ANOTHER only
+--- a longer run; stopping there hid `core.has_keyed ~ derive.has_hole` (d=2) on lua/. Measured: 178 -> 179 pairs.
+local RUN_MAX = 8
+local function rescue_runs(fns, post, still)
+    local runs, held = {}, {}
+    for n = 2, RUN_MAX do
+        if next(still) == nil then break end
+        local want = {}
+        local function each_run(f, fn)
+            local ks = rel_keys(f)
+            for s = 1, #ks - n + 1 do fn(n .. ':' .. table.concat(ks, ',', s, s + n - 1)) end
+        end
+        for i in pairs(still) do each_run(fns[i], function (g) want[g] = true end) end
+        local gpost = {}
+        for j, f in ipairs(fns) do
+            local seen = {}
+            each_run(f, function (g)
+                if want[g] and not seen[g] then seen[g] = true; gpost[g] = gpost[g] or {}; gpost[g][#gpost[g] + 1] = j end
+            end)
+        end
+        for g, list in pairs(gpost) do
+            if #list > 1 and #list <= RESCUE_CAP then
+                runs[g] = list
+                for _, j in ipairs(list) do
+                    held[j] = held[j] or {}; held[j][#held[j] + 1] = g
+                end
+            end
+        end
+    end
+    return runs, held
+end
+
+local function rescue_keys(fns, post, store)
+    local c = store and store._clone_relpost
+    if c and c.post == post and c.rescue then return c.rescue[1], c.rescue[2], c.rescue[3], c.rescue[4] end
     local blind = {}
     for i, f in ipairs(fns) do
         local ok = false
@@ -988,14 +1032,18 @@ local function rescue_keys(fns, post)
         end
         if not ok then blind[i] = true end
     end
-    local keys = {}
+    local keys, still = {}, {}
     for i in pairs(blind) do
+        local got = false
         for _, k in ipairs((rel_keys(fns[i]))) do
             local n = post[k] and #post[k] or 0
-            if n > 1 and n <= RESCUE_CAP then keys[k] = true end
+            if n > 1 and n <= RESCUE_CAP then keys[k] = true; got = true end
         end
+        if not got then still[i] = true end
     end
-    return keys, blind
+    local runs, held = rescue_runs(fns, post, still)
+    if c and c.post == post then c.rescue = { keys, blind, runs, held } end
+    return keys, blind, runs, held
 end
 
 function M.near(store, opts)
@@ -1005,18 +1053,20 @@ function M.near(store, opts)
     local fns = build_index(store)
     local post = rel_post(store, fns)
     -- candidate pairs = those sharing ≥ min_shared distinctive keys
-    local rescued, blind = rescue_keys(fns, post)
+    local rescued, blind, runs = rescue_keys(fns, post, store)
     local shared = {}
-    for key, list in pairs(post) do
-        if #list >= 2 and (#list <= POST_CAP or rescued[key]) then
-            for x = 1, #list do
-                for y = x + 1, #list do
-                    local pk = list[x] * 1000000 + list[y]
-                    shared[pk] = (shared[pk] or 0) + 1
-                end
+    local function count(list)
+        for x = 1, #list do
+            for y = x + 1, #list do
+                local pk = list[x] * 1000000 + list[y]
+                shared[pk] = (shared[pk] or 0) + 1
             end
         end
     end
+    for key, list in pairs(post) do
+        if #list >= 2 and (#list <= POST_CAP or rescued[key]) then count(list) end
+    end
+    for _, list in pairs(runs) do count(list) end -- (the row-run escalation, CART-2329)
     local out = {}
     for pk, cnt in pairs(shared) do
         local x, y = math.floor(pk / 1000000), pk % 1000000
@@ -1042,8 +1092,13 @@ function M.near_of(store, fn_id, opts)
     for i, f in ipairs(fns) do if f.id == fn_id then fi = i; break end end
     if not fi then return {} end
     -- partners = functions sharing the focus's distinctive keys, counted
-    local rescued, blind = rescue_keys(fns, post)
+    local rescued, blind, runs, held = rescue_keys(fns, post, store)
     local cnt, fseen = {}, {}
+    for _, g in ipairs(held[fi] or {}) do -- (the row-run escalation, CART-2329)
+        for _, j in ipairs(runs[g]) do
+            if j ~= fi then cnt[j] = (cnt[j] or 0) + 1 end
+        end
+    end
     for _, k in ipairs((rel_keys(fns[fi]))) do
         if not fseen[k] then
             fseen[k] = true

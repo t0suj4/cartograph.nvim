@@ -2,21 +2,26 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
-## 2026-11-26 — lua's one-variable generic for is a clone-key binder (CART-2328)
+## 2026-11-26 — lua's one-variable generic for is a clone-key binder (CART-2328), and the near index escalates to runs of rows (CART-2329)
 
-- ⚠ THE NEAR TIER LOSES PAIRS: on lua/ near goes 131 -> 127 and is NOT a superset of before.
-  - `algebra/core.lua::setkey` lost all four of its distance-1 partners (`set_list` x2, `fnpeer.sorted`,
-    `saturate.sorted_keys`). Each still aligns at distance 1.
-  - The cause is candidate generation. The loop-row keys now merge across variable spellings, from 36-58 functions to
-    349-1126, past the rescue floor (RESCUE_CAP 64).
-  - Functions with no admitted near key: 414 -> 442 of 5912 (46 newly, 18 no longer). CART-2329 owns the fix.
 - The IR collapses a one-element `variable_list`, so `for k in pairs(t)` reached the clone key as a bare name, and its
   variable stayed a literal name. `for k` and `for q` loops split; the two-variable form did not.
-- spec/lua.lua's `for_generic_clause` binder carries `tree = true`, and the clone key reads it from the tree, where
-  the list is always there. Only the list's names are taken, never the iterated expression.
-- Exact on lua/: 128 -> 129 groups. `termgraph.tg_sorted_names` (`for n in pairs`) joins the five-member `sorted` group,
-  and `agent.sorted_keys` + `synth.sorted` (`for x in pairs(t or {})`) form a new one. 625 of 10410 function keys
-  changed.
+- spec/lua.lua's `for_generic_clause` binder carries `tree = true`, and the clone key reads it from the tree, where the
+  list is always there. Only the list's names are taken, never the iterated expression.
+- That fix alone cost the near tier four pairs. The loop-row keys merged across spellings, going from 36-58 functions to
+  349-1126, past the rescue floor (RESCUE_CAP 64). `algebra/core.lua::setkey`'s four distance-1 partners were then
+  never candidates.
+- So a function with no admitted key now ESCALATES to runs of 2..8 consecutive row keys, every length. A run held by
+  2..RESCUE_CAP functions is admitted and pairs up its whole posting list, as a rescued key does, so `near` and
+  `near_of` agree. Stopping at the first length that admits a run hid `core.has_keyed ~ derive.has_hole`.
+- Measured together on a snapshot of main's lua/:
+  - near 131 -> 179, a SUPERSET (0 lost, 48 gained; setkey's four back). Gains, all read, include: the `offset`
+    helper copied across five files, `confirm.keys` beside the sorted-keys helpers, the list-copy helpers, the erlang
+    term converters, `collect` ~ `collect_scoped`.
+  - Functions with no admitted near key 414 -> 194 of 5912.
+  - Cost: near takes ~123 -> ~162 s on lua/ (two back-to-back runs each), with the same ~2.2 GB peak.
+  - exact 128 -> 129: `termgraph.tg_sorted_names` joins the five-member `sorted` group, and `agent.sorted_keys` +
+    `synth.sorted` form a new one. 625 of 10410 function keys changed.
 
 ## 2026-11-26 — python loop variables are binders (CART-1973)
 
