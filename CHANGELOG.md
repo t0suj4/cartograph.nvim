@@ -2,6 +2,23 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-26 — python import edges (CART-2327)
+
+- Python had a `resolve_import` but no import query, so no python file had an `import` edge, and a module-qualified call
+  resolved only by a corpus-unique name.
+- These now emit import edges:
+  - `import a.b` binds `a.b` and `import a.b as z` binds `z`;
+  - `from m import x, y as z` records members (it binds no `m`);
+  - a relative import (`.m`, `..pkg`) resolves from the importer's package.
+- A bare import that does not resolve from the root is also tried from the importer's PROJECT root: its nearest
+  `pyproject.toml`, `setup.py`, `setup.cfg` or `requirements.txt`. It is never tried from "a directory without
+  `__init__.py`", because python 3 namespace packages need none, and that rule took community.general's
+  `import consul` / `import xml` (libraries) for sibling ansible modules.
+- microservices-demo: each python service's `demo_pb2_grpc` import reaches its own copy, so the CART-2323 join now
+  links `RecommendationService.ListRecommendations` and `DummyEmailService.SendOrderConfirmation`.
+- django-oscar: +465 import edges, no call changed, pins unchanged (import edges are not refs). community.general: 43
+  calls now resolve through relative imports, all checked. Cache VERSION 412.
+
 ## 2026-11-26 — a module-level call is a definition by its shape, not its line breaks (CART-2304)
 
 - The user's decision (b). A top-level statement whose outermost expression is a call is a definition exactly when its

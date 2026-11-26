@@ -289,6 +289,32 @@ local function py_arg_field(a, src)
     local root = node_text(n, src)
     return root, segs[1], root .. '.' .. table.concat(segs, '.')
 end
+-- the importer's python PROJECT directory, root-relative: the nearest ancestor of its file holding a project manifest
+-- ('' = none below the root). Memoized per (transport, root, dir); read through the extraction's transport (CART-2284)
+local PY_MANIFESTS = { 'pyproject.toml', 'setup.py', 'setup.cfg', 'requirements.txt' }
+local PY_PROJ = setmetatable({}, { __mode = 'k' })
+local PY_PROJ_DISK = {}
+local function py_project_dir(from, root, tp)
+    if not (from and root) then return nil end
+    local T = tp or require 'cartograph.transport'
+    local cache = tp and (PY_PROJ[tp] or {}) or PY_PROJ_DISK
+    if tp then PY_PROJ[tp] = cache end
+    local d = from:match('^(.*)/[^/]*$')
+    while d and d ~= '' do
+        local key = root .. '\0' .. d
+        local hit = cache[key]
+        if hit == nil then
+            hit = false
+            for _, m in ipairs(PY_MANIFESTS) do
+                if T.read_source(root .. '/' .. d .. '/' .. m) then hit = true; break end
+            end
+            cache[key] = hit
+        end
+        if hit then return d end
+        d = d:match('^(.*)/[^/]*$')
+    end
+    return ''
+end
 local PY_LEXICAL_SCOPES = {
     function_definition = { kind = 'param', harvest = py_fn_scope }, lambda = { kind = 'param', harvest = py_fn_scope },
     list_comprehension = { kind = 'local', harvest = py_comp_scope }, set_comprehension = { kind = 'local', harvest = py_comp_scope },
@@ -455,10 +481,57 @@ return {
             -- logging/messages vocabulary (logger.info, messages.success)
             debug = true, info = true, warning = true, error = true,
             critical = true, exception = true, success = true },
-        resolve_import = function (mod, files)
+        -- ★ IMPORT EDGES (CART-2327). Python had a resolve_import and NO import query, so no python file ever had an
+        -- `import` edge: `demo_pb2_grpc.add_…(…)` resolved only by a corpus-unique name and refused among the vendored
+        -- copies (microservices-demo). `import a.b` binds the dotted name (the module-alias resolver reads a 1- or
+        -- 2-segment receiver); `import a.b as z` binds z; `from m import x, y as z` binds MEMBERS, never m.
+        import_query = [=[
+            (import_statement name: (dotted_name) @path @bind)
+            (import_statement name: (aliased_import name: (dotted_name) @path alias: (identifier) @bind))
+            (import_from_statement module_name: (_) @path)
+        ]=],
+        import_members = function (pathn, src, text)
+            local st = pathn:parent()
+            if not (st and st:type() == 'import_from_statement') then return nil end
+            local out = {}
+            for _, nm in ipairs(st:field('name')) do
+                if nm:type() == 'aliased_import' then
+                    local n, a = nm:field('name')[1], nm:field('alias')[1]
+                    if n and a then out[text(a, src)] = text(n, src) end
+                elseif nm:type() == 'dotted_name' then
+                    out[text(nm, src)] = text(nm, src)
+                end
+            end
+            return next(out) and out or nil
+        end,
+        resolve_import = function (mod, files, from, root, _, tp)
+            -- (a RELATIVE import: `.m` is the importing file's package, each further dot one package up)
+            local dots, rest = mod:match('^(%.+)(.*)$')
+            if dots then
+                local dir = from and from:match('^(.*)/[^/]*$') or ''
+                for _ = 2, #dots do dir = dir:match('^(.*)/[^/]*$') or '' end
+                local base = (dir ~= '' and (dir .. '/') or '') .. rest:gsub('%.', '/')
+                if rest == '' then return files[base .. '__init__.py'] and (base .. '__init__.py') or nil end
+                for _, cand in ipairs({ base .. '.py', base .. '/__init__.py' }) do
+                    if files[cand] then return cand end
+                end
+                return nil
+            end
             local slashed = mod:gsub('%.', '/')
             for _, cand in ipairs({ slashed .. '.py', slashed .. '/__init__.py' }) do
                 if files[cand] then return cand end
+            end
+            -- ★ THE IMPORTER'S OWN PROJECT ROOT: its nearest ancestor directory (inside the graph root) holding a python
+            -- project manifest — pyproject.toml / setup.py / setup.cfg / requirements.txt — is where a bare import starts,
+            -- as go's nearest go.mod is (CART-2321). microservices-demo's src/recommendationservice/ (requirements.txt)
+            -- resolves `import demo_pb2_grpc` to its own copy. NOT "a directory without __init__.py": python 3 namespace
+            -- packages need none, and that rule took community.general's `import consul` / `import xml` (a library) for
+            -- plugins/modules/consul.py / xml.py
+            local pd = py_project_dir(from, root, tp)
+            if pd and pd ~= '' then
+                for _, cand in ipairs({ pd .. '/' .. slashed .. '.py', pd .. '/' .. slashed .. '/__init__.py' }) do
+                    if files[cand] then return cand end
+                end
             end
         end,
         litdata_types = { dictionary = true, list = true },
