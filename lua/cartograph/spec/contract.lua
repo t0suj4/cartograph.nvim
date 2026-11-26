@@ -259,6 +259,8 @@ M.SLOTS = {
     -- with a range only — no flow record, the walk does not stop there. Beside fn_unminted: the same "what is minted"
     -- question
     anon_block = 'TYPES',
+    -- (CART-2322) a call argument's TYPE where the scope model types its binder: the argv entry's `ty`
+    arg_type = 'TYPES',
     annot_tag = 'TYPES',           -- how an annotation tag line is spelled here
                                    -- (LuaLS `---@x`, jsdoc `@x {T}`); the tag
                                    -- vocabulary itself is shared (CART-0240)

@@ -67,7 +67,8 @@ function M.at(c, i)
         if i < 1 or i > c._avn then return nil end -- out of range, like raw
         local col, r = c._av, c._av0 + i
         return { k = M.KNAME[col.k[r] or 0], name = col.name[r], v = col.v[r],
-            prefix = col.prefix[r], kw = col.kw[r], to = col.to[r], l = col.l[r], bd = col.bd and col.bd[r] }
+            prefix = col.prefix[r], kw = col.kw[r], to = col.to[r], l = col.l[r], bd = col.bd and col.bd[r],
+            ty = col.ty and col.ty[r] }
     end
     return c.argv and c.argv[i]
 end
@@ -132,7 +133,7 @@ end
 -- outside this shape keeps its CALL raw (the accessor's dual mode serves the
 -- mix); the fold still collapses the tree-sitter majority (the 197MB win).
 local FOLDABLE = { k = true, name = true, v = true, prefix = true,
-    kw = true, to = true, l = true, up = true, bound = true, bate = true, bd = true, p = true } -- up / bound are read pre-fold (resolution), ignored; bd = the binder (M._binder)
+    kw = true, to = true, l = true, up = true, bound = true, bate = true, bd = true, p = true, ty = true } -- up / bound are read pre-fold (resolution), ignored; bd = the binder (M._binder); ty = the binder's type (spec.arg_type, CART-2322)
 local function simple(a)
     if not M.K[a.k] then return false end -- unknown kind (param/call/field/…)
     for f in pairs(a) do if not FOLDABLE[f] then return false end end
@@ -141,7 +142,7 @@ end
 
 function M.fold(data)
     if data._argvcol then return 0 end -- already folded (idempotent)
-    local col = { k = {}, name = {}, v = {}, prefix = {}, kw = {}, to = {}, l = {}, bd = {}, p = {} }
+    local col = { k = {}, name = {}, v = {}, prefix = {}, kw = {}, to = {}, l = {}, bd = {}, p = {}, ty = {} }
     local n = 0
     for _, c in ipairs(data.calls or {}) do
         if c.argv and not c._av then
@@ -162,6 +163,7 @@ function M.fold(data)
                     col.l[n] = a.l
                     col.bd[n] = a.bd
                     col.p[n] = a.p
+                    col.ty[n] = a.ty
                 end
                 c._av, c._av0, c._avn = col, base, #c.argv
                 c.argv, c.args = nil, nil -- the fat tables, gone

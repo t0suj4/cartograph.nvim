@@ -166,10 +166,17 @@ local function go_type_name(t, src)
         else return nil end
     end
 end
--- the type a short-var VALUE names right there: `T{…}`, `&T{…}` (anything else — a call — is unknown here)
+-- the type a short-var VALUE names right there: `T{…}`, `&T{…}`, and the builtin `new(T)` — whose argument the grammar
+-- parses as a TYPE, so it is no ordinary call (microservices-demo's `svc := new(checkoutService)`, CART-2322).
+-- Anything else — a call's result — is unknown here
 local function go_value_type(v, src)
     if v and v:type() == 'unary_expression' then v = v:field('operand')[1] end
     if v and v:type() == 'composite_literal' then return go_type_name(v:field('type')[1], src) end
+    if v and v:type() == 'call_expression' then
+        local f, args = v:field('function')[1], v:field('arguments')[1]
+        local t = args and args:named_child_count() == 1 and args:named_child(0)
+        if f and f:type() == 'identifier' and node_text(f, src) == 'new' and t then return go_type_name(t, src) end
+    end
     return nil
 end
 local function go_params(node, src, out)
@@ -382,6 +389,14 @@ return {
     -- gate reads declarations from fn_locals alone (CART-1896, providers/treesitter.lua callee_binding)
     df_binds = false,
     qualify_call = go_qualify_call, -- (CART-1599)
+    -- ★ AN ARGUMENT'S TYPE, FROM THE SAME BINDER MODEL (CART-2322): a local passed to a call carries its binder's type
+    -- — `pb.RegisterCheckoutServiceServer(srv, svc)` with `svc := &checkoutService{…}` registers a checkoutService —
+    -- where the receiver path above had been its only reader. A binder of unknown type (a call's result) carries none
+    arg_type = function (a, src, model)
+        if not model or a:type() ~= 'identifier' then return nil end
+        local chain, k = model.resolve(node_text(a, src), a)
+        return k > 0 and chain[1].ty or nil
+    end,
     -- a binder's DECLARED type as written (CART-0696): a parameter's, a `var x T`'s; `:=` and `var x = v` write none
     decl_type = function (id, src)
         local p = id and id:parent()

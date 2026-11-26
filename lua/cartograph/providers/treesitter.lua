@@ -11842,7 +11842,10 @@ local MATCH_OPTS = { match_limit = 65536 }
                                 -- (BOUND at its own site — a param / local the scope model sees there: the callback upgrade
                                 -- joins it to no function by name but the def its binder declares, M._bound_value — CART-1598)
                                 local bnd, bate = M._bound_value(an, a)
-                                argv[#argv + 1] = { k = 'local', name = an, l = select(1, a:range()), bound = bnd, bate = bate, bd = M._binder(an, a) }
+                                -- (and the binder's TYPE where the spec's scope model knows it — `svc := &checkoutService{}`
+                                -- -> checkoutService: what a registration call registers, CART-2322)
+                                argv[#argv + 1] = { k = 'local', name = an, l = select(1, a:range()), bound = bnd, bate = bate, bd = M._binder(an, a),
+                                    ty = spec.arg_type and spec.arg_type(a, src, jvt_sm) or nil }
                                 if spec.arg_value then
                                     local av = spec.arg_value(a, src, jvt_sm)
                                     local s1

@@ -2,6 +2,16 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-26 — a call argument carries its binder's type (CART-2322)
+
+- A local passed as an argument now carries `ty` on its argv entry, the type the language's scope model gives its binder
+  (`spec.arg_type`; Go first). Before, only a receiver was typed this way, so `pb.RegisterCheckoutServiceServer(srv,
+  svc)` could not say which type it registers.
+- Go's builtin `new(T)` now types a binder, as `&T{}` and `T{}` already did (microservices-demo's
+  `svc := new(checkoutService)`).
+- On microservices-demo, all three `Register<Svc>Server` calls now name their implementing type (`checkoutService`,
+  `productCatalog`, `server`). The graph is otherwise unchanged there and on hugo. Cache VERSION 402.
+
 ## 2026-11-26 — a go import resolves through the importing file's own module (CART-2321)
 
 - A go file belongs to its nearest `go.mod`. The import lookup only knew a `go.mod` at or above the graph root, so a root
