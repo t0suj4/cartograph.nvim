@@ -345,7 +345,7 @@ function M.walker(S, files)
                 bind(pat:field('pattern')[1], v, decl)
             end
         end
-        local function func(n, own_this, ctor_props)
+        local function func(n, own_this, ctor_props, ctorfn)
             local id = fnid(n)
             local p = new()
             local o = newobj(id)
@@ -353,6 +353,24 @@ function M.walker(S, files)
             local fp = { params = {}, ret = port('r:' .. id) }
             for k = 1, 16 do fp.params[k] = port('a:' .. id .. ':' .. k) end
             fnports[o] = fp
+            -- ★ A PLAIN FUNCTION IS A CONSTRUCTOR (CART-2177): a `function` declaration or expression — not an arrow, a
+            -- method, a generator or an async function — has a default `prototype` object whose `constructor` is the
+            -- function, and `new F(…)` runs F itself with `this` = the instance (its `()ctor`, as a class's constructor).
+            -- Neither existed: `F.prototype.m = …` stored into nothing and `this.v = …` in F reached no instance, so a
+            -- function-style class answered `none`. A replaced prototype (`F.prototype = {…}`) is stored beside the
+            -- default one: both are read, as the store's union reads any write
+            if ctorfn then
+                local async = false
+                for _, c in kids(n) do if not c:named() and c:type() == 'async' then async = true; break end end
+                if not async then
+                    local pr = new()
+                    local po = newobj('fproto:' .. id)
+                    addobj(pr, po)
+                    edge(pr, ofp(o, 'prototype'))
+                    edge(p, ofp(po, 'constructor'))
+                    edge(p, ofp(o, '()ctor'))
+                end
+            end
             -- (what `new` of it evaluates to beside the instance: its RETURNS — JS's rule, an object returned replaces the
             -- instance. A field of the function's own object, read at the new site; an arrow is no constructor, CART-2172)
             if own_this then edge(fp.ret, ofp(o, '()cret')) end
@@ -590,7 +608,7 @@ function M.walker(S, files)
                 return p
             end
             if t == 'arrow_function' then return (func(n, false)) end
-            if t == 'function_expression' or t == 'function' or t == 'generator_function' then return (func(n, true)) end
+            if t == 'function_expression' or t == 'function' or t == 'generator_function' then return (func(n, true, nil, t ~= 'generator_function')) end
             if t == 'class' then return class(n) end
             if t == 'internal_module' then return (namespace(n)) end
             if t == 'string' then local p = new(); addobj(p, S.STR); return p end
@@ -732,7 +750,7 @@ function M.walker(S, files)
             if t == 'function_declaration' or t == 'generator_function_declaration' then
                 local nm = d:field('name')[1]
                 local target = nm and declare(txt(nm))
-                local p = func(d, true)
+                local p = func(d, true, nil, t == 'function_declaration')
                 if target then edge(p, target) end
                 if exported and nm then export(txt(nm), target) end
             elseif t == 'class_declaration' or t == 'abstract_class_declaration' then

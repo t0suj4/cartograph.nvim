@@ -2,6 +2,22 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-26 — flowtype (js): a plain function is a constructor (CART-2177)
+
+- A `function` declaration or expression now has a default `prototype` object (its `constructor` is the function),
+  and `new F(…)` runs F with `this` = the instance.
+- Before, `F.prototype.m = …` stored into nothing and `this.v = …` in F reached no instance, so a function-style class
+  answered `none`.
+- Not constructors, and unchanged: arrows, methods, generators and async functions.
+- A replaced prototype (`F.prototype = {…}`) already worked and is read beside the default one.
+- Measured, probe verdicts (the cap is 64):
+  - jquery: 15 of 1355 probes moved; `Tween.prototype.init`'s `this.cur()` is now exact.
+  - mootools: 41 of 1297 moved, mostly partial `none` -> partial `unknown`.
+  - synjs: unchanged.
+- Every probe that moved toward `none` is partial, over a receiver emptied upstream. The added flow (constructor
+  bodies now run) saturates an earlier port at the cap, and a call through a saturated receiver binds nothing.
+  At a cap of 256 / 4096 those probes answer `unknown` with more objects than HEAD (214 vs 149, 1444 vs 895).
+
 ## 2026-11-26 — flowtype: a tail-called setfenv(1, t) may set the caller's environment (CART-2314)
 
 - `return setfenv(1, t)` acts on the CALLER on LuaJIT and nvim, because the tail call replaced the function's frame

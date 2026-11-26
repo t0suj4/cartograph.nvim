@@ -1686,6 +1686,63 @@ test('flowtype (js): `new G()` of a global the tree assigns is what G returns (C
     vim.fn.delete(root, 'rf')
     eq('exact:w.js::go3@0', by['1:go3'].kind .. ':' .. table.concat(by['1:go3'].targets, ','))
 end)
+-- ★ A PLAIN FUNCTION IS A CONSTRUCTOR (CART-2177): it has a default `prototype` object, and `new F(…)` runs F's body
+-- with `this` = the instance. Neither existed — `F.prototype.m = …` stored into nothing, `this.v = …` in F reached no
+-- instance — so a function-style class (mootools' `new Class`, jQuery's prototype methods) answered `none`
+test('flowtype (js): a function-style class — F.prototype.m and this.v in F reach `new F()` (CART-2177)', function ()
+    if not parser_available('javascript') then skip 'no javascript parser' end
+    local root = tree({ ['k.js'] = table.concat({
+        'function K() { this.v = new V() }',            -- 0
+        'K.prototype.m = function km() { return 1 }',   -- 1
+        'function V() {}',                              -- 2
+        'V.prototype.w = function vw() { return 2 }',   -- 3
+        'var k = new K()',                              -- 4
+        'k.m()',                                        -- 5: the prototype's method
+        'k.v.w()',                                      -- 6: the constructor body ran with this = k
+        'function R() {}',                              -- 7
+        'R.prototype = { r: function rr() { return 3 } }', -- 8: a replaced prototype (worked before)
+        'new R().r()',                                  -- 9
+        'k.zz()',                                       -- 10: nothing defines zz
+        'new k.constructor().m()',                      -- 11: the default prototype's constructor is K
+    }, '\n') .. '\n' })
+    store.ingest(ts.extract(root))
+    local by = {}
+    for _, p in ipairs(flowtype.of(store, { open = false }).probes) do by[p.line .. ':' .. p.member] = p end
+    vim.fn.delete(root, 'rf')
+    local function shown(p) return p and (p.kind .. ':' .. table.concat(p.targets or {}, ',')) or 'no probe' end
+    ok(shown(by['5:m']):match('^exact:k%.js::[^,]*@1$'), shown(by['5:m']))
+    ok(shown(by['6:w']):match('^exact:k%.js::[^,]*@3$'), shown(by['6:w']))
+    ok(shown(by['9:r']):match('^exact:k%.js::[^,]*@8$'), shown(by['9:r']))
+    ok(by['10:zz'] and by['10:zz'].kind ~= 'exact', 'an undefined member stays unanswered: ' .. shown(by['10:zz']))
+    ok(shown(by['11:m']):match('^exact:k%.js::[^,]*@1$'), 'through prototype.constructor: ' .. shown(by['11:m']))
+end)
+-- (and only a CONSTRUCTIBLE function: `new` of an async function, an arrow or a generator is a TypeError, and the first
+-- two have no `prototype` at all — X.prototype.m stores into nothing, so new X().m() must not be answered as m)
+test('flowtype (js): an async function, an arrow and a generator get no default prototype (CART-2177)', function ()
+    if not parser_available('javascript') then skip 'no javascript parser' end
+    local root = tree({ ['n.js'] = table.concat({
+        'async function Q() {}',                         -- 0
+        'Q.prototype.m = function () { return 1 }',     -- 1
+        'new Q().m()',                                   -- 2
+        'const A = () => 1',                             -- 3
+        'A.prototype.m = function () { return 2 }',     -- 4
+        'new A().m()',                                   -- 5
+        'const G = function* () {}',                     -- 6
+        'G.prototype.m = function () { return 3 }',     -- 7
+        'new G().m()',                                   -- 8
+        'const E = async function () {}',                -- 9
+        'E.prototype.m = function () { return 4 }',     -- 10
+        'new E().m()',                                   -- 11
+    }, '\n') .. '\n' })
+    store.ingest(ts.extract(root))
+    local by = {}
+    for _, p in ipairs(flowtype.of(store, { open = false }).probes) do by[p.line .. ':' .. p.member] = p end
+    vim.fn.delete(root, 'rf')
+    for _, k in ipairs({ '2:m', '5:m', '8:m', '11:m' }) do
+        ok(by[k] and by[k].kind ~= 'exact', k .. ': ' .. vim.inspect(by[k] and { by[k].kind, by[k].targets }))
+    end
+end)
+
 test('flowtype (ts): namespaces, re-exports, tsconfig paths and template substitutions reach the function', function ()
     if not parser_available('typescript') then skip 'no typescript parser' end
     local root = tree({
