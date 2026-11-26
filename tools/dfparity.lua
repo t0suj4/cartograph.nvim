@@ -233,6 +233,27 @@ M.EXPECTED = {
     -- flow > df in every sample; flow < df never.
     -- recalib 2026-11-15 (CART-2099): flow-over-collects 27 -> 24, a FALL — `i++` now defines i on both builders, so
     -- three rows where flow alone had the write agree.
+    -- ghost RESTORED 2026-11-26 (CART-2317). Its entry was dropped as a side effect of d2821032's ruby hunk
+    -- (2026-08-15) and the census ran uncalibrated (`~`) since. Every move from the last pin
+    -- (04440c2a: df-over-collects 7094, OTHER 9, receiver 1) to HEAD 6a62ad35 is attributed by a
+    -- first-parent vector bisect: 25 probes, each a cold matrix dfpar run, every one clean. fns stayed 26425.
+    -- Five commits:
+    --   67822df1 CART-0359/0361 (the for-init sibling row): df-over -44, partition-mismatch +75
+    --   683853d2 CART-0363 (a collection loop's variable is a DEF): df-over +560, flow-over +679,
+    --            OTHER +17, disjoint +3, binding-as-use +1
+    --   3b09ead3 CART-0381 (def/use runs on every function, paired by line): df-over +14,
+    --            flow-over +2; stmts 101049 -> 97806, unpaired 3892
+    --   b9a12d12 v137 (a destructuring pattern binds names): df-over +1987, flow-over +2221,
+    --            OTHER +29, binding-as-use +21, disjoint +5
+    --   97bea309 v138 (a shorthand property is a read): df-over +6, flow-over +3, binding-as-use -3
+    -- The NEW classes were read case by case at HEAD, and all are the documented flow-correct shapes:
+    --   binding-as-use 19: destructuring / for-in binders (`const {ghostMailer} = this`), which flow defs and
+    --     the legacy df walk still reads as uses; the oracle never mirrored b9a12d12.
+    --   disjoint 8: destructured params and loop variables on flow's side, an inner closure's defs leaked
+    --     to the statement on df's.
+    --   OTHER 55: compound statements (36 test callbacks, try / if / extend blocks) mixing those two.
+    ghost = { ['binding-as-use'] = 19, ['df-over-collects'] = 9617, ['flow-over-collects'] = 2905,
+        ['OTHER'] = 55, ['disjoint'] = 8, ['partition-mismatch'] = 75, ['receiver'] = 1 },
     jquery = { ['df-over-collects'] = 36, ['flow-over-collects'] = 24, ['OTHER'] = 2,
         ['partition-mismatch'] = 35 },
     mootools = { ['df-over-collects'] = 29, ['flow-over-collects'] = 29,
