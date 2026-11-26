@@ -1971,10 +1971,20 @@ end
 -- literal data, the lua-ls litdata contract: strings/numbers/booleans,
 -- {ref='name'} for identifiers, {expr='...'} frontiers for the rest,
 -- nested tables recurse (mixed array+hash stringifies integer keys)
+--- a literal WRAPPER the spec declares (`lit_unwrap`, CART-0826): go's `const X = "…"` holds its value in an
+--- expression_list, a composite literal's elements in literal_element — the value is the one named child. A list of
+--- several values (`a, b = 1, 2`) is no single literal: pair_value picks the element first.
+function M._lit_unwrap(n, spec) -- (on M, not a local: the main chunk is at Lua's 200-local limit)
+    local uw = spec.lit_unwrap
+    while n and uw and uw[n:type()] and n:named_child_count() == 1 do n = n:named_child(0) end
+    return n
+end
 local function litval(n, src, spec, depth)
+    n = M._lit_unwrap(n, spec)
     local t = n:type()
-    if t == 'string' or t == 'string_literal' then
+    if t == 'string' or t == 'string_literal' or (spec.lit_strings or {})[t] then
         local txt = node_text(n, src)
+        if (spec.lit_strings or {})[t] == 'raw' then return (txt:gsub('^`', ''):gsub('`$', '')) end -- (go's `raw`)
         return (txt:gsub('^["\'%[=]+', ''):gsub('["\'%]=]+$', ''))
     end
     if t == 'number' or t == 'number_literal' or t == 'integer' or t == 'float' then
@@ -1992,6 +2002,9 @@ local function litval(n, src, spec, depth)
     end
     if (spec.litdata_types or {})[t] and depth < LIT_DEPTH then
         local arr, map, count = {}, {}, 0
+        -- (a literal whose elements hang off a FIELD — go's composite_literal keeps them in `body`, CART-0826)
+        local bf = (spec.lit_body or {})[t]
+        if bf then n = n:field(bf)[1] or n end
         for _, item in inext, n, -1 do
             if item:named() and not tsutil.is_comment(item) then
                 count = count + 1
@@ -2022,7 +2035,7 @@ local function litval(n, src, spec, depth)
                     elseif v ~= nil then
                         arr[#arr + 1] = v
                     end
-                elseif it == 'field' or it == 'pair' then
+                elseif it == 'field' or it == 'pair' or (spec.lit_pairs or {})[it] then -- (go's keyed_element: key / value)
                     local kf = item:field('name')[1] or item:field('key')[1]
                     local vf = item:field('value')[1]
                     local v = vf and litval(vf, src, spec, depth + 1)
@@ -7528,8 +7541,9 @@ local function string_lit_value(a, src, spec)
     end
     scan(a)
     if lo == s0 and hi == e0 then
-        if text:match('^["\']') then lo = lo + 1 end
-        if hi > lo and text:sub(-1):match('["\']') then hi = hi - 1 end
+        local raw = (spec.lit_strings or {})[a:type()] == 'raw' -- (go's `raw`: backtick-delimited, no escapes, CART-0826)
+        if text:match(raw and '^`' or '^["\']') then lo = lo + 1 end
+        if hi > lo and text:sub(-1):match(raw and '`' or '["\']') then hi = hi - 1 end
     end
     table.sort(esc, function (x, y) return select(3, x:start()) < select(3, y:start()) end)
     local out, at = {}, lo
@@ -7550,7 +7564,8 @@ local function string_lit_value(a, src, spec)
 end
 local STR_PARTS = { string_content = true, string_value = true,
     string_fragment = true, string_start = true, string_end = true,
-    escape_sequence = true, heredoc_start = true, heredoc_end = true }
+    escape_sequence = true, heredoc_start = true, heredoc_end = true,
+    interpreted_string_literal_content = true, raw_string_literal_content = true } -- (go's, CART-0826)
 
 --- Fold an expression to a KNOWN string against the same-file const index.
 ---
@@ -10819,8 +10834,9 @@ local MATCH_OPTS = { match_limit = 65536 }
                 local id = ('%s::var:%s@%d'):format(file, name, sp.start.line)
                 if not seen_var[id] then
                     seen_var[id] = true
-                    local d = valn and (spec.litdata_types or {})[valn:type()]
-                        and litval(valn, src, spec, 0) or nil
+                    local uv = valn and M._lit_unwrap(valn, spec) -- (go's expression_list, CART-0826; through M: extract is at the 60-upvalue limit)
+                    local d = uv and (spec.litdata_types or {})[uv:type()]
+                        and litval(uv, src, spec, 0) or nil
                     local torn = torn_of(defn, sp)
                     nodes[#nodes + 1] = { id = id, name = name, kind = 'var',
                         file = file, range = sp, order = sp.start.line,
@@ -11786,7 +11802,8 @@ local MATCH_OPTS = { match_limit = 65536 }
                                     v = ti and ti:type() == 'type_identifier'
                                         and node_text(ti, src) or nil }
                             elseif t == 'string' or t == 'string_literal'
-                                or t == 'encapsed_string' then -- php "..."
+                                or t == 'encapsed_string' -- php "..."
+                                or (spec.lit_strings or {})[t] then -- (a spec's own string types: go's, CART-0826)
                                 -- interpolated string (typed-strings v1):
                                 -- k='lit' must mean KNOWN — "$var" IS the
                                 -- variable, "lead $x…" only proves a PREFIX

@@ -486,6 +486,16 @@ return {
         ]=],
         params_field = 'parameters',
         body_field = 'body',
+        -- ★ A CONST'S / VAR'S LITERAL VALUE (CART-0826). `const CartService_AddItem_FullMethodName = "/hipstershop.
+        -- CartService/AddItem"` and `var CartService_ServiceDesc = grpc.ServiceDesc{ ServiceName: …, Methods: … }` read
+        -- as no value at all: the string types and the composite literal were nobody's, and the value sits inside an
+        -- expression_list. A string const now feeds the const-fold (an identifier argument folds to its literal) and a
+        -- composite literal is the var node's `data`, keyed by its field names.
+        lit_strings = { interpreted_string_literal = true, raw_string_literal = 'raw' },
+        lit_unwrap = { expression_list = true, literal_element = true },
+        litdata_types = { composite_literal = true, literal_value = true },
+        lit_body = { composite_literal = 'body' },
+        lit_pairs = { keyed_element = true },
         fn_types = { function_declaration = true, method_declaration = true,
             func_literal = true }, -- a closure is a scope with no name
         -- a func_literal encloses, but the `functions` query mints only

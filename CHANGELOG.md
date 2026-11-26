@@ -2,6 +2,20 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-26 — go literal values enter the graph (CART-0826)
+
+- A Go string const now folds into the calls that pass it: `Invoke(ctx, CartService_AddItem_FullMethodName, …)` carries
+  `{ k = 'lit', v = "/hipstershop.CartService/AddItem" }`.
+- A direct Go string argument is now a `lit`, interpreted or raw, with escapes decoded; an escape with no fixed value
+  stays `expr`. On hugo, Go arguments go from 0 literals of 24,556 to 16,459.
+- A composite literal is its var node's `data`, keyed by field. grpc-go's `<Svc>_ServiceDesc` now exposes `ServiceName`,
+  `Methods[].MethodName` and `Handler`, the server side's exact wire key (CART-0833).
+- A DISCOVERED binding (a registry inferred from call shapes) now links only within the call's language family. Once
+  Go keys became literals, Go-RED's `propertyType(…, "change")` linked to theme.ts's `onChange`. Declared bindings
+  still cross languages.
+- hugo and microservices-demo are identical per item. scip-protocol gains 5 SQL tables its Go strings create. desynced's
+  xlang count is unchanged. nilflow (C++ only) and flowtype's Go walk do not read these facts. Cache VERSION 403.
+
 ## 2026-11-26 — a call argument carries its binder's type (CART-2322)
 
 - A local passed as an argument now carries `ty` on its argv entry, the type the language's scope model gives its binder

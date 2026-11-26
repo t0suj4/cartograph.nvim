@@ -886,6 +886,19 @@ function M.link(data, bindings, opts)
                     key = callrec.callee(c)
                     hs = exports[key]
                 end
+                -- ★ A DISCOVERED BINDING LINKS WITHIN ONE LANGUAGE FAMILY (CART-0826). A registry greenspun discovered is
+                -- an IN-PROCESS table (`query.addEventListener('change', onChange)`), and a key literal in another
+                -- language's call cannot reach it: once go string arguments became literals, Go-RED's
+                -- `propertyType(…, "change")` in mapping.go linked to theme.ts's onChange. A DECLARED boundary (grpc's
+                -- wire path, a profile idiom) crosses languages by design and is untouched
+                if hs and disc then
+                    local cf, keep = callrec.file(c), {}
+                    for _, h in ipairs(hs) do
+                        local hf = h:match('^(.-)::')
+                        if hf and cf and require('cartograph.providers.treesitter')._same_family(hf, cf) then keep[#keep + 1] = h end
+                    end
+                    hs = #keep > 0 and keep or nil
+                end
                 if hs then
                     -- a single handler is a descend target; a fan-out keeps
                     -- c.to empty (edges carry it, callers views show sites)
