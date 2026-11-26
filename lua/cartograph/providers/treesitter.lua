@@ -11900,6 +11900,12 @@ local MATCH_OPTS = { match_limit = 65536 }
                                 local froot, _, path = tsutil.lua_field_root(a, src)
                                 args[#args + 1] = ''
                                 argv[#argv + 1] = { k = 'field', name = path, bd = M._binder(froot, a) }
+                            elseif spec.arg_field and spec.arg_field(a, src) then
+                                -- (the same FIELD PATH in another grammar, its own hook: python's `servicer.ListRecommendations`,
+                                -- grpc's generated adder naming the method it registers, CART-2324)
+                                local froot, _, path = spec.arg_field(a, src)
+                                args[#args + 1] = ''
+                                argv[#argv + 1] = { k = 'field', name = path, bd = M._binder(froot, a) }
                             elseif t == 'table_constructor' then
                                 -- `{ … }` — a table this call's argument list MAKES: fresh, so a write into it (setmetatable's) is
                                 -- the call's own business, never module state (CART-1547)

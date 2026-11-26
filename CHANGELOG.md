@@ -2,6 +2,15 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-26 — a python attribute argument is a field path (CART-2324)
+
+- A Python argument such as `servicer.ListRecommendations` read `expr`. An attribute chain rooted in a name is now a
+  `field` argv entry (`name` = the dotted path, `bd` = the root's binder), the shape Lua's `a.b` arguments already had.
+  The hook is `spec.arg_field`.
+- A chain through a call or a subscript (`f().x`, `a[0].x`) stays `expr`.
+- This is the first of the two pieces the Python gRPC server join needs (CART-2323). The python corpus graph is
+  identical per item. Cache VERSION 405.
+
 ## 2026-11-26 — a gRPC rpc links to the Go method that serves it (CART-0833)
 
 - Nothing linked an rpc to its implementation: on microservices-demo, contract → source was 0 edges.

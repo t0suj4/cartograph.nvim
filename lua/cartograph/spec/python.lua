@@ -190,6 +190,23 @@ local function py_comp_scope(node, src, out) -- `[k for k in xs]`: the for_in_cl
         if c:type() == 'for_in_clause' then py_target_names(c:field('left')[1], src, out) end
     end
 end
+-- ★ AN ATTRIBUTE ARGUMENT ROOTED IN A NAME IS A FIELD PATH (CART-2324): `servicer.ListRecommendations` -> root
+-- `servicer`, first `ListRecommendations`, path `servicer.ListRecommendations` — lua's dot_index arguments' shape
+-- (tsutil.lua_field_root). grpc-python's generated adder names each method it registers so. A chain through a call or a
+-- subscript (`f().x`, `a[0].x`) is no path
+local function py_arg_field(a, src)
+    if a:type() ~= 'attribute' then return nil end
+    local segs, n = {}, a
+    while n and n:type() == 'attribute' do
+        local f = n:field('attribute')[1]
+        if not f then return nil end
+        table.insert(segs, 1, node_text(f, src))
+        n = n:field('object')[1]
+    end
+    if not (n and n:type() == 'identifier') then return nil end
+    local root = node_text(n, src)
+    return root, segs[1], root .. '.' .. table.concat(segs, '.')
+end
 local PY_LEXICAL_SCOPES = {
     function_definition = { kind = 'param', harvest = py_fn_scope }, lambda = { kind = 'param', harvest = py_fn_scope },
     list_comprehension = { kind = 'local', harvest = py_comp_scope }, set_comprehension = { kind = 'local', harvest = py_comp_scope },
@@ -199,6 +216,7 @@ local PY_LEXICAL_SCOPES = {
 
 return {
     lexical_scopes = PY_LEXICAL_SCOPES, -- CART-1597
+    arg_field = py_arg_field, -- CART-2324
     -- the call-argument gate's local binders (fn.locals): the same scope — df tracks only a plain `x = …` (CART-1597)
     fn_locals = py_fn_scope,
     guards = PY_GUARDS,

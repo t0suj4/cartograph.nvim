@@ -261,6 +261,8 @@ M.SLOTS = {
     anon_block = 'TYPES',
     -- (CART-2322) a call argument's TYPE where the scope model types its binder: the argv entry's `ty`
     arg_type = 'TYPES',
+    -- (CART-2324) an attribute ARGUMENT rooted in a name -> root, first segment, dotted path: a `field` argv entry
+    arg_field = 'TYPES',
     -- (CART-0826) literal VALUES beside litdata_types: string literal node types (`raw` = backtick-delimited), wrappers
     -- whose one named child is the value, a literal type's element field, and keyed-element types
     lit_strings = 'TYPES', lit_unwrap = 'TYPES', lit_body = 'TYPES', lit_pairs = 'TYPES',
