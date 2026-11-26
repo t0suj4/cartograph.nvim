@@ -2,6 +2,27 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-26 — a parameter or local named like a function is that binding in zig, scheme, bash and haskell (CART-1929)
+
+- CART-0629 dropped a mention of a name the enclosing function binds. These four languages had no binder list, or a
+  second path around it, so a parameter named like a top-level function still linked to it.
+- **zig:** its parameter list is a CHILD of the function, not the field the spec named, so no zig function had any
+  parameters. `params_of` answers it.
+- **scheme:** `fn_locals` binds the signature's parameters, the let family (named let, let-values, do), lambda
+  parameters and internal defines. A let binding `(dir 1)` is no longer a CALL of `dir`.
+- **bash:** a `$x` mention names the variable x, never a function (`var_refs`). A lone `"$x"` argument is bound, so
+  the callback upgrade never links it to a function by name; this holds for php's `"$x"` too.
+- **haskell:** a call through a parameter (`liftC comp x y = comp x y`) is that parameter
+  (`bound_names_shadow = 'params'`).
+- Re-pinned with attribution, nodes unchanged:
+  - scheme refs 5915 -> 5247, plus its struct baseline;
+  - blesh 6511 -> 5779 (709 of them `$ret`);
+  - bash 934 -> 930;
+  - haskell 1594 -> 1583.
+- zig drops 44 refs, attributed; its pin was already red and stays. php is unchanged.
+- The bash / blesh / haskell / php struct baselines were already stale at HEAD and are not re-saved.
+- Cache VERSION 413.
+
 ## 2026-11-26 — flowtype (js): a plain function is a constructor (CART-2177)
 
 - A `function` declaration or expression now has a default `prototype` object (its `constructor` is the function),

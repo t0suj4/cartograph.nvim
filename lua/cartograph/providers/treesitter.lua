@@ -5215,7 +5215,9 @@ local function localdecl_shadow(callee, file, fn, parent_fn, exact, cb)
     local b = callee_binding(callee, fn, parent_fn)
     if b == 'higher-order' then
         local _, spec = elang_for(file)
-        return spec and spec.bound_names_shadow and cb == -1 or false
+        -- ('params': the parameter list alone, for a language with no scope model whose parameters can never be the
+        -- module's def — haskell, CART-1929)
+        return spec and spec.bound_names_shadow and (cb == -1 or spec.bound_names_shadow == 'params') or false
     end
     if b ~= 'localdecl' then return false end
     for _, d in ipairs(exact[callee] or {}) do
@@ -8160,6 +8162,8 @@ local function collect_mentions(buf, tsroot, src, spec, dfreg, dfrec, esc)
                         end
                     end
                 end
+                -- (a VARIABLE reference names no function where the spec declares its node type one — bash `$x`, CART-1929)
+                if spec.var_refs and spec.var_refs[ct] then torn = true end
                 local flags = scoped + (nok[idx] and not torn and MF_ELIGIBLE or 0)
                     + (callee and MF_CALLEE or 0) + (bound and MF_BOUND or 0)
                 local simple = er == sr and ec == sc + #name
@@ -11893,9 +11897,13 @@ local MATCH_OPTS = { match_limit = 65536 }
                                         argv[#argv + 1] = { k = 'concat',
                                             prefix = head }
                                     elseif lone then
+                                        -- (a lone `$x` / `${x}` names the VARIABLE x — bash, php: a binding with no
+                                        -- declaration a function could be, never the function x, CART-1929. Bound as a
+                                        -- parameter is — `bound` / `bd` -2 — so the callback upgrade, the cbarg pre-scans
+                                        -- and effects' callee lookup join it to no function by name)
                                         argv[#argv + 1] = { k = 'local',
                                             name = lone,
-                                            l = select(1, a:range()) }
+                                            l = select(1, a:range()), bound = -1, bd = -2 }
                                     else
                                         argv[#argv + 1] = { k = 'expr' }
                                     end

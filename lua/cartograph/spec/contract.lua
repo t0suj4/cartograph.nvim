@@ -161,7 +161,8 @@ M.SLOTS = {
     dot_calls_are_methods = 'SCOPE&KEY',
     bare_calls_bind_bare = 'SCOPE&KEY', -- no implicit receiver: a bare call never tail-matches `T.f` (CART-1487)
     colon_calls_pass_self = 'SCOPE&KEY', -- `x:f()` reaches a method only, never a plain `M.f` (CART-1491)
-    bound_names_shadow = 'SCOPE&KEY', -- a bare call through a PARAMETER is that binding, never a def by name (CART-1651)
+    bound_names_shadow = 'SCOPE&KEY', -- a bare call through a PARAMETER is that binding, never a def by name (CART-1651); 'params': position-blind, no scope model needed (CART-1929)
+    var_refs = 'SCOPE&KEY', -- mention node types that are VARIABLE references: never a function (bash `$x`, CART-1929)
     free_names_skip_locals = 'SCOPE&KEY', -- a bare call FREE at its site never reaches an `exported == false` def: that is a lexical local (CART-2128)
     df_binds = 'SCOPE&KEY',
     class_by_package = 'SCOPE&KEY', -- java: Class::m between same-named classes decided by import, then package (CART-2074)

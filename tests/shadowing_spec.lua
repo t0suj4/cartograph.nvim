@@ -14,12 +14,26 @@ local CASES = {
     haskell = { ['A.hs'] = 'module A where\ndir :: Int -> Int\ndir p = p\nsame :: Int -> Int\nsame dir = keep dir\nkeep :: Int -> Int\nkeep x = x\nuse :: Int\nuse = apply dir\n',
                 ['B.hs'] = 'module B where\nimport A\nother :: Int -> Int\nother dir = keep dir\n' },
     javascript = { ['a.js'] = 'function dir(p) { return p; }\nfunction same(dir) { return keep(dir); }\nfunction keep(x) { return x; }\nfunction use() { return apply(dir); }\n' },
+    -- (CART-1929: the four languages CART-0629 could not cover. zig's parameter list is a CHILD, not the field its spec
+    -- named, so no zig function had parameters — `same` shadowing a declaration is a zig compile error, and still a
+    -- binder; scheme binds through its signature list and the let family, and `(dir 1)` in a let is a binding, not a
+    -- call; bash keeps variables apart from functions, so `"$dir"` is the variable with or without `local`)
+    zig = { ['a.zig'] = 'pub fn dir(p: u32) u32 {\n    return p;\n}\npub fn keep(x: u32) u32 {\n    return x;\n}\npub fn use() u32 {\n    return apply(dir);\n}\nfn same(dir: u32) u32 {\n    return keep(dir);\n}\n',
+            ['b.zig'] = 'fn other(dir: u32) u32 {\n    return keep(dir);\n}\n' },
+    scheme = { ['a.scm'] = '(define (dir p) p)\n(define (keep x) x)\n(define (same dir) (keep dir))\n(define (use) (apply dir (list 1)))\n'
+        .. '(define (lets) (let ((dir 1)) (keep dir)))\n(define (named) (let loop ((dir 1)) (keep dir)))\n'
+        .. '(define other (lambda (dir) (keep dir)))\n(define (letval) (let ((x (dir 1))) x))\n'
+        .. '(define (lv) (let-values (((dir b) (values 1 2))) (keep dir)))\n' },
+    bash = { ['a.sh'] = 'dir() { echo "$1"; }\nkeep() { echo "$1"; }\nsame() {\n  local dir="$1"\n  keep "$dir"\n}\nother() {\n  keep "$dir"\n}\nuse() {\n  trap dir EXIT\n}\n' },
 }
+-- (haskell: a CALL through a parameter — `twice dir y = dir y` — resolved by unique name; the mention pass dropped the
+-- mention, the call resolver did not, CART-1929)
+CASES.haskell['A.hs'] = CASES.haskell['A.hs'] .. 'twice :: (Int -> Int) -> Int -> Int\ntwice dir y = dir y\n'
 -- ⚠ NOT COVERED, filed as its own ticket: zig, scheme and bash function nodes carry NO params (fn_params finds no
 -- parameter list for their grammars) and bash's `local dir=` is no local of the node, so there is no binder list to
 -- consult; zig and bash also reach the target through the CALL-ARGUMENT upgrade (argv k = 'func'), not this pass.
 -- (the functions that BIND `dir` — no edge from them to the function `dir`; and the one that does not, which must link)
-local BINDS = { same = true, other = true, outer = true, inner = true }
+local BINDS = { same = true, other = true, outer = true, inner = true, lets = true, named = true, twice = true, lv = true }
 
 local function edges_into_dir(files)
     local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
@@ -48,7 +62,7 @@ for lang, files in pairs(CASES) do
 end
 
 test('shadowing (CART-0629): a function that does NOT bind the name still links to the top-level one', function ()
-    for _, lang in ipairs({ 'python', 'haskell', 'javascript' }) do
+    for _, lang in ipairs({ 'python', 'haskell', 'javascript', 'zig', 'scheme', 'bash' }) do
         if parser_available(lang) then
             local _, from = edges_into_dir(CASES[lang])
             ok(from.use, lang .. ': `use` mentions the function `dir` and must keep its edge: ' .. vim.inspect(from))
@@ -56,6 +70,45 @@ test('shadowing (CART-0629): a function that does NOT bind the name still links 
             if lang == 'python' then ok(from.first, 'python: `first` precedes `same` and keeps its edge: ' .. vim.inspect(from)) end
         end
     end
+end)
+
+-- (and a scheme let's VALUE is code: `(let ((x (dir 1))) x)` calls dir, CART-1929)
+test('shadowing (CART-1929): a scheme let binding is no call, its value is one', function ()
+    if not parser_available('scheme') then skip 'no scheme parser' end
+    local _, from = edges_into_dir(CASES.scheme)
+    ok(from.letval, '`(let ((x (dir 1))) x)` calls dir: ' .. vim.inspect(from))
+    ok(not from.lets and not from.named, 'a binding `(dir 1)` is no call: ' .. vim.inspect(from))
+end)
+
+-- (the marks ride parallel extraction too: a worker classifies the arguments, the merge re-judges registrations)
+test('shadowing (CART-1929): parallel extraction links what inline does — zig, scheme, bash, haskell', function ()
+    local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
+    local any = false
+    for _, lang in ipairs({ 'zig', 'scheme', 'bash', 'haskell' }) do
+        if parser_available(lang) then
+            any = true
+            for rel, src in pairs(CASES[lang]) do
+                local fd = assert(io.open(root .. '/' .. lang .. '_' .. rel, 'w')); fd:write(src); fd:close()
+            end
+        end
+    end
+    if not any then skip 'no parsers' end
+    local function sig(d)
+        local t = {}
+        for _, e in ipairs(d.edges) do if e.kind == 'ref' then t[#t + 1] = e.from .. ' -> ' .. e.to end end
+        for _, c in ipairs(d.calls) do
+            for j, a in ipairs(c.argv or {}) do t[#t + 1] = ('%s:%d #%d %s %s'):format(c.file, c.line, j, tostring(a.k), tostring(a.to)) end
+        end
+        table.sort(t)
+        return t
+    end
+    local inline = sig(ts.extract(root))
+    local done
+    require('cartograph.parallel').extract(root, { workers = 2, batch = 1, on_done = function (d) done = d end })
+    vim.wait(120000, function () return done ~= nil end, 50)
+    ok(done and done._ipc_bytes ~= nil, 'parallel ran WORKERS')
+    eq(inline, done and sig(done))
+    vim.fn.delete(root, 'rf')
 end)
 
 -- (the two shapes hand-checking the corpora found, django-oscar and jquery)

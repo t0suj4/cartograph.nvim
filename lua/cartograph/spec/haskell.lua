@@ -32,6 +32,10 @@ return {
         body_field = nil, -- df comes from the custom hook below
         fn_types = { ['function'] = true, bind = true },
         mention_types = { variable = true },
+        -- ★ A CALL THROUGH A PARAMETER IS THAT PARAMETER (CART-1929): `liftC comp x y = comp x y` had linked its call to
+        -- a top-level `comp` by unique name. lua decides this with its scope model (cb == -1); haskell has none, and needs
+        -- none: a pattern-bound name in an equation is never the module's def, so the parameter list answers alone
+        bound_names_shadow = 'params',
         -- ★ A MODULE-QUALIFIED NAME IS A SCOPE PATH (CART-2265): `I.getCPUTime` names the imported module's def, and the
         -- same-file fallback (CART-2144) had linked it to this file's own getCPUTime — a self-edge in
         -- System/CPUTime/Javascript.hs. As a path the read stays eligible for the corpus-unique index; only the

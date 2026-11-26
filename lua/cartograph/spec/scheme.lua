@@ -9,6 +9,9 @@ local node_text = tsutil.node_text
 
 -- Forms whose keyword arguments are DECLARATIONS (import/export specs), not
 -- expressions — so a list after a #:keyword inside them is data, never a call.
+-- (the let-family forms whose second element — third after a named let's name — is a binding list, CART-1929)
+local SCHEME_LET = { let = true, ['let*'] = true, letrec = true, ['letrec*'] = true, ['let-values'] = true,
+    ['let*-values'] = true, ['do'] = true }
 local DECL_FORM = { ['define-module'] = true, ['define-library'] = true,
     library = true }
 
@@ -62,6 +65,67 @@ return {
         -- 4323; `@apply`, r4rs.scm line 35), and the guile gate lost 716 refs, edges like %print-module -> module-name.
         torn_by_node = true,
         toplevel_parent = 'program', -- internal defines are a function's interior
+        -- ★ THE NAMES A DEFINE BINDS (CART-1929): scheme's function node is a `(define …)` list with no parameter
+        -- field, so it carried no binder list and the mention pass linked `(define (same dir) (keep dir))`'s `dir` to a
+        -- top-level function dir. Its binders: the signature's parameters (`(define (f a b) …)`, or the lambda's in
+        -- `(define f (lambda (a b) …))` — a bare symbol is a rest list), every let-family / do / lambda binding inside
+        -- it, a named let's name, and an internal define. POSITION-BLIND, as every fn.locals: a name bound anywhere in
+        -- the body is bound everywhere in it — a mention outside the `let` loses its link, never gains a wrong one
+        fn_locals = function (def, src, t)
+            local function sym(n) return n and n:type() == 'symbol' and node_text(n, src) or nil end
+            local function params(lst, skip_first)
+                if not lst then return end
+                if lst:type() == 'symbol' then local nm = sym(lst); if nm then t[nm] = true end; return end
+                if lst:type() ~= 'list' then return end
+                local i = 0
+                for _, c in tsutil.inext, lst, -1 do
+                    if c:named() then
+                        i = i + 1
+                        local nm = sym(c)
+                        if nm and nm ~= '.' and not (skip_first and i == 1) then t[nm] = true end
+                    end
+                end
+            end
+            local function kids(n)
+                local out = {}
+                for _, c in tsutil.inext, n, -1 do if c:named() then out[#out + 1] = c end end
+                return out
+            end
+            local LET = { let = true, ['let*'] = true, letrec = true, ['letrec*'] = true, ['let-values'] = true,
+                ['let*-values'] = true, ['do'] = true }
+            local LAMBDA = { lambda = true, ['lambda*'] = true }
+            local DEFINE = { define = true, ['define*'] = true, ['define-public'] = true }
+            local function walk(n, top)
+                if n:type() ~= 'list' then return end
+                local k = kids(n)
+                local head = sym(k[1])
+                if top and head and DEFINE[head] then
+                    -- (this define: its signature's parameters — a `(define f (lambda (a) …))` binds through the lambda
+                    -- branch below, which the walk reaches)
+                    if k[2] and k[2]:type() == 'list' then params(k[2], true) end
+                elseif head and DEFINE[head] then
+                    -- (an internal define binds its name in the enclosing body)
+                    local nm = k[2] and (sym(k[2]) or (k[2]:type() == 'list' and sym(kids(k[2])[1])))
+                    if nm then t[nm] = true end
+                    if k[2] and k[2]:type() == 'list' then params(k[2], true) end
+                elseif head and LAMBDA[head] then params(k[2])
+                elseif head and LET[head] then
+                    local b = k[2]
+                    if b and b:type() == 'symbol' then t[sym(b)] = true; b = k[3] end -- (a named let: its loop name)
+                    if b and b:type() == 'list' then
+                        for _, bind in ipairs(kids(b)) do
+                            if bind:type() == 'list' then
+                                local first = kids(bind)[1]
+                                if first and first:type() == 'list' then params(first) -- (let-values: a formals list)
+                                else local nm = sym(first); if nm then t[nm] = true end end
+                            end
+                        end
+                    end
+                end
+                for _, c in ipairs(k) do walk(c, false) end
+            end
+            walk(def, true)
+        end,
         is_method = function () return false end,
         entry_names = { main = true },
         -- the R5RS core + named-let idiom names: guile DEFINES apply/map in
@@ -112,6 +176,25 @@ return {
                     end
                 end
             end
+            -- ★ A LET BINDING IS NOT AN APPLICATION (CART-1929): `(let ((dir 1)) …)` reads `(dir 1)` as a call of `dir`
+            -- by the calls query's shape alone, and linked the function to a top-level dir. A list whose parent is the
+            -- BINDING LIST of a let-family / do form (its 2nd element, or the 3rd after a named let's name) is a binding;
+            -- under let-values the binding's formals list is one too. Its VALUE — `(let ((x (f 1))) …)` — has the pair
+            -- as its parent, so a real call there stays a call
+            local function let_bindings(b)
+                local f = b and b:parent()
+                local h = f and f:type() == 'list' and f:named_child(0)
+                local w = h and h:type() == 'symbol' and node_text(h, src)
+                if not (w and SCHEME_LET[w]) then return false end
+                local k = f:named_child(1)
+                if k and k:type() == 'symbol' then k = f:named_child(2) end -- (a named let)
+                return k == b, w
+            end
+            local isb, w = let_bindings(p)
+            if isb then return true end
+            -- (let-values: `(((a b) (values 1 2)))` — the formals list is the pair's first element)
+            isb, w = let_bindings(p:parent())
+            if isb and w:match('values$') and p:named_child(0) == calln then return true end
             local head = p:named_child(0)
             if not (head and head:type() == 'symbol') then return false end
             local kw = node_text(head, src)

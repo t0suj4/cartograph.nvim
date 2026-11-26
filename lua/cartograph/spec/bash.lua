@@ -51,6 +51,10 @@ return {
         -- position can NAME a function (trap cleanup EXIT) — both mention
         -- kinds feed the id pass
         mention_types = { word = true, variable_name = true },
+        -- ★ …AND A VARIABLE NAMES NO FUNCTION (CART-1929): bash keeps functions and variables in separate namespaces, so
+        -- `"$dir"` is the variable dir whether or not a `local dir=` binds it — never a function `dir`. The mention stays
+        -- (it reaches a top-level `dir=` definition); it loses only function eligibility, as a torn word does (CART-2269)
+        var_refs = { variable_name = true },
         -- ★ …BUT ONLY WHERE THE COMMAND CAN TAKE A FUNCTION (CART-2264). An EXTERNAL command runs in another process and
         -- cannot call a shell function: `make clean` inside `clean()` had linked clean -> clean. A command's argument word
         -- names a function only when the command is itself a function of this corpus (a wrapper: `ble/function#try f`)

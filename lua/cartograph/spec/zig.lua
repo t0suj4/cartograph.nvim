@@ -564,6 +564,15 @@ return {
                 function: (field_expression member: (identifier) @name)) @call
         ]=],
         params_field = 'parameters',
+        -- ★ `parameters` IS A CHILD, NOT A FIELD of zig's function_declaration (CART-1929 — CART-0438's c / cpp defect
+        -- again): `params_field` alone found nothing, so every zig function carried no parameters, flow had no
+        -- parameter defs, and the mention pass had no binder list — `fn same(dir: u32)` linked its `dir` to a function
+        -- dir. The positional twin answers the child; each `parameter`'s first identifier is its name
+        params_of = function (def)
+            for _, c in tsutil.inext, def, -1 do
+                if c:type() == 'parameters' then return c end
+            end
+        end,
         body_field = 'body',
         fn_types = { function_declaration = true },
         -- a fn nested in a struct_declaration is a member (of the enclosing
