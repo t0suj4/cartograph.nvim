@@ -73,6 +73,47 @@ function M.roots(nodes, usedby, lang_of, registered)
     for _, n in ipairs(nodes) do
         if (n.kind == 'function' or n.kind == 'method') and n.entry then declared_in[lang(n)] = true end
     end
+    -- ★ A CYCLE NOTHING OUTSIDE CALLS IS A ROOT TOO (CART-2319). "Nothing calls it" was asked per NODE, so a mutual
+    -- recursion with no outside caller — f <-> g, or a function recursing through the callback it defines
+    -- (activesupport's Rotator#read_message -> catch_rotation_error#cb -> read_message, once a function reaches its
+    -- callbacks) — had no root at all, and the partition never covered it. A SOURCE component (every caller of every
+    -- member inside it) gets ONE root: its first member in node order. (Never an anonymous callable: its only caller is
+    -- the function that defines it, which is then in the component and minted before it.)
+    local srcrep = {}
+    do
+        local cand, ids, adj, pos = {}, {}, {}, {}
+        for i, n in ipairs(nodes) do
+            pos[n.id] = i
+            local k = n.kind
+            if (k == 'function' or k == 'method' or k == 'region') and not declared_in[lang(n)]
+                and usedby[n.id] and #usedby[n.id] > 0 then
+                cand[n.id] = n; ids[#ids + 1] = n.id
+            end
+        end
+        for _, id in ipairs(ids) do
+            for _, c in ipairs(usedby[id]) do
+                if cand[c] then adj[c] = adj[c] or {}; table.insert(adj[c], id) end
+            end
+        end
+        if #ids > 0 then
+            local con = require('cartograph.scc').condense(adj, ids)
+            for ci, mem in pairs(con.members) do
+                local src = true
+                for _, id in ipairs(mem) do
+                    for _, c in ipairs(usedby[id]) do if con.comp[c] ~= ci then src = false; break end end
+                    if not src then break end
+                end
+                if src then
+                    local best
+                    for _, id in ipairs(mem) do
+                        local n = cand[id]
+                        if not best or pos[id] < pos[best.id] then best = n end
+                    end
+                    if best then srcrep[best.id] = true end
+                end
+            end
+        end
+    end
     local roots, basis = {}, {}
     for _, n in ipairs(nodes) do
         local k = n.kind
@@ -80,7 +121,7 @@ function M.roots(nodes, usedby, lang_of, registered)
             local l = lang(n)
             local take
             if declared_in[l] then take = k ~= 'region' and n.entry
-            else take = not (usedby[n.id] and #usedby[n.id] > 0) end
+            else take = not (usedby[n.id] and #usedby[n.id] > 0) or srcrep[n.id] == true end
             local reg = registered and k ~= 'region' and registered[n.id]
             if (take or reg) and not chosen[n.id] then
                 chosen[n.id] = true

@@ -4,6 +4,16 @@ Breaking or client-visible changes to cartograph's surfaces. Internal changes ar
 
 ## 2026-11-26 — a function reaches the callbacks it defines (CART-2319)
 
+- A ruby block inside a method is now minted too. CART-0008 held it back only because the method would have lost its
+  cone. The method's callee is now its block, and every target it lost a direct edge to stays reachable through its
+  blocks (checked edge by edge on rails, ruby and rspec).
+  - rails: nodes +949, refs +1,128.
+  - ruby: nodes +600, refs +640.
+  - rspec: nodes +25, refs +25.
+- territory now roots a cycle that nothing outside calls, once, at its first member in node order. Before, a
+  per-node "has a caller" test left such a cycle with no root: a function recursing through its own block (Rotator's
+  `read_message`) or an uncalled mutual recursion. No root is lost on rails or ruby. Cache VERSION 408.
+
 - An anonymous callable (a `#cb` argument, a `#ret` closure, a ruby block) owned the calls inside it, and nothing
   linked the function that defines it to it. In js, `function run(xs) { xs.forEach((x) => helper(x)) }` had an empty
   cone and no callees, and `forEach#cb` was a territory root.

@@ -10796,7 +10796,6 @@ local MATCH_OPTS = { match_limit = 65536 }
         -- NO FLOW RECORD (`noflow`): ruby's flow walk does not stop at a block (a block closes over the enclosing
         -- scope, CART-0308), so its rows are already in the region's record; the node carries the range only.
         local function handle_anon_block(defn, field)
-            if in_function(defn, spec, difmemo) then return end
             local call = defn:parent()
             local f = call and call:field(field)[1]
             local seg = f and node_text(f, src):match('([%w_]+[!?]?)%s*$')

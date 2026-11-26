@@ -61,3 +61,24 @@ test('anonencl: ruby — a nested top-level block is its outer block\'s (CART-23
     eq({ 't_spec.rb::describe#cb@0 -> t_spec.rb::it#cb@1' }, encl())
     vim.fn.delete(root, 'rf')
 end)
+
+test('anonencl: territory — a cycle nothing outside calls is rooted once (a function recursing through its callback, a mutual recursion) (CART-2319)', function ()
+    if not parser_available('javascript') then skip 'no javascript parser' end
+    open({ ['r.js'] = table.concat({
+        'function walk(xs) {',
+        '  xs.forEach((x) => walk(x))',      -- walk -> forEach#cb -> walk: no outside caller
+        '}',
+        'function ping() { pong() }',
+        'function pong() { ping() }',        -- ping <-> pong: no outside caller
+        'function main() { helper() }',
+        'function helper() { main2() }',
+        'function main2() { helper() }',    -- helper <-> main2, called from main: NOT a source cycle
+        'module.exports = {}',
+    }, '\n') .. '\n' })
+    local roots = vim.tbl_map(function (r) return r.id end, agent.answer(store, 'territory', { limit = 100 }).result or {})
+    table.sort(roots)
+    local named = vim.tbl_filter(function (id) return id:match('^r%.js::') and not id:match('region') end, roots)
+    eq({ 'r.js::main@5', 'r.js::ping@3', 'r.js::walk@0' }, named,
+        'walk (not its callback) and ping (the first member) root their cycles; helper / main2 are reached from main')
+    vim.fn.delete(root, 'rf')
+end)
