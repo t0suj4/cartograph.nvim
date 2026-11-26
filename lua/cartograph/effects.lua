@@ -339,7 +339,10 @@ end
 local function signature(s)
     return table.concat({ s.nk, tostring(s.over), tostring(s.mh), tostring(s.nd), tostring(s.jp),
         s.h and table.concat(s.h, '\1') or '', keys_of(s.w), keys_of(s.gpk), keys_of(s.pwx), keys_of(s.cpo),
-        s.gh and (s.gh[1][1] .. '=' .. s.gh[1][2] .. '/' .. #s.gh) or '' }, '\0')
+        s.gh and (s.gh[1][1] .. '=' .. s.gh[1][2] .. '/' .. #s.gh) or '',
+        -- (the TOTALS too: a hedge counted past the cap changes no listed entry, and the fixpoint must not stop before
+        -- the count settles — `complete` is judged by it, CART-1902)
+        tostring(s.nh), tostring(s.ngh) }, '\0')
 end
 
 -- a summary's pending pairs (cpo) in KEY order: substituting them in `pairs` order raised their hedges in an order
@@ -387,7 +390,11 @@ local function s_hedge(sum, why, gp)
     if gp then
         local g = sum.gh
         if not g then g = {}; sum.gh = g end
+        -- (each distinct guarded hedge once, as `h` below, and COUNTED past the cap: a list the cap cut is incomplete,
+        -- and a caller discharging every LISTED one must not read the rest as discharged too — CART-1902)
+        for i = 1, #g do if g[i][1] == why and g[i][2] == gp then return end end
         if #g < HCAP then g[#g + 1] = { why, gp } end
+        sum.ngh = (sum.ngh or 0) + 1
         return
     end
     local h = sum.h
@@ -560,6 +567,13 @@ local function tiers(sum, ts, c, file)
     for _, x in ipairs(ts.gh or {}) do
         if not c or M.verdict({ rw = 2, gw = 1, gp = x[2] }, c, file) ~= 'skips' then s_hedge(sum, x[1]) end
         if not c then break end
+    end
+    -- ★ AN INCOMPLETE LIST IS NEVER DISCHARGED BY ITS LISTED PART (CART-1902). The cap kept HCAP guarded hedges; one it
+    -- dropped may hold at this call even when every listed one is discharged here, so the caller keeps a hedge that
+    -- says so — premise.promotable's rule, at the one place a discharge decides
+    local listed = #(ts.gh or {})
+    if c and (ts.ngh or listed) > listed then
+        s_hedge(sum, ('%d guarded hedge(s) past the cap, not listed: not discharged here'):format(ts.ngh - listed))
     end
     if ts.mh then sum.mh = true end
     if ts.nd then sum.nd = true end
@@ -1473,6 +1487,15 @@ function M.purity(store, fid)
     local base = wmod and 'writes' or world and 'io' or 'pure'
     return hedged and (base .. '~') or base
 end
+
+--- the PREMISE RECORD of a function's purity claim (premise.of_summary, CART-1902): its hedges and tier flags, with
+--- `complete` false where the cap cut a list — what would have to be discharged for a hedged answer to be whole
+function M.premises(store, id)
+    return require('cartograph.premise').of_summary(M.summaries(store)[id], 'purity')
+end
+M._tiers = tiers -- (for the spec: the one place a guarded hedge is discharged, CART-1902)
+M._s_hedge = s_hedge -- (likewise: where a guarded hedge is kept once and counted past the cap)
+M._signature = signature -- (likewise: the join keeps the OLD summary when signatures match, so the totals are in it)
 
 --- The graph's purity census: counts per label.
 function M.purity_census(store)

@@ -2,6 +2,18 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-26 — one premise record for hedged claims, carrying whether the list is whole (CART-1902)
+
+- `cartograph.premise`: `{ claim, premises = { { kind, at, discharge } }, complete, n }`. `promotable(rec, discharged)`
+  never promotes an INCOMPLETE record.
+- Built from effects summaries (`effects.premises(store, id)`) and flowtype's contracts (`R.premises(c)`).
+- effects keeps each guarded hedge once and counts guarded hedges past the cap (`ngh`), as unguarded ones were.
+- Where a callee's guarded list was cut, its caller keeps a hedge (`N guarded hedge(s) past the cap`) even when every
+  listed one is discharged at the call. Before, a caller could come out unhedged on premises it never saw.
+- The hedge totals are in the summary signature, so the join no longer swaps a grown summary back for the stale one.
+- lua/: all 10,455 purity labels unchanged (the promotion path is latent there). No agent verb reports purity yet
+  (filed).
+
 ## 2026-11-26 — a lint finding that rests on a pin says so (CART-1925)
 
 - A pin (`config.pins`) names the target of a call the analysis could not resolve. It may remove a hedge; a finding

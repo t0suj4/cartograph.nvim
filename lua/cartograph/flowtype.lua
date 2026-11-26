@@ -8615,6 +8615,8 @@ local function cites(R, store, opts)
         end
     end
     function R.assumes(c) run(); return CI[c] end
+    -- (the same contracts as a premise record — premise.lua, CART-1902: complete, exact by drop-one)
+    function R.premises(c) run(); return require('cartograph.premise').of_assumes(CI[c]) end
     function R.costs(c) run(); return CO[c] end
     function R.gains(c) run(); return CG[c] end
     return R
