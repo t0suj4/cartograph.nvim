@@ -2,6 +2,22 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-26 — java and node gRPC servers link on a convention rung (CART-2326)
+
+- The user's decision (a): where no literal key is in the tree, a gRPC server links by its generator's convention,
+  loudly. The edge is `inferred` (below xlang) and carries `conv`, naming the convention. `tools/grpcjoin.lua` marks
+  these `~` and prints each convention.
+- Java links `class X extends pkg.<Svc>Grpc.<Svc>ImplBase` to X's methods by the lowerCamel rule. The supertype comes
+  from a new per-file side table, `data.extends_ext`, which keeps the package-qualified clauses the class rules
+  deliberately do not key.
+- Node links `server.addService(<…>.<Svc>.service, { key: handler })` to each key's handler in the calling file. This
+  needs two new JavaScript argument shapes: a member path is a `field` argv entry, and an object literal is a `ctor`
+  entry with `key=name` pairs (`X.Y.bind(this)` names X.Y). A service simple name declared under two packages is
+  skipped.
+- microservices-demo: `AdServiceImpl::getAds`, `convert`, `getSupportedCurrencies`, `ChargeServiceHandler` and both
+  health `check` handlers now link. Counts are unchanged on jquery, mootools, synjs, grocy, libs and synjava. Cache
+  VERSION 410.
+
 ## 2026-11-26 — the python gRPC server side (CART-2323)
 
 - grpc-python's generated `add_<Svc>Servicer_to_server(servicer, server)` is read as an adder:

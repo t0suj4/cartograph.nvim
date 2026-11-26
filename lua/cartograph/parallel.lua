@@ -264,6 +264,9 @@ local function merge_chunk(s, chunk)
         if not seen[x.file] then acc.fieldtypes[#acc.fieldtypes + 1] = x end
     end
     -- type references (java fields, CART-0697): file-tagged, deduped the same way
+    for _, x in ipairs(chunk.extends_ext or {}) do -- (CART-2326)
+        if not seen[x.file] then acc.extends_ext = acc.extends_ext or {}; acc.extends_ext[#acc.extends_ext + 1] = x end
+    end
     for _, x in ipairs(chunk.typerefs or {}) do
         if not seen[x.file] then acc.typerefs = acc.typerefs or {}; acc.typerefs[#acc.typerefs + 1] = x end
     end
@@ -767,6 +770,7 @@ function M.extract(root, o)
         reorder(acc.fieldtypes or {}, function (x) return x.file end)
         reorder(acc.typealiases or {}, function (x) return x.file end)
         reorder(acc.typerefs or {}, function (x) return x.file end)
+        reorder(acc.extends_ext or {}, function (x) return x.file end)
         -- CART-0722. The JOIN is order-independent by construction (it takes
         -- the lexicographically first registrar), so `regfrom` would agree
         -- either way — but the ROWS reach the cache and the gate snapshot, and

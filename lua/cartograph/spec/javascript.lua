@@ -273,8 +273,54 @@ local JS_LEXICAL_SCOPES = { catch_clause = { kind = 'param', harvest = js_params
     program = { kind = 'module', harvest = js_locals }, statement_block = { kind = 'local', harvest = js_locals } }
 for t in pairs(FN_TYPES) do JS_LEXICAL_SCOPES[t] = { kind = 'param', harvest = js_params } end
 
+-- ★ ARGUMENT SHAPES grpc-node's `server.addService(pkg.Svc.service, { method: handler })` is made of (CART-2326):
+-- a MEMBER PATH rooted in a name (`shopProto.CurrencyService.service` -> a `field` argv entry, python's and lua's shape),
+-- and an OBJECT LITERAL whose values name functions (-> a `ctor` entry, `key=name;…` in prefix, lua's table shape):
+-- `{ convert }` -> convert=convert, `{ charge: X.Y.bind(this) }` -> charge=X.Y (a bound function is still that function)
+local function js_member_path(n, src)
+    local segs = {}
+    while n and n:type() == 'member_expression' do
+        local p = n:field('property')[1]
+        if not p then return nil end
+        table.insert(segs, 1, node_text(p, src))
+        n = n:field('object')[1]
+    end
+    if not (n and n:type() == 'identifier') or #segs == 0 then return nil end
+    local root = node_text(n, src)
+    return root, segs[1], root .. '.' .. table.concat(segs, '.')
+end
+local function js_value_name(v, src)
+    if not v then return nil end
+    local t = v:type()
+    if t == 'identifier' then return node_text(v, src) end
+    if t == 'member_expression' then local _, _, path = js_member_path(v, src); return path end
+    if t == 'call_expression' then -- (`X.Y.bind(this)`: the function bound)
+        local f = v:field('function')[1]
+        local p = f and f:type() == 'member_expression' and f:field('property')[1]
+        if p and node_text(p, src) == 'bind' then return js_value_name(f:field('object')[1], src) end
+    end
+    return nil
+end
+local function js_arg_table(a, src)
+    if a:type() ~= 'object' then return nil end
+    local fv = {}
+    for _, c in tsutil.inext, a, -1 do
+        local t = c:type()
+        if t == 'shorthand_property_identifier' then
+            local k = node_text(c, src); fv[#fv + 1] = k .. '=' .. k
+        elseif t == 'pair' then
+            local k, v = c:field('key')[1], c:field('value')[1]
+            local vn = k and k:type() == 'property_identifier' and js_value_name(v, src)
+            if vn then fv[#fv + 1] = node_text(k, src) .. '=' .. vn end
+        end
+    end
+    return fv
+end
+
 return {
     lexical_scopes = JS_LEXICAL_SCOPES, -- params only, CART-1589
+    arg_field = js_member_path, -- CART-2326
+    arg_table = js_arg_table, -- CART-2326
     -- the MENTION node types: an object literal's SHORTHAND `{storagePath, writeDisabled}` means `{writeDisabled:
     -- writeDisabled}`, a READ — df_ids has carried it since CART-0418, the use axis had not (CART-1593)
     mention_types = { identifier = true, shorthand_property_identifier = true },

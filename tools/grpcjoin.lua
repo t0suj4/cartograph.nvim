@@ -66,7 +66,7 @@ for _, n in ipairs(data.nodes) do byid[n.id] = n end
 -- ── the four columns. DECLARED-AT is per SITE (a vendored copy is a real second
 -- declaration); BOUND-BY is per binding SITE, deduplicated by file so three
 -- copies of one contract do not read as three callers.
-local wires, order = {}, {}
+local wires, order, convs = {}, {}, {}
 for _, n in ipairs(data.nodes) do
     if n.pb == 'rpc' then
         local w = wires[n.wire]
@@ -91,9 +91,12 @@ end
 for _, e in ipairs(data.edges) do
     -- (the SERVER side, CART-0833: an xlang ref FROM an rpc to the method that answers it)
     local fr = byid[e.from]
-    if e.xlang and fr and fr.pb == 'rpc' and wires[fr.wire] then
+    if (e.xlang or e.conv) and fr and fr.pb == 'rpc' and wires[fr.wire] then
         local tn = byid[e.to]
-        wires[fr.wire].served[(tn and tn.name) or e.to] = true
+        -- (a CONVENTION link, CART-2326, is a lower rung and says so: `~` here, its convention printed below)
+        local nm = ((tn and tn.name) or e.to) .. (e.conv and not e.xlang and ' ~' or '')
+        wires[fr.wire].served[nm] = true
+        if e.conv and not e.xlang then convs[e.conv] = true end
     end
     local t = byid[e.to]
     if e.xlang and t and t.pb == 'rpc' then
@@ -124,6 +127,14 @@ for _, wp in ipairs(order) do
         #sv > 0 and table.concat(sv, ', ') or '—'))
 end
 print(('  %d of %d wire path(s) bound'):format(bound, #order))
+do
+    local cs = vim.tbl_keys(convs)
+    table.sort(cs)
+    if #cs > 0 then
+        print('  ~ served by CONVENTION, not an exact key (inferred, below xlang) — each on:')
+        for _, c in ipairs(cs) do print('      ' .. c) end
+    end
+end
 
 -- ── ★★ THE UNBOUND COLUMN, AND ITS REASONS RENDER IDENTICALLY AS ABSENCE.
 -- "Nobody calls this rpc" and "we cannot read the code that does" are opposite

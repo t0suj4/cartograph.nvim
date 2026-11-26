@@ -1798,6 +1798,14 @@ return {
     -- its row, name captured, but its import binds into no file of the tree, so it is marked `ext` and every supertype
     -- reader skips it: the project's 17 classes called Entry stop gaining E as an implementer, CART-2079)
     super_name = java_super_name,
+    -- (CART-2326) a supertype clause java_super_name does not key, as written (generics dropped): a package-qualified
+    -- name. Kept apart (data.extends_ext); a lower-rung reader — grpc-java's `<Svc>Grpc.<Svc>ImplBase` — reads it
+    super_ext = function (node, src)
+        if node and node:type() == 'generic_type' then node = node:named_child(0) end
+        if not (node and node:type() == 'scoped_type_identifier') then return nil end
+        local w = node_text(node, src):gsub('%b<>', ''):gsub('%s+', '')
+        return w:match('^[%l_][%w_]*%.') and w or nil
+    end,
     -- interface→impl (F1, [[cartograph-linker]]'s first Java kind): a class's
     -- `implements I, J` and an interface's `extends K` clauses. SET-valued
     -- (multiple @iface per decl), so it runs its own extraction pass (the

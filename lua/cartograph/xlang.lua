@@ -1017,6 +1017,86 @@ function M.grpc_serve(data, addref)
             end
         end
     end
+    -- ★★ THE CONVENTION RUNG (CART-2326, the user's decision (a)): where the tree holds NO literal key, a server is
+    -- linked by its generator's naming convention — LOUDLY: the edge is `inferred` (below xlang) and carries `conv`,
+    -- the convention it rests on, which grpcjoin prints. JAVA: grpc-java's generated `<Svc>Grpc` is built at compile time,
+    -- so only the implementation's clause names it — `class AdServiceImpl extends hipstershop.AdServiceGrpc.
+    -- AdServiceImplBase` (data.extends_ext): the service `<pkg>.<Svc>`, and each rpc method by grpc-java's lowerCamel rule
+    -- (GetAds -> getAds) on that class.
+    local convEdge = {}
+    for _, e in ipairs(data.edges) do if e.kind == 'ref' and e.conv then convEdge[e.from .. '\31' .. e.to] = e end end
+    local function addconv(from, to, why)
+        local k = from .. '\31' .. to
+        local e = convEdge[k]
+        if not e then
+            for _, x in ipairs(data.edges) do if x.kind == 'ref' and x.from == from and x.to == to then e = x; break end end
+        end
+        if not e then
+            e = { from = from, to = to, kind = 'ref', at = {}, inferred = true }
+            data.edges[#data.edges + 1] = e
+        end
+        if not e.xlang then e.conv = why end -- (an exact key already made it: the convention adds nothing)
+        convEdge[k] = e
+        links = links + 1
+    end
+    local function lower_camel(m) return m:sub(1, 1):lower() .. m:sub(2) end
+    local bysvc = {} -- service simple name -> { wire... }
+    for w in pairs(wires) do
+        local pkgsvc, m = w:match('^/(.+)/([^/]+)$')
+        local sv = pkgsvc and pkgsvc:match('([%w_]+)$')
+        if sv then bysvc[sv] = bysvc[sv] or {}; table.insert(bysvc[sv], { wire = w, svc = pkgsvc, m = m }) end
+    end
+    for _, x in ipairs(data.extends_ext or {}) do
+        local pre, s1, s2 = tostring(x.written):match('^(.-)%.?([%w_]+)Grpc%.([%w_]+)ImplBase$')
+        if s1 and s1 == s2 then
+            for _, r in ipairs(bysvc[s1] or {}) do
+                if pre == '' or r.svc == pre .. '.' .. s1 then
+                    local impl = infile[x.file .. '\31' .. x.child .. '::' .. lower_camel(r.m)]
+                    if impl then
+                        for _, rpc in ipairs(wires[r.wire]) do
+                            addconv(rpc, impl, ('grpc-java: %s extends %s; %s by the lowerCamel rule'):format(x.child, x.written, r.m))
+                        end
+                    end
+                end
+            end
+        end
+    end
+    -- NODE: grpc-node loads the .proto at RUNTIME, so `server.addService(shopProto.CurrencyService.service, { convert })`
+    -- names the service by a property path (`….<Svc>.service`) and each method by an object key in lowerCamel; the key's
+    -- value names the handler (`convert`, `X.Y.bind(this)` -> X.Y), a function or method of the calling file. A service
+    -- simple name declared under two packages is no key at all here: skipped.
+    local svcpkgs = {}
+    for sv, rs in pairs(bysvc) do
+        local seen = {}
+        for _, r in ipairs(rs) do seen[r.svc] = true end
+        local n = 0
+        for _ in pairs(seen) do n = n + 1 end
+        svcpkgs[sv] = n
+    end
+    local fns = {}
+    for _, n in ipairs(data.nodes) do
+        if (n.kind == 'function' or n.kind == 'method') and n.file and n.name then fns[n.file .. '\31' .. n.name] = n.id end
+    end
+    for i = 1, cv.n do
+        if cv.get(i, 'callee') == 'addService' and cv.argn(i) >= 2 and cv.aget(i, 1, 'k') == 'field' and cv.aget(i, 2, 'k') == 'ctor' then
+            local path, pre = tostring(cv.aget(i, 1, 'name') or ''), tostring(cv.aget(i, 2, 'prefix') or '')
+            local sv = path:match('([%w_]+)%.service$')
+            if sv and svcpkgs[sv] == 1 then
+                local keys = {}
+                for kv in pre:gmatch('[^;]+') do local k, v = kv:match('^([^=]+)=(.+)$'); if k then keys[k] = v end end
+                local file = cv.get(i, 'file') or ''
+                for _, r in ipairs(bysvc[sv]) do
+                    local key = lower_camel(r.m)
+                    local impl = keys[key] and fns[file .. '\31' .. keys[key]]
+                    if impl then
+                        for _, rpc in ipairs(wires[r.wire]) do
+                            addconv(rpc, impl, ('grpc-node: addService(%s, { %s: %s }); %s by the lowerCamel rule'):format(path, key, keys[key], r.m))
+                        end
+                    end
+                end
+            end
+        end
+    end
     for i = 1, cv.n do
         local ms = reg[cv.get(i, 'to') or '']
         local na = ms and cv.argn(i) or 0

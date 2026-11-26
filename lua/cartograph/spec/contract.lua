@@ -263,6 +263,7 @@ M.SLOTS = {
     arg_type = 'TYPES',
     -- (CART-2324) an attribute ARGUMENT rooted in a name -> root, first segment, dotted path: a `field` argv entry
     arg_field = 'TYPES',
+    arg_table = 'TYPES', -- (CART-2326) an object-literal argument's `key=name` pairs: a `ctor` argv entry's prefix
     -- (CART-0826) literal VALUES beside litdata_types: string literal node types (`raw` = backtick-delimited), wrappers
     -- whose one named child is the value, a literal type's element field, and keyed-element types
     lit_strings = 'TYPES', lit_unwrap = 'TYPES', lit_body = 'TYPES', lit_pairs = 'TYPES',
@@ -307,6 +308,7 @@ M.SLOTS = {
     super_query = 'EMITTERS', iface_query = 'EMITTERS', interface = 'EMITTERS',
     -- the class key of a supertype clause's captured TYPE node, nil = a class this graph does not key (CART-0690)
     super_name = 'EMITTERS',
+    super_ext = 'EMITTERS', -- (CART-2326) a supertype clause super_name does not key, as written
     -- the interface linker's candidate gates (CART-0692): a language declaring neither never redirects
     iface_bean = 'EMITTERS', iface_markers = 'EMITTERS',
     aperture_query = 'EMITTERS',

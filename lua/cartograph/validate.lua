@@ -168,6 +168,7 @@ M.EDGE_FIELDS = {
     -- trust tiers: type-inferred (graph-VM), oracle proven/xlang,
     -- runtime-confirmed (session-live overlay, self://loaded / MCP)
     tinf = true, proven = true, xlang = true, conf = true,
+    conv = true, -- (CART-2326) the generator / loader CONVENTION a lower-rung (inferred) edge rests on, named
     encl = true, -- (CART-2319) a ref from an enclosing function / region to an anonymous callable it lexically holds
     xdisc = true, -- (CART-0725) minted by a DISCOVERED registry binding: a key match that is itself a hypothesis,
                   -- so the edge stays `inferred` and never claims `xlang`

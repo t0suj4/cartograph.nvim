@@ -11040,7 +11040,17 @@ local MATCH_OPTS = { match_limit = 65536 }
             local imp
             if spec.super_name then
                 parent, t, imp = spec.super_name(parentn, src, child)
-                if not parent then return end
+                if not parent then
+                    -- (a clause the class rules do not key — java's PACKAGE-qualified `hipstershop.AdServiceGrpc.
+                    -- AdServiceImplBase` — is still a fact about the child: kept apart as `extends_ext`, which no
+                    -- resolve pass reads, so it can never key a same-named project class, CART-2326)
+                    local w = spec.super_ext and spec.super_ext(parentn, src)
+                    if w then
+                        data.extends_ext = data.extends_ext or {}
+                        data.extends_ext[#data.extends_ext + 1] = { child = child, written = w, file = file }
+                    end
+                    return
+                end
                 t = t or parent
             end
             data.extends = data.extends or {}
@@ -11944,6 +11954,11 @@ local MATCH_OPTS = { match_limit = 65536 }
                                     end
                                 end
                                 local fs = table.concat(fv, ';')
+                                argv[#argv + 1] = { k = 'ctor', prefix = #fs > 0 and #fs <= 4096 and fs or nil }
+                            elseif spec.arg_table and spec.arg_table(a, src) then
+                                -- (the same table shape in another grammar, its own hook: js's object literal, CART-2326)
+                                local fs = table.concat(spec.arg_table(a, src), ';')
+                                args[#args + 1] = ''
                                 argv[#argv + 1] = { k = 'ctor', prefix = #fs > 0 and #fs <= 4096 and fs or nil }
                             else
                                 local cname = callable_arg(a, src)
