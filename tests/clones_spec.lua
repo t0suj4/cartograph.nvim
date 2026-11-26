@@ -82,6 +82,83 @@ test('clones: loops over different GLOBALS stay apart — the bound and the iter
     vim.fn.delete(root, 'rf')
 end)
 
+-- (CART-1973: python declared no binders, and its IR has no loop node — the header is flattened into rows — so a
+-- python loop variable stayed a literal name in the key. The binder comes from the tree, by grammar field: `left`)
+local function pyfn(name, params, body) return ('def %s(%s):\n%s\n'):format(name, params, body) end
+test('clones: python loops differing only in the LOOP VARIABLE are one group — names, patterns, comprehensions (CART-1973)', function ()
+    if not parser_available('python') then skip 'no python parser' end
+    local root = proj {
+        ['a.py'] = pyfn('total', 'items', '    acc = 0\n    for definition in items:\n        acc = acc + definition.w\n    return acc'),
+        ['b.py'] = pyfn('summed', 'rows', '    out = 0\n    for entry in rows:\n        out = out + entry.w\n    return out'),
+        ['c.py'] = pyfn('paired', 'm', '    n = 0\n    for k, (a, *rest) in m:\n        n = n + a + k\n    return n'),
+        ['d.py'] = pyfn('coupled', 'q', '    t = 0\n    for j, (b, *more) in q:\n        t = t + b + j\n    return t'),
+        ['e.py'] = pyfn('squares', 'xs', '    ys = [v * v for v in xs]\n    return ys'),
+        ['f.py'] = pyfn('cubes', 'zs', '    ws = [u * u for u in zs]\n    return ws'),
+    }
+    local groups = clones.exact(store, { min_rows = 2 })
+    local g = group_of(groups, 'total')
+    ok(g and g.summed, '`for definition in` vs `for entry in` are alpha-renamed')
+    local h = group_of(groups, 'paired')
+    ok(h and h.coupled, 'a nested pattern target (`k, (a, *rest)`) binds every name in it')
+    local c = group_of(groups, 'squares')
+    ok(c and c.cubes, 'a comprehension\'s `for v in` binds v')
+    vim.fn.delete(root, 'rf')
+end)
+
+-- ★ AND ONLY THE LEFT FIELD BINDS: the iterated name and an attribute target's object are reads
+test('clones: python loops over different GLOBALS stay apart — the iterated name is not a binder (CART-1973)', function ()
+    if not parser_available('python') then skip 'no python parser' end
+    local root = proj {
+        ['a.py'] = pyfn('fa', '', '    acc = 0\n    for x in CONFIG_A:\n        acc = acc + x\n    return acc'),
+        ['b.py'] = pyfn('fb', '', '    acc = 0\n    for x in CONFIG_B:\n        acc = acc + x\n    return acc'),
+        ['c.py'] = pyfn('fc', '', '    acc = 0\n    for k, v in TABLE_C:\n        acc = acc + v\n    return acc'),
+        ['d.py'] = pyfn('fd', '', '    acc = 0\n    for k, v in TABLE_D:\n        acc = acc + v\n    return acc'),
+        ['e.py'] = pyfn('fe', '', '    for k, OBJ_E.last in ROWS:\n        OBJ_E.n = k\n    return OBJ_E'),
+        ['f.py'] = pyfn('ff', '', '    for k, OBJ_F.last in ROWS:\n        OBJ_F.n = k\n    return OBJ_F'),
+        ['g.py'] = pyfn('fg', '', '    return [x for x in ITEMS_G]'),
+        ['h.py'] = pyfn('fh', '', '    return [x for x in ITEMS_H]'),
+    }
+    local groups = clones.exact(store, { min_rows = 1 })
+    local ga = group_of(groups, 'fa')
+    ok(not (ga and ga.fb), 'for x in CONFIG_A vs CONFIG_B: different globals, not a clone')
+    local gc = group_of(groups, 'fc')
+    ok(not (gc and gc.fd), 'a pattern target: TABLE_C vs TABLE_D stay apart')
+    local ge = group_of(groups, 'fe')
+    ok(not (ge and ge.ff), 'an attribute target binds nothing: OBJ_E vs OBJ_F stay apart')
+    local gg = group_of(groups, 'fg')
+    ok(not (gg and gg.fh), 'a comprehension over ITEMS_G vs ITEMS_H stays apart')
+    vim.fn.delete(root, 'rf')
+end)
+
+-- (a NESTED function's loop variable binds nothing in the outer rows: they are not its rows. Without the stop, GA / GB
+-- — globals the outer reads — read as locals because an inner `for GA in …` shares the spelling, and the outers merge)
+test('clones: a nested function\'s loop variable is not the outer function\'s binder (CART-1973)', function ()
+    if not parser_available('python') then skip 'no python parser' end
+    local body = '    def inner(r):\n        for %s in r:\n            print(%s)\n    inner(ROWS)\n    return %s + 1'
+    local root = proj { ['a.py'] = pyfn('fa', '', body:format('GA', 'GA', 'GA')), ['b.py'] = pyfn('fb', '', body:format('GB', 'GB', 'GB')),
+        ['c.py'] = pyfn('fc', '', body:format('GB', 'GB', 'GB')) }
+    local groups = clones.exact(store, { min_rows = 2 })
+    local g = group_of(groups, 'fb')
+    ok(g and g.fc, 'the same global: one group (the group is real)')
+    ok(not (g and g.fa), 'GA vs GB: different globals read by the outer, not a clone')
+    vim.fn.delete(root, 'rf')
+end)
+
+-- (the tree-side pass takes FIELD-declared binders only: js's `for_in_statement` declares none, and on the tree its
+-- iterated bare name is a direct identifier child exactly like the binder — reading it there would merge these)
+test('clones: js loops over different GLOBALS stay apart — the tree pass reads field-declared binders only (CART-1973)', function ()
+    if not parser_available('javascript') then skip 'no javascript parser' end
+    local body = 'function %s() {\n  let acc = 0\n  for (const x of %s) {\n    acc = acc + x\n  }\n  return acc\n}\n'
+    local root = proj { ['a.js'] = body:format('ja', 'CONFIG_A'), ['b.js'] = body:format('jb', 'CONFIG_B'),
+        ['c.js'] = body:format('jc', 'CONFIG_A'):gsub('x', 'y') }
+    local groups = clones.exact(store, { min_rows = 2 })
+    local g = group_of(groups, 'ja')
+    ok(g and g.jc, 'the same global, the binder renamed: one group (the group is real)')
+    ok(not (g and g.jb), 'CONFIG_A vs CONFIG_B: different globals, not a clone')
+    vim.fn.delete(root, 'rf')
+end)
+
+
 test('clones: a different CALLEE is not a clone (callees kept verbatim)', function ()
     -- up/up2 are a genuine clone (so the group is non-vacuous); dn differs only by callee
     local root = proj {
@@ -284,6 +361,18 @@ test('clones: a loop binder rebinding a parameter leaves params, stays a local (
         ['pb1.lua'] = fn('first', 'src', body_a),
         ['pb2.lua'] = fn('second', 'src', body_b),
     }
+    local p = near_pair(clones.near(store, { max_dist = 4, min_rows = 3, min_shared = 1 }), 'first', 'second')
+    ok(p, 'first and second are a near-clone')
+    ok(p and p.a.locals['src'], 'the rebinding binder is a local')
+    ok(p and not (p.a.params or {})['src'], 'and no longer a call-site-safe parameter')
+    vim.fn.delete(root, 'rf')
+end)
+
+-- (a python loop binder rebinding a parameter leaves the call-site-safe set, as lua's does — CART-0705's rule)
+test('clones: a python loop binder rebinding a parameter leaves params, stays a local (CART-1973)', function ()
+    if not parser_available('python') then skip 'no python parser' end
+    local body = '    out = load(src)\n    for src in out:\n        out.append(%s(src))\n    n = count(out)\n    persist(out)\n    return n'
+    local root = proj { ['pb1.py'] = pyfn('first', 'src', body:format('tag')), ['pb2.py'] = pyfn('second', 'src', body:format('mark')) }
     local p = near_pair(clones.near(store, { max_dist = 4, min_rows = 3, min_shared = 1 }), 'first', 'second')
     ok(p, 'first and second are a near-clone')
     ok(p and p.a.locals['src'], 'the rebinding binder is a local')

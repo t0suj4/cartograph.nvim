@@ -29,6 +29,7 @@ local shortlist = require 'cartograph.shortlist'
 local M = {}
 
 local with_binders -- (defined with binder_rule below; fn_rows widens its locals with it, CART-0705)
+local field_bound -- (likewise; the tree-side half for field-declared binders, CART-1973)
 
 -- a function body's ROWS: (nrows, lines, nparams, exprs, locals, params) or nil when it has none. exprs/locals feed
 -- the variant key, the near tier's relative keys and the anti-unifier.
@@ -79,6 +80,11 @@ local function fn_rows(eo)
     if wb ~= locals then
         for n in pairs(wb) do locals[n] = true; params[n] = nil end
     end
+    -- ★ AND THE BINDERS ONLY THE TREE CAN SEE (CART-1973): a FIELD-declared binder names its bound child by grammar
+    -- field, which the IR drops — and python's IR has no loop node at all (the header is flattened into rows), so the
+    -- walk above finds nothing there. These come from the tree, the field honoured, and from field-declared binders
+    -- ONLY: an unfielded one (js `for (const g of xs)`) would also bind the iterated bare name on the tree.
+    for n in pairs(field_bound(eo)) do locals[n] = true; params[n] = nil end
     return #stmts, lines, #(eo.fl.params or {}), exprs, locals, params
 end
 
@@ -1204,6 +1210,29 @@ local function binder_rule(lang)
     end
     binder_rule_cache[lang] = rule
     return rule or nil
+end
+
+--- The names a FIELD-declared binder binds in `eo`'s tree (CART-1973) — the binders `with_binders` cannot honour, its
+--- IR having no field names. Empty when the language declares none or `eo` carries no tree.
+local field_binders_cache = {}
+function field_bound(eo) -- (the local declared above fn_rows)
+    local lang = eo and eo.lang
+    local tree = eo and (eo.fn or eo.root)
+    if not (lang and tree and eo.src) then return {} end
+    local fb = field_binders_cache[lang]
+    if fb == nil then
+        fb = false
+        local ok, ts = pcall(require, 'cartograph.providers.treesitter')
+        local sp = ok and ts.spec and ts.spec[lang]
+        for _, b in ipairs(sp and sp.binders or {}) do
+            if b.field and not b.defs then fb = fb or { stop = ts.flow_stop(lang) }; fb[#fb + 1] = b end
+        end
+        field_binders_cache[lang] = fb
+    end
+    if not fb then return {} end
+    -- (not into a nested function: its rows are not these — flow's own stop set. MEASURED on lua/: without it
+    -- algebra.lua's M.ho_fn_term took `n` from its inner closure's `for n = …`)
+    return expr.bound_names(tree, eo.src, fb, fb.stop)
 end
 
 --- `locals` widened with the loop variables bound anywhere in `exprs` (the pair-side's

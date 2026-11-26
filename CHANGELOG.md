@@ -2,6 +2,19 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-26 — python loop variables are binders (CART-1973)
+
+- Python declared no `binders`, so a `for` target or a comprehension's `for … in` target was neither a local in the
+  clone key nor a bound name for externals / holes. Two python loops differing only in the loop variable split.
+- `spec.python.binders` declares `for_statement` and `for_in_clause`, binding their `left` field only, through the
+  pattern containers (`pattern_list`, `tuple_pattern`, `list_pattern`, `list_splat_pattern`). The iterated value and
+  an attribute or subscript target stay reads.
+- The clone key reads field-declared binders from the tree (python's IR has no loop node). It does not descend into a
+  nested function, whose rows are not the outer's.
+- A binder's `child` may now be a list of container types.
+- django-oscar: near pairs 16 -> 25, all among the five `generate_csv` report formatters (`for record in products` vs
+  `for order in orders`); exact groups unchanged. lua/: per-function clone signatures unchanged.
+
 ## 2026-11-26 — python import edges (CART-2327)
 
 - Python had a `resolve_import` but no import query, so no python file had an `import` edge, and a module-qualified call

@@ -2902,29 +2902,38 @@ local BINDNAME = { identifier = true, name = true, variable_name = true }
 --- too. That can only make a genuinely external name look LOCAL, which
 --- under-reports rather than over-claims. A chain or call on the right — the common
 --- case, and the one that matters (`pairs(global.saved)`) — is untouched.
-function M.bound_names(fn, src, binders)
+--- `stop` (optional): node types whose subtree is not entered below the root — a NESTED function, whose rows are not
+--- the outer function's, so its loop variable cannot be the binding of any name those rows read (CART-1973).
+function M.bound_names(fn, src, binders, stop)
     local out = {}
     if not (fn and binders and #binders > 0) then return out end
     local by_node = {}
     for _, b in ipairs(binders) do by_node[b.node] = b end
-    local function collect_names(n)
+    -- `through`: a LIST-declared `child` is the set of pattern containers to descend, and only those — python's
+    -- `for k, (a, *rest) in xs` nests a tuple_pattern and a list_splat_pattern in a pattern_list, while an attribute
+    -- target (`for self.k in xs`) binds no local and its `self` must stay a read (CART-1973). A STRING `child` keeps
+    -- the old rule: every name anywhere inside the container.
+    local function collect_names(n, through)
         if BINDNAME[n:type()] then out[txt(n, src)] = true end
         for _, c in tsutil.inamed, n, -1 do
-            collect_names(c)
+            if not through or BINDNAME[c:type()] or through[c:type()] then collect_names(c, through) end
         end
     end
     local function walk(n)
         local b = by_node[n:type()]
         if b then
+            local through = type(b.child) == 'table' and {} or nil
+            for _, t in ipairs(through and b.child or {}) do through[t] = true end
             for c, field in n:iter_children() do
                 if c:named() and field ~= 'body' and (not b.field or field == b.field) then
                     if BINDNAME[c:type()] then out[txt(c, src)] = true
+                    elseif through and through[c:type()] then collect_names(c, through)
                     elseif b.child and c:type() == b.child then collect_names(c) end
                 end
             end
         end
         for _, c in tsutil.inamed, n, -1 do
-            walk(c)
+            if not (stop and stop[c:type()]) then walk(c) end
         end
     end
     walk(fn)

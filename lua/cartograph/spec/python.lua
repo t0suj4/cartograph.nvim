@@ -139,6 +139,7 @@ local PY_GUARDS = {
 -- inside a function stays free (the require exemption, CART-1594: the join gets that one right).
 local PY_OWN_SCOPE = { function_definition = true, class_definition = true, lambda = true,
     list_comprehension = true, set_comprehension = true, dictionary_comprehension = true, generator_expression = true }
+local PY_TARGET_PATTERNS = { 'pattern_list', 'tuple_pattern', 'list_pattern', 'list_splat_pattern' } -- (binders, CART-1973)
 local function py_target_names(t, src, out)
     if not t then return end
     local ty = t:type()
@@ -339,6 +340,14 @@ return {
     end,
     -- the call-argument gate's local binders (fn.locals): the same scope — df tracks only a plain `x = …` (CART-1597)
     fn_locals = py_fn_scope,
+    -- BINDER NODES (see spec/lua.lua): a `for` and a comprehension's `for … in` bind their LEFT field only — `right` is
+    -- the iterated value, a read, and calling it bound is the one error the clone key must never make (two loops over
+    -- different globals would merge). The left is a name or a pattern; `child` lists the pattern containers descended
+    -- (py_target_names' set: an attribute / subscript target binds nothing) (CART-1973).
+    binders = {
+        { node = 'for_statement', field = 'left', child = PY_TARGET_PATTERNS },
+        { node = 'for_in_clause', field = 'left', child = PY_TARGET_PATTERNS },
+    },
     guards = PY_GUARDS,
     -- INDEX POSITIONS (CART-0533): parent node type -> the child holding the
     -- OBJECT of a BRACKET-style access. Separate from `member_positions` because

@@ -406,6 +406,9 @@ M.SLOTS = {
     -- node types that BIND names (loop variables). df records them as `use` and
     -- never as `def`, so without this a loop-bound receiver reads as a free name —
     -- which put a local into externals' "real porting work" group until declared.
+    -- Entry: { node, field?, child?, defs? }. `child` is a container type, or a LIST of pattern-container types
+    -- descended and only those (python's for target, CART-1973). A `field` entry is ALSO read from the tree by the
+    -- clone key (clones.field_bound), the IR having no field names.
     binders = 'ANALYSIS',
     -- ARITHMETIC NAMES (CART-0668): { leaf = <bare-word node type>, within = { [container type] = { [field] = true } } }
     -- — a bare leaf under the container, arrived through one of those fields and spelled like an identifier, is a
