@@ -26,10 +26,10 @@ local function ids(a) return vim.tbl_map(function (r) return r.id end, a.result 
 
 local JS = 'function helper(x) { return x }\ndescribe(\'about\', () => {\n  it(\'counts\', function () {\n    expect(helper(1)).toBe(1)\n  })\n})\n'
     .. 'function run(xs) {\n  xs.forEach((x) => helper(x))\n}\nmodule.exports = { run }\n'
-    -- (a module-level call whose callback starts on a LATER line is module code: its region holds the callback)
-    .. 'setup(\n  () => helper(2)\n)\n'
+    -- (a module-level call whose callback is NOT its last argument is module code, CART-2304 (b): its region holds it)
+    .. 'setTimeout(\n  () => helper(2), 5\n)\n'
 
-local WANT = { 'a.test.js::describe#cb@1 -> a.test.js::it#cb@2', 'a.test.js::region@9 -> a.test.js::setup#cb@11',
+local WANT = { 'a.test.js::describe#cb@1 -> a.test.js::it#cb@2', 'a.test.js::region@9 -> a.test.js::setTimeout#cb@11',
     'a.test.js::run@6 -> a.test.js::forEach#cb@7' }
 test('anonencl: js — a function reaches the callback it defines (cone, callees); a nested callback is its parent\'s; a top-level one stays a root (CART-2319)', function ()
     if not parser_available('javascript') then skip 'no javascript parser' end

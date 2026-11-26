@@ -2,6 +2,21 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-26 — a module-level call is a definition by its shape, not its line breaks (CART-2304)
+
+- The user's decision (b). A top-level statement whose outermost expression is a call is a definition exactly when its
+  only function argument is its last argument; a ruby block counts as the last. This holds however the call is
+  formatted.
+- Any other call is module code with a region: a callback that is not last (`setTimeout(function…, 500)`), two
+  callbacks, or no direct callback (`on("keyup", Delay(function…))`, `new MutationObserver(function…).observe(…)`).
+- Before, the statement was a definition if a callback merely started on its first line, so `define(function…)` and
+  the same call with its callback on the next line disagreed. A statement that is not a call keeps the structural rule.
+- Pins:
+  - jquery: nodes 880 → 792 and refs 1,101 → 1,013. These are 88 AMD `define([deps…], function…)` statements whose
+    region and region → callback edge go.
+  - grocy: nodes 2,436 → 2,433 and refs 3,261 → 3,340. Region runs re-split; no target lost its last edge.
+  - Every other pinned corpus is unchanged. Cache VERSION 411.
+
 ## 2026-11-26 — java and node gRPC servers link on a convention rung (CART-2326)
 
 - The user's decision (a): where no literal key is in the tree, a gRPC server links by its generator's convention,

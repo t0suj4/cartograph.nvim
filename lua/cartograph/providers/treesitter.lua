@@ -9568,6 +9568,31 @@ end
 --- and identical region sets make the rule deterministic per call, so a worker's
 --- share plus relink's share is exactly the inline set.
 --- Ranges are read through `atr`: a TABLE at extract, a packed NUMBER after ingest.
+--- CART-2304 (b): stmt's outermost expression, if it is a CALL -> true (a definition: exactly one function argument, and
+--- it is the last — a ruby block counts as the last argument), false (module code), nil (no call: the caller's own rule).
+--- A FUNCTION ARGUMENT is one the extractor minted as a definition: its span is a fnDefSpans entry.
+function M._call_def_shape(stmt, fnDefSpans)
+    local e = stmt
+    if e:type():match('statement$') and e:named_child_count() == 1 then e = e:named_child(0) end
+    local args = e:field('arguments')[1]
+    if not args then return nil end
+    local list = {}
+    for _, a in tsutil.inamed, args, -1 do if not tsutil.is_comment(a) then list[#list + 1] = a end end
+    local blk = e:field('block')[1]
+    if blk then list[#list + 1] = blk end
+    local function minted(a)
+        local sl, sc = a:start()
+        local el, ec = a:end_()
+        for _, d in ipairs(fnDefSpans[sl] or {}) do
+            if d.start.char == sc and d['end'].line == el and d['end'].char == ec then return true end
+        end
+        return false
+    end
+    local fnat, nfn = nil, 0
+    for i, a in ipairs(list) do if minted(a) then nfn = nfn + 1; fnat = i end end
+    return nfn == 1 and fnat == #list
+end
+
 local function region_index(nodes)
     local byfile = {}
     for _, nd in pairs(nodes) do
@@ -11221,6 +11246,13 @@ local MATCH_OPTS = { match_limit = 65536 }
             -- f(){}` on one line counted `go();` as a def. Structural only: what a module-level call with a callback
             -- argument IS (a def, or code) is left as HEAD has it — a decision, not this fix
             local function is_def_stmt(p, stmt)
+                -- ★ A MODULE-LEVEL CALL IS A DEFINITION BY ITS SHAPE, NOT ITS LINE BREAKS (CART-2304, the user's decision
+                -- (b), 2026-11-26): when the statement's outermost expression is a CALL, it is a definition exactly when its
+                -- ONLY function argument is its LAST one (`define(function () … )`, `describe('x', () => …)`, a ruby
+                -- `describe X do … end`), wherever the callback starts. Any other call is module code with a region
+                -- (`new MutationObserver(function (m) {…}).observe(…)`, a call with no callback, two callbacks).
+                local shape = M._call_def_shape(stmt, fnDefSpans)
+                if shape ~= nil then return shape end
                 for _, d in ipairs(fnDefSpans[p.start.line] or {}) do
                     if not d.nested and d.start.char >= p.start.char
                         and (d['end'].line < p['end'].line
