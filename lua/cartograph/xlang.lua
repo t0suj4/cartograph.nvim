@@ -921,8 +921,72 @@ function M.link(data, bindings, opts)
         end
         end
     end
+    stats.served = M.grpc_serve(data, addref)
     stats.owned = require('cartograph.providers.treesitter').own_module_calls_of(data, newly_module, opts and opts.touched)
     return stats
+end
+
+--- ★★★ THE SERVER SIDE OF THE gRPC CONTRACT: rpc -> the method that ANSWERS it (CART-0833). The client side joins on
+--- the wire path its stub passes as a literal; the server side had nothing — `contract -> source` was ZERO on
+--- microservices-demo. A NAME match (`PlaceOrder` + its request type) is no key: the generated client stub and
+--- `Unimplemented*Server` carry both, a client helper `shipOrder` case-folds onto ShipOrder, and the health `Check`
+--- methods are not what the mains register. The REGISTRATION is the key, and every hop is a fact the graph holds:
+---   a DESCRIPTOR  a var whose literal (`data`, CART-0826) has `ServiceName` and `Methods[] { MethodName, Handler }` —
+---                 grpc-go's `<Svc>_ServiceDesc`; "/" .. ServiceName .. "/" .. MethodName is the wire path, literal
+---   its REGISTER  the function that USES the descriptor — the generated `Register<Svc>Server`
+---   a CALL of it  resolved by its import path to the module's own copy (CART-2321), its LAST argument the server
+---                 value, typed by its binder (`svc := new(checkoutService)` -> `ty`, CART-2322)
+---   the METHOD    `<ty>.<MethodName>` in the calling package's directory — go's method set, by its name
+--- Every rpc node with that wire path (the contract is vendored: one per copy, as the client side fans out) gets a
+--- `ref` to the method, on the client side's rung (`xlang`). An untyped server value, or no such method, links nothing.
+function M.grpc_serve(data, addref)
+    local wires = {}
+    for _, n in ipairs(data.nodes or {}) do
+        if n.pb == 'rpc' and n.wire then wires[n.wire] = wires[n.wire] or {}; table.insert(wires[n.wire], n.id) end
+    end
+    if not next(wires) then return 0 end
+    local desc = {} -- var id -> { wire -> method name }
+    for _, n in ipairs(data.nodes) do
+        local d = n.kind == 'var' and type(n.data) == 'table' and n.data
+        if d and type(d.ServiceName) == 'string' and type(d.Methods) == 'table' then
+            local ms = {}
+            for _, m in ipairs(d.Methods) do
+                if type(m) == 'table' and type(m.MethodName) == 'string' and type(m.Handler) == 'table' and m.Handler.ref then
+                    ms['/' .. d.ServiceName .. '/' .. m.MethodName] = m.MethodName
+                end
+            end
+            if next(ms) then desc[n.id] = ms end
+        end
+    end
+    if not next(desc) then return 0 end
+    local reg = {} -- register fn id -> its descriptor's { wire -> method }
+    for _, e in ipairs(data.edges) do
+        -- (a function that READS the descriptor — `use` with the read bit, rw 1 / 3; one that only writes it registers nothing)
+        if e.kind == 'use' and desc[e.to] and (e.rw or 1) % 2 == 1 then reg[e.from] = desc[e.to] end
+    end
+    local methods = {} -- dir \31 name -> method id
+    for _, n in ipairs(data.nodes) do
+        if n.kind == 'method' and n.file and n.name then
+            local dir = n.file:match('^(.*)/[^/]*$') or ''
+            methods[dir .. '\31' .. n.name] = n.id
+        end
+    end
+    local cv, links = require('cartograph.callview').of(data), 0
+    for i = 1, cv.n do
+        local ms = reg[cv.get(i, 'to') or '']
+        local na = ms and cv.argn(i) or 0
+        local ty = na > 0 and cv.aget(i, na, 'ty')
+        if ty then
+            local dir = (cv.get(i, 'file') or ''):match('^(.*)/[^/]*$') or ''
+            for wire, mname in pairs(ms) do
+                local impl = methods[dir .. '\31' .. ty .. '.' .. mname]
+                if impl then
+                    for _, rpc in ipairs(wires[wire] or {}) do addref(rpc, impl, nil, false); links = links + 1 end
+                end
+            end
+        end
+    end
+    return links
 end
 
 return M

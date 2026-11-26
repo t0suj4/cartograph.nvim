@@ -2,6 +2,21 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-26 — a gRPC rpc links to the Go method that serves it (CART-0833)
+
+- Nothing linked an rpc to its implementation: on microservices-demo, contract → source was 0 edges.
+- An rpc node now gets an `xlang` ref to the Go method that serves it, found through the registration rather than by
+  name:
+  - grpc-go's `<Svc>_ServiceDesc` literal gives the exact wire path;
+  - the generated `Register<Svc>Server` reads it;
+  - each call of that function names its server value, typed by its binder;
+  - the link goes to `<type>.<Method>` in the caller's package.
+- On microservices-demo: 24 edges, the 6 Go business methods (`checkoutService.PlaceOrder`,
+  `productCatalog.ListProducts` / `GetProduct` / `SearchProducts`, `server.GetQuote` / `ShipOrder`), each from the
+  rpc's 4 vendored copies. No generated stub, no `Unimplemented*Server`, no helper and no unregistered `Check`.
+- `tools/grpcjoin.lua` gains a `served by` column. Java, Python and Node registrations are not read yet. Cache VERSION
+  404.
+
 ## 2026-11-26 — go literal values enter the graph (CART-0826)
 
 - A Go string const now folds into the calls that pass it: `Invoke(ctx, CartService_AddItem_FullMethodName, …)` carries

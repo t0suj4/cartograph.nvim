@@ -70,7 +70,7 @@ local wires, order = {}, {}
 for _, n in ipairs(data.nodes) do
     if n.pb == 'rpc' then
         local w = wires[n.wire]
-        if not w then w = { decl = 0, files = {}, nfiles = 0, langs = {} }
+        if not w then w = { decl = 0, files = {}, nfiles = 0, langs = {}, served = {} }
             wires[n.wire] = w; order[#order + 1] = n.wire end
         w.decl = w.decl + 1
     end
@@ -89,6 +89,12 @@ local function lang_of(file)
 end
 
 for _, e in ipairs(data.edges) do
+    -- (the SERVER side, CART-0833: an xlang ref FROM an rpc to the method that answers it)
+    local fr = byid[e.from]
+    if e.xlang and fr and fr.pb == 'rpc' and wires[fr.wire] then
+        local tn = byid[e.to]
+        wires[fr.wire].served[(tn and tn.name) or e.to] = true
+    end
     local t = byid[e.to]
     if e.xlang and t and t.pb == 'rpc' then
         local w = wires[t.wire]
@@ -103,7 +109,7 @@ for _, e in ipairs(data.edges) do
 end
 
 print('')
-print('  wire path                                      declared  bound by')
+print('  wire path                                      declared  bound by  ·  served by')
 local bound, unbound = 0, {}
 for _, wp in ipairs(order) do
     local w = wires[wp]
@@ -111,8 +117,11 @@ for _, wp in ipairs(order) do
     local ls = {}
     for l, n in pairs(w.langs) do ls[#ls + 1] = ('%s x%d'):format(l, n) end
     table.sort(ls)
-    print(('  %-46s %8d  %s'):format(wp:sub(1, 46), w.decl,
-        w.nfiles > 0 and table.concat(ls, ' · ') or '— nothing names it'))
+    local sv = vim.tbl_keys(w.served)
+    table.sort(sv)
+    print(('  %-46s %8d  %s  ·  %s'):format(wp:sub(1, 46), w.decl,
+        w.nfiles > 0 and table.concat(ls, ' · ') or '— nothing names it',
+        #sv > 0 and table.concat(sv, ', ') or '—'))
 end
 print(('  %d of %d wire path(s) bound'):format(bound, #order))
 
