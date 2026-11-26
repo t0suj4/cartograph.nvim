@@ -958,20 +958,65 @@ function M.grpc_serve(data, addref)
             if next(ms) then desc[n.id] = ms end
         end
     end
-    if not next(desc) then return 0 end
     local reg = {} -- register fn id -> its descriptor's { wire -> method }
     for _, e in ipairs(data.edges) do
         -- (a function that READS the descriptor — `use` with the read bit, rw 1 / 3; one that only writes it registers nothing)
         if e.kind == 'use' and desc[e.to] and (e.rw or 1) % 2 == 1 then reg[e.from] = desc[e.to] end
     end
-    local methods = {} -- dir \31 name -> method id
+    local methods, infile = {}, {} -- dir \31 name -> method id; file \31 name -> method id
     for _, n in ipairs(data.nodes) do
         if n.kind == 'method' and n.file and n.name then
             local dir = n.file:match('^(.*)/[^/]*$') or ''
             methods[dir .. '\31' .. n.name] = n.id
+            infile[n.file .. '\31' .. n.name] = n.id
         end
     end
     local cv, links = require('cartograph.callview').of(data), 0
+    -- ★ THE PYTHON SERVER SIDE (CART-2323): grpc-python's generated `add_<Svc>Servicer_to_server(servicer, server)`
+    -- holds the wire key itself — the service name a LITERAL (`method_handlers_generic_handler('pkg.Svc', …)`) and each
+    -- method a FIELD of the servicer parameter (`unary_unary_rpc_method_handler(servicer.<M>, …)`, CART-2324). An
+    -- ADDER is a function with a call passing a declared service name and calls passing `<param>.<M>` such that
+    -- "/" .. service .. "/" .. M is a declared wire path. A resolved call of it passes, at that parameter's position, a
+    -- value typed by its binder (CART-2325: a class of the caller's own module), and the rpc gets an xlang ref to
+    -- `<Class>.<M>` in the caller's file. The method must be the class's OWN: an inherited one is not looked up.
+    local services = {}
+    for w in pairs(wires) do local sv = w:match('^/(.+)/[^/]+$'); if sv then services[sv] = true end end
+    local byid = {}
+    for _, n in ipairs(data.nodes) do byid[n.id] = n end
+    local adders = {} -- fn id -> { svc = name, ms = { method -> param index } }
+    for i = 1, cv.n do
+        local fn = cv.get(i, 'fn')
+        local f = fn and byid[fn]
+        if f and type(f.params) == 'table' then
+            local pidx = {}
+            for k, pn in ipairs(f.params) do pidx[pn] = k end
+            for j = 1, cv.argn(i) do
+                local k, v = cv.aget(i, j, 'k'), cv.aget(i, j, 'v')
+                if k == 'lit' and type(v) == 'string' and services[v] then
+                    adders[fn] = adders[fn] or { ms = {} }; adders[fn].svc = v
+                elseif k == 'field' then
+                    local root, m = tostring(cv.aget(i, j, 'name') or ''):match('^([%w_]+)%.([%w_]+)$')
+                    if root and pidx[root] then -- (a field of a PARAMETER: the servicer the caller passes)
+                        adders[fn] = adders[fn] or { ms = {} }; adders[fn].ms[m] = pidx[root]
+                    end
+                end
+            end
+        end
+    end
+    for i = 1, cv.n do
+        local a = adders[cv.get(i, 'to') or '']
+        if a and a.svc then
+            local file = cv.get(i, 'file') or ''
+            for m, pi in pairs(a.ms) do
+                local wire = '/' .. a.svc .. '/' .. m
+                local ty = wires[wire] and pi <= cv.argn(i) and cv.aget(i, pi, 'ty')
+                local impl = ty and infile[file .. '\31' .. ty .. '.' .. m]
+                if impl then
+                    for _, rpc in ipairs(wires[wire]) do addref(rpc, impl, nil, false); links = links + 1 end
+                end
+            end
+        end
+    end
     for i = 1, cv.n do
         local ms = reg[cv.get(i, 'to') or '']
         local na = ms and cv.argn(i) or 0

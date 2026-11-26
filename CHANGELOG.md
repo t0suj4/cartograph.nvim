@@ -2,6 +2,17 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-26 — the python gRPC server side (CART-2323)
+
+- grpc-python's generated `add_<Svc>Servicer_to_server(servicer, server)` is read as an adder:
+  - the service name is a literal argument;
+  - each method is a `servicer.<M>` field argument (CART-2324);
+  - the servicer is the parameter in that position.
+- A resolved registration call whose servicer is typed by its binder (CART-2325) links each rpc to `<Class>.<M>` in the
+  calling file, on the `xlang` rung. A client stub method of the same name and an untyped servicer link nothing.
+- On microservices-demo the registration calls still refuse among vendored copies, because python has no import edges
+  (CART-2327). The join links them once those exist. Cache VERSION 409.
+
 ## 2026-11-26 — a function reaches the callbacks it defines (CART-2319)
 
 - A ruby block inside a method is now minted too. CART-0008 held it back only because the method would have lost its
