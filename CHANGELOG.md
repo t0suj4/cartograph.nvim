@@ -2,6 +2,18 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-26 — the clone index builds under a tighter GC pace (CART-2330)
+
+- On our own lua/, `tools/clones.lua --near` and MCP `clones_find` were OOM-killed under a 3 GB cgroup, and exact
+  peaked at 2.99 GB. The live data is about a third of that peak; the rest was garbage that LuaJIT's default pace (the
+  heap may double before a cycle) let pile up while one expr.of per function was indexed.
+- The heavy clone entry points (`exact`, `near`, `near_of`, `blocks`, `subterms`, `row_drift`, `coverage`,
+  `index_blindspot`) now run at GC pause 100 / stepmul 400. The caller's settings are restored on return and on error.
+- lua/: exact 2.99 -> 1.56 GB (86 -> 122 s, output identical), near killed -> 2.10 GB (175 s, 179 pairs), MCP
+  `clones_find` killed -> 2.24 GB.
+- The index was NOT trimmed, because near reads what it keeps: the row terms (~360 MB) for every candidate pair, and
+  the source spans (~350 MB) for holes. What it does not read is ~7 MB.
+
 ## 2026-11-26 — lua's one-variable generic for is a clone-key binder (CART-2328), and the near index escalates to runs of rows (CART-2329)
 
 - The IR collapses a one-element `variable_list`, so `for k in pairs(t)` reached the clone key as a bare name, and its

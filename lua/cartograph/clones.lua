@@ -6003,4 +6003,30 @@ function M.ladder(ops)
     return require('cartograph.schema').stamp('ladder', { ops = ops })
 end
 
+--- ★★ THE INDEX BUILDS UNDER A TIGHTER GC PACE (CART-2330). Building the per-function index churns one expr.of per
+--- function, and at LuaJIT's default pace (pause 200: the heap may DOUBLE before a cycle starts) the garbage outruns
+--- the collector. MEASURED on our own lua/ (10,415 records), 3 GB cgroup:
+---   live: store 180 MB, index 610 MB (exprs; their source spans alone ~350 MB), exact +60-90 MB, near +480 MB
+---     (its per-row terms ~360 MB).
+---   peak at the default pace: tools/clones.lua exact 2.83 GB; --near and MCP clones_find KILLED at 3.15 GB.
+---   peak at pause 100 / stepmul 400: exact 1.65 GB, near ~2.2 GB, same answers.
+--- ⚠ NOT A SMALLER INDEX: near reads everything the index keeps. align_relative reads the row terms for every
+--- candidate pair (~47k on lua/) and the hole analysis reads the spans. What it does NOT read — lines, params — is
+--- 7 MB. Dropping either big block means recomputing it per pair: a redesign, not a trim.
+--- ⚠ SCOPED, AND RESTORED ON EVERY EXIT (an error too): the MCP server is a long-lived process with its own pace.
+--- A nested call keeps the outer caller's saved values, so the outermost entry restores what it found.
+local HEAVY = { 'coverage', 'exact', 'near', 'near_of', 'index_blindspot', 'subterms', 'blocks', 'row_drift' }
+local function paced(fn)
+    return function (...)
+        local pause = collectgarbage('setpause', 100)
+        local stepmul = collectgarbage('setstepmul', 400)
+        local r = { pcall(fn, ...) }
+        collectgarbage('setpause', pause)
+        collectgarbage('setstepmul', stepmul)
+        if not r[1] then error(r[2], 0) end
+        return unpack(r, 2, table.maxn(r))
+    end
+end
+for _, k in ipairs(HEAVY) do M[k] = paced(assert(M[k], k)) end
+
 return M

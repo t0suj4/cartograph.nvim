@@ -195,6 +195,31 @@ test('clones: js loops over different GLOBALS stay apart — the tree pass reads
 end)
 
 
+-- (CART-2330: the index builds under a tighter GC pace — at LuaJIT's default the garbage of one expr.of per function
+-- outran the collector and near on our own lua/ was killed at 3 GB — SCOPED: the caller's pace comes back, error or not)
+test('clones: the index builds at GC pause 100, and the caller\'s pace is restored on return and on error (CART-2330)', function ()
+    local function pace() local p = collectgarbage('setpause', 0); collectgarbage('setpause', p); return p end
+    local function stepmul() local m = collectgarbage('setstepmul', 200); collectgarbage('setstepmul', m); return m end
+    local expr = require 'cartograph.expr'
+    local root = proj { ['a.lua'] = fn('pa', 'x', '  local y = f(x)\n  return g(y)'), ['b.lua'] = fn('pb', 'z', '  local w = f(z)\n  return g(w)') }
+    local seen, orig_of = {}, expr.of
+    expr.of = function (...) seen[#seen + 1] = pace(); return orig_of(...) end
+    local prev, prevm = collectgarbage('setpause', 173), collectgarbage('setstepmul', 333)
+    local ok_, err = pcall(function ()
+        store.generation = (store.generation or 0) + 1 -- a fresh index: build_index must run (and call expr.of) here
+        clones.near(store, {})
+        eq(173, pace(), 'restored after a normal return')
+        ok(#seen > 0 and seen[1] == 100, 'the build ran at pause 100: ' .. vim.inspect(seen[1]))
+        ok(not pcall(clones.exact, { data = false }), 'a malformed store raises')
+        eq(173, pace(), 'restored after an error')
+        eq(333, stepmul(), 'and the step multiplier with it')
+    end)
+    expr.of = orig_of
+    collectgarbage('setpause', prev); collectgarbage('setstepmul', prevm)
+    vim.fn.delete(root, 'rf')
+    assert(ok_, err)
+end)
+
 test('clones: a different CALLEE is not a clone (callees kept verbatim)', function ()
     -- up/up2 are a genuine clone (so the group is non-vacuous); dn differs only by callee
     local root = proj {
