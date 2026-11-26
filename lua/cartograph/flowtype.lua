@@ -4128,9 +4128,11 @@ local function build(store, opts)
                 if G7.REC and G7.W then G7.G0SITES[#G7.G0SITES + 1] = G7.cur() end
                 return G7.g0p()
             end
-            -- (envk, CART-1775 / D19: a call directly under `return` is a TAIL call — on LuaJIT and nvim setfenv / getfenv then
-            -- act on the CALLER (FLOW-0052): a level-2 access, so a gap, in every dialect)
-            local tailcall = G7.ENVK and n:parent() and n:parent():type() == 'expression_list' and n:parent():named_child_count() == 1
+            -- (CART-1775 / D19: a call that is a return's ONLY expression is a TAIL call — on LuaJIT and nvim setfenv / getfenv
+            -- then act on the CALLER (FLOW-0052), PUC 5.1 on the function itself. The envk dump gaps it in every dialect; the
+            -- plain solve takes the reading covering both, CART-2314. `return (f(x))` is one value, not a tail call)
+            -- (a return_statement's one child is its expression_list: the grandparent test names the parent too)
+            local tailcall = n:parent() and n:parent():named_child_count() == 1
                 and n:parent():parent() and n:parent():parent():type() == 'return_statement'
             if isbuiltin('getfenv') and G7.ENVK and not tailcall and not argn[2] then
                 local gid = fnstack[#fnstack] and fnstack[#fnstack].id or G7.CHUNK
@@ -4167,6 +4169,14 @@ local function build(store, opts)
                     if G7.ENVK and not tailcall then G7.ins({ 'storeRaw', fp, '\1env', env }) end
                     G7.SETFENVS[#G7.SETFENVS + 1] = { fn = G7.cur(), port = fp, envk = G7.ENVK and not tailcall or nil }
                     return fp
+                elseif txt(fa) == '1' and tailcall then
+                    -- (★ a TAIL-called level 1, CART-2314: LuaJIT / nvim set the CALLER — whichever function that is — and
+                    -- PUC 5.1 the function itself. The dump's `ver 51` is both, so the deeper levels' reading: env a
+                    -- prototype of _G, which covers every function, this one included. It had been applied to this
+                    -- function alone, and the caller's global reads were certified without env. The dump keeps the gap)
+                    proto(G7.GPORT, env)
+                    G7.SETFENVS[#G7.SETFENVS + 1] = { fn = G7.cur(), level = 'tail' }
+                    return new()
                 elseif txt(fa) == '1' and (pf or G7.CHUNK) then
                     G7.FENV[#G7.FENV + 1] = { id = pf and pf.id or G7.CHUNK, env = env }
                     -- (envk: level 1 is the running function's own closure — `storeRaw self ENVK t`; a chunk's self is the

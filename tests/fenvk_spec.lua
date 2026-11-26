@@ -163,6 +163,17 @@ test('fenvk: getfenv(f) / getfenv(1) read the slot; a tail-called setfenv, level
     end
 end)
 
+-- (CART-2314: the plain solve reads a tail-called setfenv(1, t) as any function's environment and records it as such —
+-- not level 1 — so a tree whose ONLY setfenv is a tail call is not re-solved through the slot: envk would gap it anyway.
+-- The plain dump keeps the gap and withholds fixed-env)
+test('fenvk: a tail-called setfenv alone asks no envk re-solve; the plain dump keeps its gap (CART-2314)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local D = dump({ ['a.lua'] = 'local function h() return setfenv(1, { z = 1 }) end\nh()\nreturn h\n' })
+    eq(nil, D.contracts.clauses['env-slot'], 'a plain dump, not the envk one')
+    ok(gaps(D).setfenv, 'the setfenv gap: ' .. vim.inspect(gaps(D)))
+    eq(nil, D.contracts.clauses['fixed-env'], 'fixed-env withheld')
+end)
+
 test('fenvk: a fixed-env tree is dumped as before — no slot name, no chunk sites, fixed-env stated (CART-1775)', function ()
     if not parser_available('lua') then skip 'no lua parser' end
     local D = dump({ ['a.lua'] = 'local g = loadstring(tostring(1))\nsetfenv(g, {})\nfunction x() return 1 end\nreturn x()\n' })

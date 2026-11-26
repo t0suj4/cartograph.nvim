@@ -2,6 +2,20 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-26 — flowtype: a tail-called setfenv(1, t) may set the caller's environment (CART-2314)
+
+- `return setfenv(1, t)` acts on the CALLER on LuaJIT and nvim, because the tail call replaced the function's frame
+  (flowpath FLOW-0052). PUC 5.1 still sets the function itself.
+- The solve had applied it to the function itself, so the caller's global reads were answered without `t`. A fixture
+  certified `A.m` alone where LuaJIT runs `B.m`.
+- The dump states `ver 51` for both runtimes, so the solve now takes the reading that covers both: `t` becomes a
+  prototype of `_G`, as for a deeper level. The dump keeps the setfenv gap and withholds fixed-env. A tree whose only
+  setfenv is a tail call is no longer re-solved through the envk slot, which would gap it anyway.
+- Not a tail call, and still level 1: a statement, `return (setfenv(1, t))`, `return setfenv(1, t), x`, and
+  `local x = setfenv(1, t)`.
+- No corpus holds a tail-called setfenv. The one tail-called getfenv (hostmodel/luajit.lua) takes an argument, a path
+  that is unchanged.
+
 ## 2026-11-26 — the clone index builds under a tighter GC pace (CART-2330)
 
 - On our own lua/, `tools/clones.lua --near` and MCP `clones_find` were OOM-killed under a 3 GB cgroup, and exact

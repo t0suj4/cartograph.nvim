@@ -751,6 +751,39 @@ test('flowtype: setfenv(1, env) at the top level is the file chunk\'s environmen
     vim.fn.delete(root, 'rf')
 end)
 
+-- (CART-2314, flowpath FLOW-0052: a TAIL-called setfenv(1, env) — `return setfenv(1, env)` — acts on the CALLER on LuaJIT
+-- and nvim, because the tail call replaced the function's frame; PUC 5.1 still sets the function itself. The dump states
+-- `ver 51` for both, so the solve takes the reading that covers both: any function's environment, env a prototype of
+-- _G. It had applied the call to the function itself, and certified the caller's `q` as nothing: A.m alone, while
+-- LuaJIT runs B.m. A call that is NOT a tail call — a statement, or parenthesised — stays level 1, the function itself)
+for _, case in ipairs({
+    { 'return setfenv(1, { q = b })', true, 'a tail call: the caller\'s q is b' },
+    { 'setfenv(1, { q = b }); return 1', false, 'a statement: s\'s own environment' },
+    { 'return (setfenv(1, { q = b }))', false, 'parenthesised: one value, not a tail call' },
+    { 'return setfenv(1, { q = b }), 1', false, 'one of two returned values: not a tail call' },
+    { 'local x = setfenv(1, { q = b }); return x', false, 'a declaration\'s value: not a tail call' },
+}) do
+test(('flowtype: %s (CART-2314)'):format(case[3]), function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local root = tree({ ['m.lua'] = CLASSES .. table.concat({
+        'local function use(p) return p:m() end',
+        'use(a)',
+        'local function s() ' .. case[1] .. ' end',
+        'local function caller() s(); return use(q) end',
+        'caller()' }, '\n') .. '\n' })
+    store.ingest(ts.extract(root))
+    local callrec = require 'cartograph.callrec'
+    local call
+    for _, c in ipairs(store.data.calls) do if callrec.full(c) == 'p:m' then call = c end end
+    local v = flowtype.solve(store, { open = false }).verdict(call)
+    local hasB = false
+    for _, t in ipairs(v and v.targets or {}) do if tostring(t):match('B%.m') then hasB = true end end
+    eq(case[2], hasB, vim.inspect(v))
+    if not case[2] then ok(v and v.kind == 'exact' and not v.partial, 'A.m alone, whole: ' .. vim.inspect(v)) end
+    vim.fn.delete(root, 'rf')
+end)
+end
+
 -- (and a fourth: a call on a MEMBER of unknown code's value runs nothing — `Obj` came back from a loaded chunk, so
 -- `Obj:Register(t)` does not reach Reg:Register, which writes t.m. At run time B.m runs. A member of EXT made EXT
 -- was measured — 427 typed / string answers went unknown — and the name join, which named Register, is no input
