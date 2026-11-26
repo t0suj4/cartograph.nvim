@@ -82,6 +82,42 @@ test('clones: loops over different GLOBALS stay apart — the bound and the iter
     vim.fn.delete(root, 'rf')
 end)
 
+-- (CART-2328: the IR collapses a ONE-variable list to its name, so `for k in pairs(t)` had no variable_list for the
+-- IR-side rule and its variable stayed a literal name; the binder is read from the tree, where the list is always there)
+test('clones: lua one-variable generic for loops differing only in the variable are one group (CART-2328)', function ()
+    local root = proj {
+        ['a.lua'] = fn('ka', 't', '  local acc = 0\n  for k in pairs(t) do acc = acc + k end\n  return acc'),
+        ['b.lua'] = fn('kb', 't', '  local acc = 0\n  for q in pairs(t) do acc = acc + q end\n  return acc'),
+        ['c.lua'] = fn('kc', 't', '  local acc = 0\n  for k in t do acc = acc + k end\n  return acc'),
+        ['d.lua'] = fn('kd', 't', '  local acc = 0\n  for z in t do acc = acc + z end\n  return acc'),
+    }
+    local groups = clones.exact(store, { min_rows = 2 })
+    local g = group_of(groups, 'ka')
+    ok(g and g.kb, '`for k in pairs(t)` vs `for q in pairs(t)`: alpha-renamed')
+    local h = group_of(groups, 'kc')
+    ok(h and h.kd, '`for k in t` vs `for z in t`: alpha-renamed')
+    vim.fn.delete(root, 'rf')
+end)
+
+test('clones: lua one-variable loops over different GLOBALS stay apart (CART-2328)', function ()
+    local root = proj {
+        ['a.lua'] = fn('ga', '', '  local acc = 0\n  for k in pairs(TABLE_A) do acc = acc + k end\n  return acc'),
+        ['b.lua'] = fn('gb', '', '  local acc = 0\n  for k in pairs(TABLE_B) do acc = acc + k end\n  return acc'),
+        ['c.lua'] = fn('gc', '', '  local acc = 0\n  for k in TABLE_C do acc = acc + k end\n  return acc'),
+        ['d.lua'] = fn('gd', '', '  local acc = 0\n  for k in TABLE_D do acc = acc + k end\n  return acc'),
+        ['e.lua'] = fn('ge', '', '  local acc = 0\n  for k in next, TABLE_E do acc = acc + k end\n  return acc'),
+        ['f.lua'] = fn('gf', '', '  local acc = 0\n  for k in next, TABLE_F do acc = acc + k end\n  return acc'),
+    }
+    local groups = clones.exact(store, { min_rows = 2 })
+    local a = group_of(groups, 'ga')
+    ok(not (a and a.gb), 'pairs(TABLE_A) vs pairs(TABLE_B): different globals, not a clone')
+    local c = group_of(groups, 'gc')
+    ok(not (c and c.gd), 'a bare iterated name: TABLE_C vs TABLE_D stay apart')
+    local e = group_of(groups, 'ge')
+    ok(not (e and e.gf), '`next, TABLE_E` vs `next, TABLE_F` stay apart')
+    vim.fn.delete(root, 'rf')
+end)
+
 -- (CART-1973: python declared no binders, and its IR has no loop node — the header is flattened into rows — so a
 -- python loop variable stayed a literal name in the key. The binder comes from the tree, by grammar field: `left`)
 local function pyfn(name, params, body) return ('def %s(%s):\n%s\n'):format(name, params, body) end

@@ -83,7 +83,8 @@ local function fn_rows(eo)
     -- ★ AND THE BINDERS ONLY THE TREE CAN SEE (CART-1973): a FIELD-declared binder names its bound child by grammar
     -- field, which the IR drops — and python's IR has no loop node at all (the header is flattened into rows), so the
     -- walk above finds nothing there. These come from the tree, the field honoured, and from field-declared binders
-    -- ONLY: an unfielded one (js `for (const g of xs)`) would also bind the iterated bare name on the tree.
+    -- and `tree = true` ones (lua's generic for, whose one-variable list the IR collapses, CART-2328) ONLY: an
+    -- unfielded one (js `for (const g of xs)`) would also bind the iterated bare name on the tree.
     for n in pairs(field_bound(eo)) do locals[n] = true; params[n] = nil end
     return #stmts, lines, #(eo.fl.params or {}), exprs, locals, params
 end
@@ -1213,7 +1214,7 @@ local function binder_rule(lang)
 end
 
 --- The names a FIELD-declared binder binds in `eo`'s tree (CART-1973) — the binders `with_binders` cannot honour, its
---- IR having no field names. Empty when the language declares none or `eo` carries no tree.
+--- IR having no field names — and a `tree` one's, whose container the IR collapses to a bare name (CART-2328). Empty when the language declares none or `eo` carries no tree.
 local field_binders_cache = {}
 function field_bound(eo) -- (the local declared above fn_rows)
     local lang = eo and eo.lang
@@ -1225,7 +1226,8 @@ function field_bound(eo) -- (the local declared above fn_rows)
         local ok, ts = pcall(require, 'cartograph.providers.treesitter')
         local sp = ok and ts.spec and ts.spec[lang]
         for _, b in ipairs(sp and sp.binders or {}) do
-            if b.field and not b.defs then fb = fb or { stop = ts.flow_stop(lang) }; fb[#fb + 1] = b end
+            -- (`tree`: a binder whose container the IR collapses when it holds one name, CART-2328)
+            if (b.field or b.tree) and not b.defs then fb = fb or { stop = ts.flow_stop(lang) }; fb[#fb + 1] = b end
         end
         field_binders_cache[lang] = fb
     end

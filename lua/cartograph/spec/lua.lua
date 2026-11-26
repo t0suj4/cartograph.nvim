@@ -1705,7 +1705,11 @@ return {
     -- `child` names a container holding the bound names; without it, the binder's
     -- own direct name children are the bindings.
     binders = {
-        { node = 'for_generic_clause', child = 'variable_list' },
+        -- `tree`: the IR COLLAPSES a one-element container to its element, so `for k in pairs(t)` reaches the IR as a
+        -- bare name with no variable_list and the IR-side rule binds nothing; the clone key reads this binder from the
+        -- tree, where the variable_list is always there (CART-2328). Only the container's names: the clause's own
+        -- direct children are the variable_list and the expression_list, so the iterated value is never one.
+        { node = 'for_generic_clause', child = 'variable_list', tree = true },
         -- `field`: only the child in that grammar field binds. `for i = a, n, step` has FOUR direct
         -- name children and binds one; collecting all four read `n` as a local (CART-1065: loopcost
         -- saw `for i = 1, n` as a constant loop, externals missed a global limit). clones.lua's

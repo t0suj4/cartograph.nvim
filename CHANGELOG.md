@@ -2,6 +2,22 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-26 — lua's one-variable generic for is a clone-key binder (CART-2328)
+
+- ⚠ THE NEAR TIER LOSES PAIRS: on lua/ near goes 131 -> 127 and is NOT a superset of before.
+  - `algebra/core.lua::setkey` lost all four of its distance-1 partners (`set_list` x2, `fnpeer.sorted`,
+    `saturate.sorted_keys`). Each still aligns at distance 1.
+  - The cause is candidate generation. The loop-row keys now merge across variable spellings, from 36-58 functions to
+    349-1126, past the rescue floor (RESCUE_CAP 64).
+  - Functions with no admitted near key: 414 -> 442 of 5912 (46 newly, 18 no longer). CART-2329 owns the fix.
+- The IR collapses a one-element `variable_list`, so `for k in pairs(t)` reached the clone key as a bare name, and its
+  variable stayed a literal name. `for k` and `for q` loops split; the two-variable form did not.
+- spec/lua.lua's `for_generic_clause` binder carries `tree = true`, and the clone key reads it from the tree, where
+  the list is always there. Only the list's names are taken, never the iterated expression.
+- Exact on lua/: 128 -> 129 groups. `termgraph.tg_sorted_names` (`for n in pairs`) joins the five-member `sorted` group,
+  and `agent.sorted_keys` + `synth.sorted` (`for x in pairs(t or {})`) form a new one. 625 of 10410 function keys
+  changed.
+
 ## 2026-11-26 — python loop variables are binders (CART-1973)
 
 - Python declared no `binders`, so a `for` target or a comprehension's `for … in` target was neither a local in the
