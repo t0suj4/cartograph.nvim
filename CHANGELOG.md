@@ -2,6 +2,16 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-26 — a def minted over the same range as another is its sibling, not nested in it (CART-2320)
+
+- One DSL call can mint several defs over its own span: `belongs_to :created_by` and `attr_accessor :url` mint the reader
+  and the writer with an identical range. The enclosing-function map took one as the other's parent, so the reader
+  counted as nested inside the writer and was invisible outside it (the CART-1562 rule). An argument naming the reader
+  stopped linking: discourse's `after_create { log_history(:created, created_by) }` had no edge to
+  `Reviewable#created_by`.
+- An identical range is now a sibling. rails: refs 7,616 → 7,618, and 20 edges gain multiplicity. ruby: 1 edge gains
+  multiplicity. rspec, libs, the quick gates and self are unchanged apart from the edit itself. Cache VERSION 400.
+
 ## 2026-11-25 — a ruby block that no method encloses is a node (CART-0008)
 
 - A top-level or class-body ruby block (`do … end` or `{ … }`) is now a function node named `<callee>#cb@<line>`

@@ -2730,12 +2730,22 @@ local function build_parent_fn(node_index)
             if fl ~= gl then return fl < gl end
             return atr.sc(fr) <= atr.ec(gr)
         end
+        -- ★ AN IDENTICAL RANGE IS A SIBLING, NOT AN ENCLOSER (CART-2320). One DSL call can mint several defs over its own
+        -- span — ruby's `belongs_to :created_by` mints the reader `created_by` and the writer `created_by=` — and the sort
+        -- puts one right after the other, so the stack made the writer the reader's PARENT: the reader read as a def
+        -- nested in another function, invisible outside it (M._nested_unseen, CART-1562), and discourse's
+        -- `after_create { log_history(:created, created_by) }` lost its only edge to Reviewable#created_by
+        local function same(a, b)
+            return atr.sl(a) == atr.sl(b) and atr.sc(a) == atr.sc(b) and atr.el(a) == atr.el(b) and atr.ec(a) == atr.ec(b)
+        end
         local stack = {}
         for _, f in ipairs(fns) do
             while #stack > 0 and not le(f.range, stack[#stack].range) do
                 stack[#stack] = nil
             end
-            if #stack > 0 then parent_fn[f.id] = stack[#stack] end
+            local p = #stack
+            while p > 0 and same(f.range, stack[p].range) do p = p - 1 end
+            if p > 0 then parent_fn[f.id] = stack[p] end
             stack[#stack + 1] = f
         end
     end
