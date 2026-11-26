@@ -2,6 +2,22 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-26 — a lint finding that rests on a pin says so (CART-1925)
+
+- A pin (`config.pins`) names the target of a call the analysis could not resolve. It may remove a hedge; a finding
+  whose only premise is the pin is the fabrication direction (CART-0610's rule).
+- Measured by pinning every unresolved call of bnw, desynced and factorio-mods (one pin per site, findings keyed by
+  rule and position): `call-cycle`, `access-point` and `swallowed-type` minted findings; every other change was a
+  removal.
+- Those three now carry `supplied = 'config.pins'`, and their message says the finding rests on a pinned call, wherever
+  it does not stand without the pin-only edges. `lint_run` rows carry `supplied`. The finding is not dropped.
+- Acceptance, the same differential on the three corpora:
+  - findings minted under the pins without the mark: 0;
+  - findings present both ways yet marked: 0;
+  - findings marked without any pin: 0.
+- A pinned graph now validates: the edge field `decl` (ladder's `declared` rung) had never been registered. `declonly`
+  marks an edge made for the pin and joined by nothing else; a key match that joins it clears the mark.
+
 ## 2026-11-26 — a parameter or local named like a function is that binding in zig, scheme, bash and haskell (CART-1929)
 
 - CART-0629 dropped a mention of a name the enclosing function binds. These four languages had no binder list, or a

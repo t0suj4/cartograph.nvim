@@ -169,6 +169,10 @@ M.EDGE_FIELDS = {
     -- runtime-confirmed (session-live overlay, self://loaded / MCP)
     tinf = true, proven = true, xlang = true, conf = true,
     conv = true, -- (CART-2326) the generator / loader CONVENTION a lower-rung (inferred) edge rests on, named
+    -- (CART-0610 / CART-1925) a person PINNED this pair (config.pins) — `decl`, read by ladder's `declared` rung, had never
+    -- been registered, so every pinned graph failed validation; `declonly`: the pin is the edge's ONLY evidence (xlang
+    -- made it for the pin and nothing else joined it), what a finding's supplied premise is judged by
+    decl = true, declonly = true,
     encl = true, -- (CART-2319) a ref from an enclosing function / region to an anonymous callable it lexically holds
     xdisc = true, -- (CART-0725) minted by a DISCOVERED registry binding: a key match that is itself a hypothesis,
                   -- so the edge stays `inferred` and never claims `xlang`

@@ -226,6 +226,28 @@ local function recv_binding(store, c)
     return name, at
 end
 
+--- ★★ A SUPPLIED FACT MAY ONLY SUBTRACT (CART-1925, CART-0610's rule). A pin (config.pins) removes a hedge by
+--- supplying a call's missing target; a finding whose only premise is that assertion is the fabrication direction.
+--- MEASURED by pinning every unresolved call site of three corpora (one pin per site, findings keyed by rule and
+--- position): bnw, desynced and factorio-mods minted call-cycle, access-point and swallowed-type findings and nothing
+--- else — every other change was a removal. Those three now SAY so: `f.supplied = 'config.pins'` and the message names
+--- the pin. A finding is not dropped — the pin may be right — it carries its premise, as a hedge does.
+--- The pin-ONLY edges (xlang's `declonly`: made for the pin, joined by nothing else) -> set of `from .. '\31' .. to`,
+--- or nil when the graph has none (the common case pays one scan)
+function M._pin_only(store)
+    local set
+    for _, e in ipairs(store.data.edges or {}) do
+        if e.declonly and e.kind == 'ref' then set = set or {}; set[e.from .. '\31' .. e.to] = true end
+    end
+    return set
+end
+M.SUPPLIED_NOTE = ' — rests on a pinned call (config.pins), a person\'s assertion'
+function M._supplied(f)
+    f.supplied = 'config.pins'
+    f.message = (f.message or '') .. M.SUPPLIED_NOTE
+    return f
+end
+
 local function swallowed_findings(store)
     local calls = store.data.calls
     if not calls or #calls == 0 then return {}, na('the graph has no calls') end
@@ -248,8 +270,10 @@ local function swallowed_findings(store)
     -- first five suggestions, that shape was two. A wrong message is calibration debt; a
     -- wrong FIX is something a user applies.
     local external_at = {}
+    local pinned_at = {} -- (lines a pinned call resolved: an `external_at` the pin removed, CART-1925)
     for _, c in ipairs(calls) do
         local k = callrec.file(c) .. ':' .. callrec.line(c)
+        if c.pin then pinned_at[k] = true end
         if callrec.to(c) and not c.inferred then
             resolved_at[k] = resolved_at[k] or {}
             table.insert(resolved_at[k], c)
@@ -265,10 +289,12 @@ local function swallowed_findings(store)
         if class then
             local rname, rline
             if callrec.method(c) then rname, rline = recv_binding(store, c) end
-            local file, line, fix, label
+            local file, line, fix, label, pin
             -- no repair when the receiver's binding line calls OUT of the corpus (above)
             if rname and rline and not external_at[callrec.file(c) .. ':' .. rline] then
                 file, line = callrec.file(c), rline
+                -- (a pin at the binding line is a premise: it made the line resolved, and may be the getter itself)
+                pin = pinned_at[callrec.file(c) .. ':' .. rline] or nil
                 for _, g in ipairs(resolved_at[callrec.file(c) .. ':' .. rline] or {}) do
                     local gn = store.node(g.to)
                     if gn and class_of(gn.name) == class then
@@ -294,6 +320,7 @@ local function swallowed_findings(store)
                       methods = {}, n = 0 }
                 sites[key] = s
             end
+            if pin then s.pin = true end
             s.methods[tn.name:match('[:%.]([%w_]+)$') or tn.name] = true
             s.n = s.n + 1
         end
@@ -312,6 +339,7 @@ local function swallowed_findings(store)
                 s.class, s.n, shown, s.label and (' — quick fix: ' .. s.label) or ''),
             fix = s.fix,
         }
+        if s.pin then M._supplied(out[#out]) end
     end
     return out
 end
@@ -498,6 +526,13 @@ end
 local function access_point_findings(store)
     local out = {}
     local band = store.topo() -- fan-in through the resident Band, not raw usedby
+    -- (callers a PIN alone supplies, per target: one pin-only edge is one caller, CART-1925)
+    local pinned_in
+    for k in pairs(M._pin_only(store) or {}) do
+        local to = k:match('\31(.*)$')
+        pinned_in = pinned_in or {}
+        pinned_in[to] = (pinned_in[to] or 0) + 1
+    end
     for _, n in ipairs(store.data.nodes) do
         if (n.kind == 'function' or n.kind == 'method') then
             local callers = band:n_callers(n.id)
@@ -511,6 +546,8 @@ local function access_point_findings(store)
                     line = atr.sl(n.range) + 1,
                     message = ("access point: '%s' — %d callers, %d statement(s); its fan-in is plumbing, not coupling")
                         :format(n.name, callers, stmts) }
+                -- (under the threshold without the pinned callers: the finding stands on them)
+                if pinned_in and callers - (pinned_in[n.id] or 0) < 15 then M._supplied(out[#out]) end
             end
         end
     end
@@ -2470,6 +2507,21 @@ M.rules = {
                 if n.kind ~= 'module' then ids[#ids + 1] = n.id; adj[n.id] = band:callees(n.id) end
             end
             local out = {}
+            -- (the cycles WITHOUT the pin-only edges: a cycle that does not survive them closes only through a pin, CART-1925)
+            local pins = M._pin_only(store)
+            local without
+            if pins then
+                local adj2 = {}
+                for id, cs in pairs(adj) do
+                    local l = {}
+                    for _, t in ipairs(cs) do if not pins[id .. '\31' .. t] then l[#l + 1] = t end end
+                    adj2[id] = l
+                end
+                without = {}
+                for ci, comp in ipairs(sccs(ids, adj2)) do
+                    if #comp > 1 then for _, id in ipairs(comp) do without[id] = ci end end
+                end
+            end
             for _, comp in ipairs(sccs(ids, adj)) do
                 if #comp > 1 then -- size-1 (plain recursion) is not a smell
                     local names = {}
@@ -2478,6 +2530,13 @@ M.rules = {
                     local n0 = store.node(comp[1])
                     out[#out + 1] = { file = store.abspath(n0), line = atr.sl(n0.range) + 1,
                         message = 'call cycle: ' .. table.concat(names, ' <-> ') }
+                    if without then
+                        -- (the whole component one cycle without the pins too? else the pins close it)
+                        local c0 = without[comp[1]]
+                        local whole = c0 ~= nil
+                        for _, id in ipairs(comp) do if without[id] ~= c0 then whole = false; break end end
+                        if not whole then M._supplied(out[#out]) end
+                    end
                 end
             end
             return out

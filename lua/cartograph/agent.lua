@@ -2221,7 +2221,9 @@ local function v_lint_run(store, args)
                 -- lead. Acting on them alike is the misread this field prevents.
                 disposition = nn(r.disposition), quantifier = nn(r.quantifier),
                 -- (the root this absence was asserted over sits inside a larger project, CART-0678)
-                boundary = f.boundary and f.boundary.project or nil }
+                boundary = f.boundary and f.boundary.project or nil,
+                -- (a premise is a PINNED call — config.pins, a person's assertion, not a fact the code proved: CART-1925)
+                supplied = f.supplied }
             if f.boundary then bounded = bounded + 1; bproj = f.boundary end
         end
     end

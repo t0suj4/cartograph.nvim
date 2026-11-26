@@ -616,6 +616,7 @@ function M.link(data, bindings, opts)
             data.edges[#data.edges + 1] = e
         end
         if not disc then e.inferred = nil end -- the key match outranks a name hypothesis
+        e.declonly = nil -- (a key match joins a pinned edge: the pin is no longer its only evidence, CART-1925)
         if at and fresh_site(e, at) then e.at[#e.at + 1] = at end
         return e
     end
@@ -627,7 +628,8 @@ function M.link(data, bindings, opts)
         local k = from .. '\31' .. to
         local e = refEdge[k]
         if not e then
-            e = { from = from, to = to, kind = 'ref', at = {} }
+            -- (made FOR the pin: its only evidence — a finding resting on it rests on a person's assertion, CART-1925)
+            e = { from = from, to = to, kind = 'ref', at = {}, declonly = true }
             refEdge[k] = e
             data.edges[#data.edges + 1] = e
         end
