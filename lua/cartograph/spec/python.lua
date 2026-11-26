@@ -160,10 +160,53 @@ local function py_params(node, src, out)
         end
     end
 end
+-- ★ BINDER TYPES (CART-2325), for an argument's `ty` (spec.arg_type) — TYPING ONLY: it binds nothing new, module level
+-- still binds nothing (above). `x = C()` types x as C where C is a CLASS OF THIS MODULE (a call of anything else — a
+-- function returning something — is no type). Several assignments to one name must agree; `None` is no evidence either
+-- way (email_server.py: `service = None`, then on a branch `service = DummyEmailService()`); any other value, or two
+-- classes, leaves the name untyped.
+local PY_CLASSES = setmetatable({}, { __mode = 'k' }) -- tree root -> { src, set of the module's class names }
+local function py_module_classes(node, src)
+    local root = node:tree():root()
+    local m = PY_CLASSES[root]
+    if m and m.src == src then return m.set end
+    local set = {}
+    for _, c in inext, root, -1 do
+        local d = c:type() == 'decorated_definition' and c:field('definition')[1] or c
+        if d and d:type() == 'class_definition' then
+            local nm = d:field('name')[1]
+            if nm then set[node_text(nm, src)] = true end
+        end
+    end
+    PY_CLASSES[root] = { src = src, set = set }
+    return set
+end
+local function py_value_type(v, src, classes)
+    if not v then return false end
+    if v:type() == 'none' then return 'none' end
+    if v:type() == 'call' then
+        local f = v:field('function')[1]
+        if f and f:type() == 'identifier' and classes[node_text(f, src)] then return node_text(f, src) end
+    end
+    return false -- (a value of unknown type)
+end
+-- fold one assignment into types[name]: nil = unseen, false = conflict / unknown, 'none' = only None so far, else C
+local function py_type_fold(types, name, vt)
+    local cur = types[name]
+    if vt == 'none' then if cur == nil then types[name] = 'none' end return end
+    if cur == nil or cur == 'none' then types[name] = vt elseif cur ~= vt then types[name] = false end
+end
+local function py_assign_type(c, src, classes, types)
+    local l, r = c:field('left')[1], c:field('right')[1]
+    if l and l:type() == 'identifier' and c:type() == 'assignment' then
+        py_type_fold(types, node_text(l, src), py_value_type(r, src, classes))
+    end
+end
 local function py_fn_scope(node, src, out)
     py_params(node, src, out)
     if node:type() == 'lambda' then return end
     local glob = {}
+    local classes, types = py_module_classes(node, src), {}
     local function walk(n)
         for _, c in inext, n, -1 do
             local t = c:type()
@@ -173,6 +216,8 @@ local function py_fn_scope(node, src, out)
             else
                 if t == 'assignment' or t == 'augmented_assignment' or t == 'for_statement' then
                     py_target_names(c:field('left')[1], src, out)
+                    if t ~= 'for_statement' then py_assign_type(c, src, classes, types) end
+                    if t == 'augmented_assignment' then local l = c:field('left')[1]; if l and l:type() == 'identifier' then types[node_text(l, src)] = false end end
                 elseif t == 'as_pattern_target' then py_target_names(c, src, out)
                 elseif t == 'named_expression' then py_target_names(c:field('name')[1], src, out)
                 elseif t == 'global_statement' or t == 'nonlocal_statement' then
@@ -184,6 +229,43 @@ local function py_fn_scope(node, src, out)
     end
     walk(node:field('body')[1] or node)
     for g in pairs(glob) do out[g] = nil end
+    for nm, ty in pairs(types) do
+        if out[nm] and ty and ty ~= 'none' then out[nm].ty = ty end
+    end
+end
+-- the MODULE's own names' types, for a name no function binds (module level binds nothing, so the model cannot answer
+-- it): its assignments anywhere outside a def / class / lambda / comprehension, the same fold; a def / class / import
+-- of the name at module level is no object of a class
+local PY_MODTYPES = setmetatable({}, { __mode = 'k' })
+local function py_module_types(node, src)
+    local root = node:tree():root()
+    local m = PY_MODTYPES[root]
+    if m and m.src == src then return m.types end
+    local classes, types = py_module_classes(node, src), {}
+    local function walk(n)
+        for _, c in inext, n, -1 do
+            local t = c:type()
+            if PY_OWN_SCOPE[t] then
+                local nm = c:field('name')[1]
+                if nm then types[node_text(nm, src)] = false end
+            elseif t == 'assignment' then py_assign_type(c, src, classes, types); walk(c)
+            elseif t == 'import_statement' or t == 'import_from_statement' then
+                -- (the names an import BINDS: its `name` fields — an alias where given, else a dotted name's first
+                -- segment; never the `from` module's own name)
+                for _, nm in ipairs(c:field('name')) do
+                    local b = nm:type() == 'aliased_import' and nm:field('alias')[1] or nm:named_child(0) or nm
+                    if b then types[node_text(b, src)] = false end
+                end
+            elseif t == 'augmented_assignment' then
+                local l = c:field('left')[1]
+                if l and l:type() == 'identifier' then types[node_text(l, src)] = false end
+                walk(c)
+            else walk(c) end
+        end
+    end
+    walk(root)
+    PY_MODTYPES[root] = { src = src, types = types }
+    return types
 end
 local function py_comp_scope(node, src, out) -- `[k for k in xs]`: the for_in_clause targets
     for _, c in inext, node, -1 do
@@ -217,6 +299,18 @@ local PY_LEXICAL_SCOPES = {
 return {
     lexical_scopes = PY_LEXICAL_SCOPES, -- CART-1597
     arg_field = py_arg_field, -- CART-2324
+    -- (CART-2325) an argument's type: the binder an enclosing function's scope gives it, else — a name no function binds
+    -- — the module's own assignments; nil where they disagree or name no class of this module
+    arg_type = function (a, src, model)
+        if a:type() ~= 'identifier' then return nil end
+        local nm = node_text(a, src)
+        if model then
+            local chain, k = model.resolve(nm, a)
+            if k > 0 then return chain[1].ty or nil end
+        end
+        local ty = py_module_types(a, src)[nm]
+        return (ty and ty ~= 'none') and ty or nil
+    end,
     -- the call-argument gate's local binders (fn.locals): the same scope — df tracks only a plain `x = …` (CART-1597)
     fn_locals = py_fn_scope,
     guards = PY_GUARDS,

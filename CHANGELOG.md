@@ -2,6 +2,18 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-26 — a python argument carries its binder's class (CART-2325)
+
+- A Python local passed as an argument now carries `ty` (spec.arg_type) when its binder is `x = C()` and `C` is a class
+  defined in the same module. A function returning something is not a type.
+- The type comes from the enclosing function's binder; for a name no function binds, from the module's own
+  assignments. Several assignments must agree. `None` is no evidence either way, and an import, `def` or `class` of
+  the name leaves it untyped.
+- This is typing only: module level still binds nothing (CART-1597).
+- microservices-demo: `service` is typed `RecommendationService` at module level and `DummyEmailService` in email's
+  `start()`. The python corpus graph is identical per item, and 3 of its 5,657 local arguments are typed. Cache VERSION
+  406.
+
 ## 2026-11-26 — a python attribute argument is a field path (CART-2324)
 
 - A Python argument such as `servicer.ListRecommendations` read `expr`. An attribute chain rooted in a name is now a
