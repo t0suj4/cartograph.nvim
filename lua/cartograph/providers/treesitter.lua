@@ -9616,6 +9616,30 @@ local function own_module_calls(count, get, region_at, addref)
     return added
 end
 
+--- ★ A FUNCTION REACHES THE CALLBACKS IT DEFINES (CART-2319). An anonymous callable (`anon`: a `#cb` argument, a
+--- `#ret` closure, a ruby block) owns the calls inside it, and nothing linked its ENCLOSING function to it: js's
+--- `function run(xs) { xs.forEach((x) => helper(x)) }` had an empty cone and no callees, `forEach#cb` was a root, and
+--- a helper used only from a dead function got an alibi from it. Each anonymous callable now gets a `ref` FROM its
+--- innermost enclosing function (parent_fn), else the statement-run REGION holding it, marked `encl` — what the
+--- lexical structure says (the function creates it), not a claim that it runs. One with neither (a top-level callback
+--- whose statement is a definition) keeps no caller and stays a root, as before. Both drivers run it: extract and relink.
+function M._anon_edges(nodes, parent_fn, region_at, addref, refEdge)
+    local n = 0
+    for _, nd in pairs(nodes) do
+        if nd.anon and nd.file and nd.range then
+            local p = parent_fn[nd.id]
+            local from = (p and p.id) or region_at(nd.file, atr.sl(nd.range))
+            if from and from ~= nd.id then
+                addref(from, nd.id, nd.range, false)
+                local e = refEdge[from .. '\31' .. nd.id]
+                if e then e.encl = true end
+                n = n + 1
+            end
+        end
+    end
+    return n
+end
+
 local function ref_adder(refEdge, edges)
     return function (from, to, at, inferred, tinf)
         local k = from .. '\31' .. to
@@ -13403,6 +13427,7 @@ local MATCH_OPTS = { match_limit = 65536 }
     if not (opts and (opts.skip_idpass or opts.defs_only or opts.dataflow_only)) then
         own_module_calls(#calls, function (i, f) return calls[i][f] end,
             region_index(data.nodes), addref)
+        M._anon_edges(data.nodes, parent_fn, region_index(data.nodes), addref, refEdge) -- (CART-2319)
     end
     -- fat-record migration P3: fold df/flow at PRODUCTION so the fat records never persist
     -- past extraction (ingest's fold becomes an idempotent no-op via data._dfcol/_flowcol;
@@ -14274,6 +14299,7 @@ function M._relink(data, touched, opts)
     -- (WHOLE-GRAPH even under `only`: a module-level call the id pass resolved AFTER the last relink gets its region
     -- edge here, on whatever save comes next — a cutoff that skipped it would lag the full path by that edge)
     own_module_calls(full_cv.n, full_cv.get, region_at, addref)
+    M._anon_edges(node_index, parent_fn, region_at, addref, refEdge) -- (CART-2319: relink's half, as above)
     -- the parallel parent assembles its reg set from worker chunks plus relink's
     -- own minting, so the same collapse is owed here (CART-0623)
     M.dedupe_reg(data.edges, touched)

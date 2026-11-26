@@ -168,6 +168,7 @@ M.EDGE_FIELDS = {
     -- trust tiers: type-inferred (graph-VM), oracle proven/xlang,
     -- runtime-confirmed (session-live overlay, self://loaded / MCP)
     tinf = true, proven = true, xlang = true, conf = true,
+    encl = true, -- (CART-2319) a ref from an enclosing function / region to an anonymous callable it lexically holds
     xdisc = true, -- (CART-0725) minted by a DISCOVERED registry binding: a key match that is itself a hypothesis,
                   -- so the edge stays `inferred` and never claims `xlang`
     stdlib = true, -- stdlib tier: resolved to a minted external std node via an

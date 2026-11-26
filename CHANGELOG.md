@@ -2,6 +2,21 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-26 — a function reaches the callbacks it defines (CART-2319)
+
+- An anonymous callable (a `#cb` argument, a `#ret` closure, a ruby block) owned the calls inside it, and nothing
+  linked the function that defines it to it. In js, `function run(xs) { xs.forEach((x) => helper(x)) }` had an empty
+  cone and no callees, and `forEach#cb` was a territory root.
+- Each anonymous callable now gets a `ref` marked `encl` from its innermost enclosing function, else from the
+  statement-run region holding it. Extraction and relink both derive it, and parallel extraction matches inline.
+- A top-level callback whose statement is a definition has neither, so it stays a root.
+- Every pinned ref count moved by exactly its number of `encl` edges, nodes unchanged: rspec +10,361, libs +1,538,
+  grocy +624, jquery +230, nio +140, mootools' known-red value +94, go +82, odin +54, python +48, ruby +21, rails +18,
+  erlang +15, blesh +1.
+- Dead-function findings are unchanged on jquery, nio, grocy, rspec and libs. Call-cycle findings grow where a
+  function recurses through a callback (jquery 8 → 18: `addClass -> each#cb -> addClass`, `buildParams` inside
+  `jQuery.each`). Cache VERSION 407.
+
 ## 2026-11-26 — a python argument carries its binder's class (CART-2325)
 
 - A Python local passed as an argument now carries `ty` (spec.arg_type) when its binder is `x = C()` and `C` is a class
