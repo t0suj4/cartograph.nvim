@@ -2,6 +2,16 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-26 — a go import resolves through the importing file's own module (CART-2321)
+
+- A go file belongs to its nearest `go.mod`. The import lookup only knew a `go.mod` at or above the graph root, so a root
+  that holds several modules had none. On microservices-demo (one module per service, each vendoring `genproto/`), 22
+  package-qualified calls such as `pb.RegisterCheckoutServiceServer` were refused as ambiguous among four vendored
+  copies.
+- The importing file's own module now answers first; an import outside it falls back to the root's module as before (a
+  sub-module importing its parent through `replace ../`). All 22 calls now resolve, each to its own service's copy.
+- No change on hugo, Go-RED or scip-protocol. Cache VERSION 401.
+
 ## 2026-11-26 — a def minted over the same range as another is its sibling, not nested in it (CART-2320)
 
 - One DSL call can mint several defs over its own span: `belongs_to :created_by` and `attr_accessor :url` mint the reader

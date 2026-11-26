@@ -260,34 +260,68 @@ local GO_MODS = {}
 -- (per TRANSPORT too, CART-2284: go.mod is read in the world the extraction reads — an overlay's, an archive's — and
 -- the same root under another stack is another answer; above the root no layer claims a path and the disk answers)
 local GO_MODS_BY = setmetatable({}, { __mode = 'k' })
-local function go_module_rel(path, root, tp)
+-- ★ A FILE BELONGS TO ITS NEAREST go.mod (CART-2321). The lookup started at the ROOT and walked up, so a root that
+-- CONTAINS several modules — microservices-demo has one go.mod per service under src/<svc>/, each vendoring its own
+-- genproto/ — had no module at all: `pb "…/src/checkoutservice/genproto"` resolved to nothing, and
+-- `pb.RegisterCheckoutServiceServer` was refused `ambiguous` among the four vendored copies. Now the importing file's
+-- own module answers first: its nearest go.mod at or below the root, then (as before) the root's and its ancestors'.
+local GO_MOD_DIR = {} -- abs dir -> module path | false (the disk); per transport below, as GO_MODS is (CART-2284)
+local GO_MOD_DIR_BY = setmetatable({}, { __mode = 'k' })
+local function go_mod_in(dir, T, tp)
+    local cache = GO_MOD_DIR
+    if tp then cache = GO_MOD_DIR_BY[tp] or {}; GO_MOD_DIR_BY[tp] = cache end
+    local m = cache[dir]
+    if m == nil then
+        local text = T.read_source(dir .. '/go.mod')
+        m = text and text:match('module%s+([^%s]+)') or false
+        cache[dir] = m
+    end
+    return m or nil
+end
+local function go_module_rel(path, root, tp, from)
     if not root then return nil end
     local T = tp or require 'cartograph.transport'
-    local cache = GO_MODS
-    if tp then cache = GO_MODS_BY[tp] or {}; GO_MODS_BY[tp] = cache end
-    local m = cache[root]
-    if m == nil then
-        m = false
-        local dir, sub = root, ''
-        while dir and dir ~= '' and dir ~= '/' do
-            local text = T.read_source(dir .. '/go.mod')
-            if text then
-                local mod = text:match('module%s+([^%s]+)')
-                if mod then m = { mod = mod, sub = sub } end
-                break
-            end
-            local parent, base = dir:match('^(.*)/([^/]+)$')
-            if not parent then break end
-            sub = sub == '' and base or (base .. '/' .. sub)
-            dir = parent
-        end
-        cache[root] = m
+    -- the importing file's own module, inside the root: its nearest go.mod below the root
+    local mod, base
+    local d = from and from:match('^(.*)/[^/]*$')
+    while d and d ~= '' do
+        local mp = go_mod_in(root .. '/' .. d, T, tp)
+        if mp then mod, base = mp, d; break end
+        d = d:match('^(.*)/[^/]*$')
     end
-    if not m then return nil end
-    local full = m.sub == '' and m.mod or (m.mod .. '/' .. m.sub)
-    if path == full then return '' end
-    if path:sub(1, #full + 1) == full .. '/' then return path:sub(#full + 2) end
-    return nil
+    if mod then
+        if path == mod then return base end
+        if path:sub(1, #mod + 1) == mod .. '/' then return base .. '/' .. path:sub(#mod + 2) end
+        -- (not the file's own module: fall through to the root's — a sub-module importing its parent module, which
+        -- go reaches through a `replace ../` directive: scip-protocol's reprolang/ imports bindings/go/scip)
+    end
+    do
+        local cache = GO_MODS
+        if tp then cache = GO_MODS_BY[tp] or {}; GO_MODS_BY[tp] = cache end
+        local m = cache[root]
+        if m == nil then
+            m = false
+            local dir, sub = root, ''
+            while dir and dir ~= '' and dir ~= '/' do
+                local text = T.read_source(dir .. '/go.mod')
+                if text then
+                    local mp = text:match('module%s+([^%s]+)')
+                    if mp then m = { mod = mp, sub = sub } end
+                    break
+                end
+                local parent, b = dir:match('^(.*)/([^/]+)$')
+                if not parent then break end
+                sub = sub == '' and b or (b .. '/' .. sub)
+                dir = parent
+            end
+            cache[root] = m
+        end
+        if not m then return nil end
+        local full = m.sub == '' and m.mod or (m.mod .. '/' .. m.sub)
+        if path == full then return '' end
+        if path:sub(1, #full + 1) == full .. '/' then return path:sub(#full + 2) end
+        return nil -- (another module: not a directory of this tree, as before)
+    end
 end
 local GO_LEXICAL_SCOPES = {
     function_declaration = { kind = 'param', harvest = go_params },
@@ -508,7 +542,7 @@ return {
             return last
         end,
         -- (the 6th argument: the extraction's transport, CART-2284 — the 5th is a language's import context, java's)
-        resolve_import = function (path, files, _, root, _, tp)
+        resolve_import = function (path, files, from, root, _, tp)
             -- module-path imports: find the suffix that exists in-repo,
             -- resolving to the package dir's eponymous or first-known file
             path = path:gsub('"', '')
@@ -526,7 +560,7 @@ return {
             -- test_helpers.go, and `htesting.IsTest` read nothing; the import unit is the directory, CART-1580). Only
             -- an import of THIS MODULE (go.mod's path is its prefix) is a directory here: a suffix match took kubelet's
             -- `k8s.io/cri-client/pkg/logs` for its own logs/ and minted an import cycle go forbids.
-            local rel = go_module_rel(path, root, tp)
+            local rel = go_module_rel(path, root, tp, from)
             if not rel then return nil end
             local bydir = GO_DIR_FILES[files]
             if not bydir then
