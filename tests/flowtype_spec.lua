@@ -6201,3 +6201,67 @@ test('flowtype: a partial verdict names its escaped object\'s class and ORIGIN, 
     local x = verdict(whole)
     ok(x and not x.partial and x.reason == nil, vim.inspect(x))
 end)
+
+-- (CART-1880: A PROTOTYPE THAT IS UNKNOWN CODE. `setmetatable({}, { __index = ext })` — px:m is whatever ext.m is: no
+-- verdict (CART-2171 made it unknown, not none), and now a cause: unknown code's arrival at the __index port, back to
+-- the require. A prototype SET holding a tree table with m and unknown code (a branch set __index to ext) is no exact
+-- answer either; a tree prototype alone still is)
+test('flowtype: a method call through a prototype that is unknown code is unknown, with a cause (CART-1880)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local root = tree({ ['m.lua'] = table.concat({
+        'local ext = require("notintree")',
+        'local A = {}',
+        'function A.m(self) return 1 end',
+        'local B = {}',
+        'function B.m(self) return 2 end',
+        'local px = setmetatable({}, { __index = ext })',
+        'local function u5() return px:m() end',
+        'local mt = { __index = A }',
+        'local function swap() mt.__index = ext end',
+        'local py = setmetatable({}, mt)',
+        'local function u6() return py:m() end',
+        'local pz = setmetatable({}, { __index = A })',
+        'local function u7() return pz:m() end',
+        -- (a module CONTRACT's object as the prototype: unknown code too)
+        'local lp = require("lpeg")',
+        'local pl = setmetatable({}, { __index = lp })',
+        'local function u8() return pl:m() end',
+        -- (the target table arrives through a parameter: the link is made from the other side)
+        'local MT = { __index = ext }',
+        'local function h1(o) return o end',
+        'local function h2(o) return h1(o) end',
+        'local function h3(o) return h2(o) end',
+        'local function mk(o) return setmetatable(h3(o), MT) end',
+        'local pw = mk({})',
+        'local function u9() return pw:m() end',
+        -- (a later probe's own cause is not the proto of an earlier one)
+        'local t3 = setmetatable({}, { __index = A })',
+        'local function put(k) t3[k] = function () return 4 end end',
+        'local function u10() return t3:m() end' }, '\n') .. '\n' })
+    store.ingest(ts.extract(root))
+    local callrec = require 'cartograph.callrec'
+    local function call(full) for _, c in ipairs(store.data.calls) do if callrec.full(c) == full then return c end end end
+    local okk, err = pcall(function ()
+        local R = flowtype.solve(store, { open = false, ctx = false, explain = true })
+        eq(nil, R.verdict(call('px:m')), 'px:m: no verdict')
+        eq(nil, R.verdict(call('py:m')), 'py:m: no exact answer beside unknown code')
+        eq({ 'm.lua::A.m@2' }, (R.verdict(call('pz:m')) or {}).targets, 'a tree prototype alone answers')
+        for _, m in ipairs({ 'px:m', 'py:m', 'pw:m' }) do
+            local u = R.unknown_of(call(m))
+            ok(u and u.cause == 'unknown-code' and u.lookup == 'proto' and u.root == 'require'
+                and u.sites and u.sites[1] == 'require m.lua:0:12', m .. ': back to the require ' .. vim.inspect(u))
+        end
+        -- (under lpeg's MODULE contract its require is a contract's object, G7.XC — unknown code all the same)
+        local RC = flowtype.solve(store, { open = false, ctx = false, explain = true,
+            contracts = { { id = 'lpeg-reads', module = 'lpeg', clauses = { 'no-write', 'no-callback' }, src = 'a test' } } })
+        eq(nil, RC.verdict(call('pl:m')), 'pl:m: a contract\'s object as the prototype gives no verdict')
+        local u = RC.unknown_of(call('pl:m'))
+        ok(u and u.lookup == 'proto' and u.root == 'require' and u.sites and u.sites[1] == 'require m.lua:13:11',
+            'pl:m: back to the contract\'s require ' .. vim.inspect(u))
+        u = R.unknown_of(call('t3:m'))
+        ok(u and u.cause == 'lookup' and u.lookup == 'computed-key', 't3:m keeps its own cause ' .. vim.inspect(u))
+        eq(0, R.stats.none, 'nothing read none')
+    end)
+    vim.fn.delete(root, 'rf')
+    assert(okk, err)
+end)

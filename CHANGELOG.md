@@ -2,6 +2,16 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-27 — a method through an unknown-code prototype names its cause (CART-1880)
+
+- flowtype: a method call whose receiver's prototype is unknown code — `setmetatable({}, { __index = ext }):m()`, or a
+  module contract's object as the prototype — is unknown (it already had no verdict, CART-2171; a contract's object now
+  counts too), and `R.unknown_of` names the cause: unknown code's arrival at the `__index` port that linked it, back to
+  its root (`lookup = 'proto'`, `root = 'require'` …). It had answered `{ cause = 'lookup', lookup = '?' }`.
+- Precedence: an entry outranks the analysis's own loss, so a receiver with both an unknown prototype and a function
+  under a computed key reads `proto`. On lua/: 9 causes moved (4 `?`, 5 `computed-key` → `proto`), 0 `?` left, no
+  verdict changed.
+
 ## 2026-11-27 — a runtime patch is no call target (CART-1888)
 
 - A lua def assigned into a foreign metatable (`local idx = getmetatable(node).__index; idx.named_child = function …`)

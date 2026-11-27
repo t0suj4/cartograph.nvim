@@ -578,6 +578,7 @@ local function build(store, opts)
     -- known — R.stats.xnosrc counts those, a delivery path the recorder does not cover)
     G7.XARR = opts.explain and {} or nil
     G7.LKU = G7.XARR and {} or nil -- (call -> why its member lookup is unknown, CART-1877)
+    G7.PVIA = G7.XARR and {} or nil -- (object -> unknown-code prototype -> the port that linked it, CART-1880)
     -- (opts.explain: every store a HOST object refused by its kind — CART-1761's rule, the edge the solve does not make —
     -- per type and field, with the stores' sites: R.host_store_drops, so the rule can be ASKED for, CART-2045. SSITE: a
     -- recorded store's site, for one dropped when an object arrives later)
@@ -1184,7 +1185,7 @@ local function build(store, opts)
     -- (`setmetatable(t, { __index = idx })`: every object at t has every object at idx as a prototype — linked when
     -- EITHER side gains one; linking only on t's arrivals lost an idx object that came later, an ORDER-dependent miss)
     local protos_rev = {}
-    local function protolink(o, c, lua)
+    local function protolink(o, c, lua, via)
         -- (a lua __index FUNCTION: each load on o calls it, CART-1703 — and it stays a prototype: the field rosters see a
         -- function there and refuse, rename-field / reshape. A NATIVE one too — `__index = assert` answers the table:
         -- bindcall runs its model, or the call is lost and the load tainted. As a table it had read the native's absent
@@ -1204,6 +1205,13 @@ local function build(store, opts)
         if not pr then pr = {}; protos[o] = pr end
         if pr[c] then return end
         pr[c] = true
+        -- (unknown code as o's prototype: the port its __index held it at, where its arrival walks back from — an
+        -- unknown method lookup's cause, CART-1880)
+        if via and G7.XARR and (c == G7.EXT or G7.XC[c]) then
+            local m = G7.PVIA[o]
+            if not m then m = {}; G7.PVIA[o] = m end
+            m[c] = m[c] or via
+        end
         replay_loads(o, c)
     end
     local function proto(t, idx, lua)
@@ -2745,12 +2753,12 @@ local function build(store, opts)
                     for _, idx in ipairs(protos_at[p] or NOTHING) do
                         local lua = LUAIDX[idx]
                         local nofn = lua and not G7.DBGMT[p]
-                        for _, o in dit(d) do if not (G7.MTT and G7.gemeta(p, o)) and not (nofn and fnports[o]) then for c in each(idx) do protolink(o, c, lua) end end end
+                        for _, o in dit(d) do if not (G7.MTT and G7.gemeta(p, o)) and not (nofn and fnports[o]) then for c in each(idx) do protolink(o, c, lua, idx) end end end
                     end
                     local plua = LUAIDX[p]
                     for _, t in ipairs(protos_rev[p] or NOTHING) do
                         local nofn = plua and not G7.DBGMT[t]
-                        for o in each(t) do if not (G7.MTT and G7.gemeta(t, o)) and not (nofn and fnports[o]) then for _, c in dit(d) do protolink(o, c, plua) end end end
+                        for o in each(t) do if not (G7.MTT and G7.gemeta(t, o)) and not (nofn and fnports[o]) then for _, c in dit(d) do protolink(o, c, plua, p) end end end
                     end
                 end
             end
@@ -6016,7 +6024,7 @@ local function build(store, opts)
                     more = true
                     local gp = lv.GPORT
                     proto(gp, fe.env)
-                    for o in each(gp) do for c in each(fe.env) do protolink(o, c) end end -- (proto links only what arrives later)
+                    for o in each(gp) do for c in each(fe.env) do protolink(o, c, nil, fe.env) end end -- (proto links only what arrives later)
                     if not G7.EXP['no-getfenv0'] then G7.g0set(fe.env, lv) end
                 end
             end
@@ -7553,7 +7561,9 @@ local function build(store, opts)
         for c in pairs(protos[o] or NOTHING) do
             -- (a prototype that is UNKNOWN CODE'S value — `new Proxy(…)`, `new Map()`: an instance of a host constructor —
             -- may hold any member: no claim, CART-2171. It had answered none, as an instance of an empty class)
-            if c == EXT then t = true else t = targets(c, m, out, seen) or t end
+            -- (and a CONTRACT's object the same — its members are unknown code's, CART-1880; the walk records which
+            -- prototype it was, for R.unknown_of)
+            if c == EXT or G7.XC[c] then t = true; G7.LKX = G7.LKX or { c, o } else t = targets(c, m, out, seen) or t end
         end
         return t
     end
@@ -7588,7 +7598,8 @@ local function build(store, opts)
     function G7.lkwhy(out) -- (a G7 field: build is at Lua's 200 locals)
         local why
         for x, q in pairs(out) do if (x == EXT or G7.XC[x]) and (not why or x < why[2]) then why = { 'member', x, q } end end
-        why = why or (G7.LKP and { 'lookup-saturated', G7.LKP }) or (G7.LKD and { 'computed-key', G7.LKD })
+        why = why or (G7.LKX and { 'proto', G7.LKX[1], G7.LKX[2] }) or (G7.LKP and { 'lookup-saturated', G7.LKP })
+            or (G7.LKD and { 'computed-key', G7.LKD })
         if not why then
             for x, q in pairs(out) do
                 if fnports[x] and tostring(obinfo[x]):find('^ts:') and (not why or x < why[2]) then why = { 'unmapped-function', x, q } end
@@ -7607,7 +7618,7 @@ local function build(store, opts)
     for _, g in ipairs(gorder) do
         local pr = g.pr
         local kind, v
-        partial_hit = false; G7.PESC = nil; G7.LKP, G7.LKD = nil, nil
+        partial_hit = false; G7.PESC = nil; G7.LKP, G7.LKD, G7.LKX = nil, nil, nil
         local anyunk, anyobj = false, false
         for _, r in ipairs(g.recvs) do
             if tainted[r] then partial_hit = partial_hit or r end
@@ -8130,7 +8141,8 @@ local function build(store, opts)
         -- prototype that is unknown code), `placeholder`; or `saturated` (a receiver past CAP: the analysis's own loss).
         -- -> { cause, root, sites = { 'kinds site' … } | nil, at = a label, dir = 'in' } | nil (an answer with a verdict).
         -- A receiver of tree objects whose member LOOKUP is unknown (CART-1877): `lookup = 'member'` on the arrival at the
-        -- field, or { cause = 'lookup', lookup = 'lookup-saturated' | 'computed-key' | 'unmapped-function', at }.
+        -- field, or `lookup = 'proto'` on unknown code's arrival at the __index port that made it a receiver's prototype
+        -- (CART-1880), or { cause = 'lookup', lookup = 'lookup-saturated' | 'computed-key' | 'unmapped-function', at }.
         -- First arrival, not cause, as R.entry_of (FLOW-0123)
         local rcv, kat
         local function sitekeys(st, k0)
@@ -8177,6 +8189,12 @@ local function build(store, opts)
             local why = G7.LKU[c]
             if not why then return nil end
             if why[1] == 'member' and G7.XARR[why[2]] then local u = arrival(why[2], why[3]); u.lookup = 'member'; return u end
+            -- (a prototype that is unknown code: its arrival at the __index port that linked it, CART-1880)
+            if why[1] == 'proto' then
+                local via = G7.PVIA[why[3]] and G7.PVIA[why[3]][why[2]]
+                if via and G7.XARR[why[2]] then local u = arrival(why[2], via); u.lookup = 'proto'; return u end
+                return { cause = 'unknown-code', lookup = 'proto', at = tostring(obinfo[why[3]] or why[3]) }
+            end
             return { cause = 'lookup', lookup = why[1], at = why[1] == 'unmapped-function' and tostring(obinfo[why[2]]) or why[2] and label(why[2]) or '-' }
         end
         do local n = 0; for _, m in pairs(G7.XARR or NOTHING) do for _, w in pairs(m) do if w == false then n = n + 1 end end end; stats.xnosrc = n end
