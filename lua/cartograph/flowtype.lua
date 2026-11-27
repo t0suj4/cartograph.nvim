@@ -1089,9 +1089,12 @@ local function build(store, opts)
                     if fedtop then G7.FEDK[o] = #ks end
                 end
             else pull(dst, ofp(o, f)); pull(dst, ofp(o, '[]')) end
-            -- (a load falling through to an __index FUNCTION calls it with (o, key): its result is the load's value)
+            -- (a load falling through to an __index FUNCTION calls it with (o, key): its result is the load's value —
+            -- never for a HIDDEN field: the metatable slot `\1mt` that getmetatable and every metamethod lookup read is
+            -- read raw by Lua, as the prototype walk below already knew. The handler ran with the hidden key and its result
+            -- joined the metatable: `getmetatable(H):go()` answered an exact the run refutes, CART-2036)
             local fm = IDXFN[o]
-            if fm and not G7.RAWDST[dst] then for g in pairs(fm) do idxcall(g, o, f, dst) end end
+            if fm and not G7.RAWDST[dst] and f:byte(1) ~= 1 then for g in pairs(fm) do idxcall(g, o, f, dst) end end
         end
         local pr = protos[o]
         -- (a HIDDEN field — the metatable `\1mt`, a thread's `\1co` — is the object's own: no __index chain reaches it)
@@ -1197,7 +1200,7 @@ local function build(store, opts)
                 m[c] = true
                 local r = rd[o]
                 if r then
-                    for f, l in sorted(r) do if f ~= NS then G7.allreaders(l, function (dst) if not G7.RAWDST[dst] then idxcall(c, o, f, dst) end end) end end -- CART-1742
+                    for f, l in sorted(r) do if f ~= NS and f:byte(1) ~= 1 then G7.allreaders(l, function (dst) if not G7.RAWDST[dst] then idxcall(c, o, f, dst) end end) end end -- CART-1742 (hidden fields: CART-2036)
                 end
             end
         end

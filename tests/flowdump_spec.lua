@@ -4075,3 +4075,39 @@ test('flowdump: jit.attach(f, event) is a host-handler registration; with no eve
     for _, nv in ipairs(D.natives) do names[nv[2]] = true end
     ok(names['jit.attach'] and not names['table.unpack'], 'jit.attach is a native, table.unpack is not')
 end)
+
+-- (CART-2036: the metatable slot is read raw — the getmeta's destination holds the metatable, never what H's __index
+-- FUNCTION returns, and the dump checks)
+test('flowdump: getmetatable of a table whose __index is a function holds the metatable only (CART-2036)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local D = dump('local X = { tag = 1 }\nlocal H = setmetatable({}, { __index = function (t, k) return X end })\nlocal m = getmetatable(H)\nreturn m\n')
+    eq(0, flowcheck.check(D).failed, 'closed')
+    local lab = {}
+    for _, x in ipairs(D.sites) do lab[x.id] = x.label end
+    local V = {}
+    for _, e in ipairs(D.solution.v) do V[e[1]] = e[2] end
+    local held
+    for _, F in ipairs(D.functions) do
+        for _, ins in ipairs(F.body) do if ins[1] == 'getmeta' then held = {}; for _, a in ipairs(V[ins[2]] or {}) do held[#held + 1] = tostring(lab[a]) end end end
+    end
+    ok(held and #held > 0, 'the getmeta holds the metatable: ' .. vim.inspect(held))
+    local line = select(2, CLASSES:gsub('\n', '')) -- (X's literal is the first line after the CLASSES prelude)
+    for _, l in ipairs(held) do
+        ok(not l:find('m.lua:' .. line .. ':', 1, true), 'not X (the handler\'s result): ' .. vim.inspect(held))
+    end
+    -- (the other order: the handler is linked BEFORE H reaches the load — through a parameter, the load meets H only
+    -- once the solve propagates it)
+    local D2 = dump('local X = { tag = 1 }\nlocal mt = { __index = function (t, k) return X end }\nlocal function meta(t) return getmetatable(t) end\nlocal H = setmetatable({}, mt)\nlocal y = H.q\nreturn meta(H)\n')
+    eq(0, flowcheck.check(D2).failed, 'closed (parameter order)')
+    local lab2, V2 = {}, {}
+    for _, x in ipairs(D2.sites) do lab2[x.id] = x.label end
+    for _, e in ipairs(D2.solution.v) do V2[e[1]] = e[2] end
+    local held2
+    for _, F in ipairs(D2.functions) do
+        for _, ins in ipairs(F.body) do if ins[1] == 'getmeta' then held2 = {}; for _, a in ipairs(V2[ins[2]] or {}) do held2[#held2 + 1] = tostring(lab2[a]) end end end
+    end
+    ok(held2 and #held2 > 0, 'the getmeta holds the metatable: ' .. vim.inspect(held2))
+    for _, l in ipairs(held2) do
+        ok(not l:find('m.lua:' .. line .. ':', 1, true), 'parameter order — not X: ' .. vim.inspect(held2))
+    end
+end)

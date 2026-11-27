@@ -6265,3 +6265,27 @@ test('flowtype: a method call through a prototype that is unknown code is unknow
     vim.fn.delete(root, 'rf')
     assert(okk, err)
 end)
+
+-- (CART-2036: a HIDDEN field is no key. getmetatable(H), and every metamethod lookup (`#H`, `H + 1`, tostring(H)), read
+-- H's metatable slot `\1mt` — Lua reads it raw, it never calls __index. A load of `\1mt` on a table whose __index is a
+-- FUNCTION called that handler with the hidden key, and its result (X) joined the metatable: `getmetatable(H):go()`
+-- answered X.go, where Lua's metatable has no `go`)
+test('flowtype: the metatable slot is read raw — an __index FUNCTION is not called for it (CART-2036)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local root = tree({ ['m.lua'] = table.concat({
+        'local X = {}',
+        'function X.go(self) return 1 end',
+        'local Y = {}',
+        'function Y.go(self) return 2 end',
+        'local H = setmetatable({}, { __index = function (t, k) return X end })',
+        'local function u1() return getmetatable(H):go() end',
+        'local function u2() return H:go() end', -- (a NAMED load does run the handler: X.go)
+        'return u1, u2' }, '\n') .. '\n' })
+    store.ingest(ts.extract(root))
+    local callrec = require 'cartograph.callrec'
+    local function call(full) for _, c in ipairs(store.data.calls) do if callrec.full(c) == full then return c end end end
+    local R = flowtype.solve(store, { open = false, ctx = false })
+    vim.fn.delete(root, 'rf')
+    local v1 = R.verdict(call('getmetatable(H):go'))
+    ok(not (v1 and v1.kind == 'exact'), 'getmetatable(H) is the metatable, which has no go — no exact X.go: ' .. vim.inspect(v1))
+end)

@@ -2,6 +2,16 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-27 — the metatable slot is read raw (CART-2036)
+
+- flowtype: a load of a HIDDEN field (the metatable slot `\1mt`, read by getmetatable and every metamethod lookup)
+  on a table whose `__index` is a FUNCTION called that handler with the hidden key, and its result joined the
+  metatable: `getmetatable(H):go()` answered an exact `X.go` the run refutes. Lua reads the slot raw; the prototype walk
+  already skipped hidden fields, now the handler call does too (at the load, and when a handler is linked later).
+- lua/ snapshot: no exact answer moved; 28 partial answers lost their verdict (the removed hidden-key calls fed a
+  copied metatable's 33 handlers, 277 readers each, whose taint had masked unknown code's value: partial -> no claim).
+  vimruntime unchanged. The 33 handlers are JavaScript callbacks from luajs/pack.js reaching a Lua table: CART-2356.
+
 ## 2026-11-27 — a dump says why a native __index handler is lost (CART-2032)
 
 - In a dump, a native with a model AND an IR template (`assert`, `next`, `rawget`) reached as a metatable `__index`
