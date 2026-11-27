@@ -2517,7 +2517,7 @@ end
 --
 -- ONE ENTRY, deliberately: the point is to bound retention, and holding N trees to
 -- serve a walk that only ever looks at one file is the same bug in a new place.
-local pc = { hit = 0, miss = 0, concat = 0 }
+local pc = { hit = 0, miss = 0, concat = 0, shared = 0 }
 
 --- Drop the cached tree. A sweeping consumer calls this at a FILE BOUNDARY so the
 --- outgoing tree is released BEFORE the next one is parsed, instead of holding both
@@ -2537,7 +2537,7 @@ end
 --- Cache counters, so a consumer can PROVE the cache engaged rather than assume it.
 --- A silent no-hit degrades to exactly the old behaviour, which is the failure mode
 --- this codebase keeps paying for — so the number is reportable.
-function M.parse_stats() return { hit = pc.hit, miss = pc.miss, concat = pc.concat } end
+function M.parse_stats() return { hit = pc.hit, miss = pc.miss, concat = pc.concat, shared = pc.shared } end -- (shared: a miss served by the extractor's tree, CART-1890)
 
 --- The tree ROOT for `src`, reusing the cached tree when the bytes are identical.
 --- `lines` is optional and only ever a FAST PATH — the string compare is the truth.
@@ -2552,10 +2552,21 @@ local function parse_root(src, lang, lines)
     -- cache's own bounded parse is only for a text nobody parsed — peek never parses, so the bound still holds
     local view = require('cartograph.parseview').view(src, lang)
     local shared = require('cartograph.parsecache').peek(view, lang)
+    -- ★ AND UNDER THE FILE'S OWN BYTES (CART-1890): `src` is store.content's lines joined, which lose the file's final
+    -- newline, while the extractor put its tree under the bytes it read — for nearly every file the keys differed, and
+    -- the tree the process held was parsed again. The tree of src .. '\n' is src's with a longer root: every node inside
+    -- the text has the same range, and it is the tree extraction itself read (a CRLF file still misses: readfile drops
+    -- the CRs)
+    if not shared and src ~= '' then
+        local vnl = require('cartograph.parseview').view(src .. '\n', lang)
+        shared = require('cartograph.parsecache').peek(vnl, lang)
+        if shared then view = vnl end
+    end
     -- release BEFORE parsing: two trees alive at once is the peak we are cutting
     M.parse_release()
     local rep = spec[lang] and spec[lang].src_repair -- (CART-0404, below: a shared tree the repair would change is no hit)
     if shared and not (rep and rep(shared, view)) then -- (held here as the current entry; parsecache owns the tree, so there is no parser to keep)
+        pc.shared = pc.shared + 1
         pc.lines, pc.src, pc.lang, pc.root, pc.parser = lines, src, lang, shared, false
         return shared
     end

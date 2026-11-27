@@ -2,6 +2,14 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-27 — expr reuses the extractor's tree (CART-1890)
+
+- `expr`'s parse peeks parsecache under the file's own bytes too: store.content's lines lose the final newline, so
+  for nearly every file its key differed from the extractor's and the tree the process held was parsed again.
+- `expr.parse_stats()` gains `shared` (misses served by the extractor's tree, no parse); exprcensus and the matrix's
+  parse-cache lines print it. bnw 14 of 14 misses shared, desynced 97 of 97 (peak 468 -> 326 MB). A CRLF file still
+  misses (readfile drops the CRs).
+
 ## 2026-11-27 — a method through an unknown-code prototype names its cause (CART-1880)
 
 - flowtype: a method call whose receiver's prototype is unknown code — `setmetatable({}, { __index = ext }):m()`, or a

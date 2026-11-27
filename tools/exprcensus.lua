@@ -167,7 +167,7 @@ function M.check(store)
     return { fns = fns, methods = methods, total = cats.total, cats = cats,
         instances = instances, attempted = attempted, refused = refused,
         parse = { hit = p1.hit - p0.hit, miss = p1.miss - p0.miss,
-            concat = p1.concat - p0.concat, files = nfiles, nofile = nofile } }
+            concat = p1.concat - p0.concat, shared = (p1.shared or 0) - (p0.shared or 0), files = nfiles, nofile = nofile } }
 end
 
 --- The census's COVERAGE (CART-0430): subjects harvested / attempted, and what was refused, by reason —
@@ -803,9 +803,10 @@ if invoked then
     -- `miss` is the number of PARSES: it should track the file count, and a miss count
     -- near the subject count means the grouping stopped working. That is the whole proof.
     if r.parse then
-        print(('  parse: %d hit / %d miss (parses) over %d file(s)%s / %d concat'
+        -- (`shared`: misses the extractor's tree served through parsecache — no parse, CART-1890)
+        print(('  parse: %d hit / %d miss (%d shared, the rest parses) over %d file(s)%s / %d concat'
             .. ' — %.1f%% reuse'):format(
-            r.parse.hit, r.parse.miss, r.parse.files or 0,
+            r.parse.hit, r.parse.miss, r.parse.shared or 0, r.parse.files or 0,
             (r.parse.nofile or 0) > 0
                 and (' + %d subject(s) with no file'):format(r.parse.nofile) or '',
             r.parse.concat,

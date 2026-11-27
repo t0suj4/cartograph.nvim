@@ -1387,8 +1387,8 @@ if #parselines > 0 then
         .. ' is that it tracks FILES:')
     for _, e in ipairs(parselines) do
         local pp = e[2]
-        say(('  %-' .. W .. 's %7d hit %6d miss over %5d file(s)  %5.1f%% reuse%s'):format(
-            e[1], pp.hit or 0, pp.miss or 0, pp.files or 0,
+        say(('  %-' .. W .. 's %7d hit %6d miss (%d shared) over %5d file(s)  %5.1f%% reuse%s'):format(
+            e[1], pp.hit or 0, pp.miss or 0, pp.shared or 0, pp.files or 0,
             100 * (pp.hit or 0) / math.max(1, (pp.hit or 0) + (pp.miss or 0)),
             (pp.nofile or 0) > 0
                 and (' · %d subject(s) with no file'):format(pp.nofile) or ''))

@@ -2067,3 +2067,28 @@ test('exprlint: the rule table — every rule complete, FIX_WHY derived from it,
     ok(findings_at('h', 6)['pseudo-ternary'], 'a and nil or b')
     ok(not findings_at('h', 7)['pseudo-ternary'], 'a and 1 or b')
 end)
+
+-- (CART-1890: THE EXTRACTOR'S TREE IS REUSED FOR A FILE ENDING IN A NEWLINE. expr keys its peek on store.content's
+-- lines joined — no final newline — while the extractor put the tree under the FILE'S bytes: for nearly every file the
+-- keys differed and expr re-parsed a text the process already held)
+test('expr: a file ending in a newline reuses the extractor\'s tree through parsecache (CART-1890)', function ()
+    if not ready('lua') then skip 'no lua parser' end
+    local root = vim.fn.tempname()
+    vim.fn.mkdir(root, 'p')
+    local bytes = 'local function f(x)\n  local y = x + 1\n  return y\nend\nreturn f\n'
+    local fd = assert(io.open(root .. '/a.lua', 'w')); fd:write(bytes); fd:close()
+    local pcache = require 'cartograph.parsecache'
+    pcache.clear()
+    store.ingest(ts.extract(root))
+    local view = require('cartograph.parseview').view(bytes, 'lua')
+    ok(pcache.peek(view, 'lua') ~= nil, 'the extractor put its tree under the file\'s bytes (ingest keeps it)')
+    local f
+    for _, n in ipairs(store.data.nodes) do if n.name == 'f' then f = n end end
+    expr.parse_release()
+    local s0 = expr.parse_stats()
+    local e = expr.of(store, f.id)
+    local s1 = expr.parse_stats()
+    vim.fn.delete(root, 'rf')
+    eq(1, s1.shared - s0.shared, 'served by the shared tree, not re-parsed')
+    eq(2, e and #e.fl.stmts, 'and the rows are the function\'s')
+end)
