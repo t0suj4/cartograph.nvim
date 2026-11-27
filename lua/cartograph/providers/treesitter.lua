@@ -9983,6 +9983,15 @@ local function drop_overrides(nodes, edges, exact, tail)
     end
     M._keyed_binds(bound, edges) -- (a def `alias.m` through ANOTHER binder of the name is no override, CART-2163)
     local declares = {}                 -- file -> member name -> true
+    -- (a module table's members of ANY value — `M.load = memo { … }` — are declared too: a patch replacing one is an
+    -- override, CART-1888)
+    for _, nd in ipairs(nodes or {}) do
+        if nd.kind == 'module' and nd.mfld and nd.file then
+            local d = declares[nd.file]
+            if not d then d = {}; declares[nd.file] = d end
+            for _, m in ipairs(nd.mfld) do d[m] = true end
+        end
+    end
     for _, nd in ipairs(nodes or {}) do
         if nd.file and nd.name and (nd.kind == 'function' or nd.kind == 'method') then
             local mem = nd.name:match('([%w_]+)$')
@@ -10035,6 +10044,16 @@ function M._var_defs(list)
     return list
 end
 M._drop_overrides = drop_overrides -- (relink applies it to the merged graph: via M, the function is at the upvalue limit)
+-- ★ A RUNTIME PATCH IS A WITNESS, NOT A TARGET (CART-1888). `local idx = getmetatable(node).__index; idx.id = function`
+-- replaces a member of a FOREIGN type (a tree-sitter node), so the name names that type's member, and the original has
+-- no node in the graph. Dropped from the name indexes, the patch stopped witnessing anything: `it.id(k)` (an
+-- interner) fell to the one `id` left, approvals.lua's M.id, 12 wrong joins on our own tree. Kept, it keeps a name
+-- ambiguous; and a call it would be picked for alone is refused `ambiguous` with it (the patch + the unseen original)
+-- — unless the call is in the patch's own file, where the patch has run. -> resolve's results, gated
+function M._patch_gate(file, t, inferred, refused, ext)
+    if t and t.rtpatch and t.file ~= file then return nil, nil, refusal('ambiguous', { t }) end
+    return t, inferred, refused, ext
+end
 
 --- ONE REGISTRATION, ONE RECORD (CART-0627, and it is what made CART-0623's
 --- `par` column red on six corpora).
@@ -10717,6 +10736,9 @@ local MATCH_OPTS = { match_limit = 65536 }
                     -- an INCLUDER by its body (php): which parameter ends the path it includes (CART-2126)
                     incl = spec.def_includes and spec.def_includes(defn, src, file) or nil,
                     globals = spec.fn_globals and spec.fn_globals(defn, src) or nil, -- (php `global $x`, CART-1903)
+                    -- (a runtime patch into a foreign metatable: an override that STAYS in the name indexes as a
+                    -- witness the member belongs to a foreign type, never a foreign call's target — CART-1888)
+                    rtpatch = spec.def_patch and spec.def_patch(defn, src) or nil,
                     -- declared inside `extern "C"` (C/C++ join bridge, CART-1079)
                     clink = spec.clink and spec.clink(defn, src) or nil,
                     -- file-local by linkage (C `static`, a macro in a source file): confined (CART-1081)
@@ -12490,7 +12512,9 @@ local MATCH_OPTS = { match_limit = 65536 }
                 -- (or the `return { k = f }` literal it ends with: export key -> the local def it names, CART-2141)
                 mlit = spec.module_literal and spec.module_literal(tsroot, src) or nil,
                 -- (the namespace aliases it declares, `namespace i = v8::internal;` -> { i = 'v8::internal' }, CART-2174)
-                nsal = spec.ns_aliases and spec.ns_aliases(tsroot, src) or nil }
+                nsal = spec.ns_aliases and spec.ns_aliases(tsroot, src) or nil,
+                -- (the members its module table holds, any value — drop_overrides' declared set, CART-1888)
+                mfld = spec.module_fields and spec.module_fields(tsroot, src, vim.split(src, '\n', { plain = true })) or nil }
             if spec.aperture_query then
                 local aq = parse_query(lang, spec.aperture_query)
                 if aq then
@@ -12639,7 +12663,7 @@ local MATCH_OPTS = { match_limit = 65536 }
     local aperture_refusal = aperture_refuser(ns_pfx, apertures, global_witness)
     local project_classes -- CART-1077: lazily, the class names the project defines, extends or implements
     M._set_clink(nodes, edges) -- the C/C++ join bridge's extern "C" evidence + included sources (CART-1079/1081)
-    local function resolve(name, file)
+    local function resolve_name(name, file)
         -- 1-2 char names are shadow-bait for WORKSPACE matching (pattern
         -- vars, loop counters — noise-dominated in every language), but a
         -- name with a SAME-FILE def has a definite binder: silently
@@ -12999,6 +13023,8 @@ local MATCH_OPTS = { match_limit = 65536 }
         end
         return nil, nil, nil, prof_ext(spec, name) or EXT.nodef
     end
+    -- (a runtime patch is a WITNESS, not a target: a foreign call it would be picked for is refused, CART-1888)
+    local function resolve(name, file) return M._patch_gate(file, resolve_name(name, file)) end
     -- single-assignment literal flow: `$fn = 'compute'; $fn(3)` resolves —
     -- but ONLY when the variable has exactly one def in the function (two
     -- defs mean a branch chose, and we will not pick sides)
@@ -13636,6 +13662,7 @@ local function build_symtab(nodes)
             -- `override` rides along or the monkey-patch fence dies in the copy
             -- and the parallel graph disagrees with the inline one (CART-0616)
             override = n.override,
+            rtpatch = n.rtpatch, -- (the patch witness, M._patch_gate — CART-1888)
             -- (the arity pass reads a varargs mark and a synthesized member's mark; resolve's synth filter reads ovl, CART-2121)
             variadic = n.variadic, synth = n.synth, ovl = n.ovl,
             params = n.params, locals = n.locals, dfdef = dfdef }
@@ -13806,7 +13833,7 @@ function M._relink(data, touched, opts)
     local bind_of, binding_reaches = binding_index(data.edges, function () return data.extends, data.implements, exact end)
     local project_classes -- CART-1077: lazily, the class names the project defines, extends or implements
     M._set_clink(data.nodes, data.edges) -- the C/C++ join bridge's extern "C" evidence + included sources (CART-1079/1081)
-    local function resolve(name, file)
+    local function resolve_name(name, file)
         -- short names: same-file tier only (see extract's resolve, the
         -- synjs q3 witness); cross-file fallbacks stay noise-gated
         local short = #name < 3
@@ -14140,6 +14167,8 @@ function M._relink(data, touched, opts)
         end
         return nil, nil, nil, prof_ext(spec, name) or EXT.nodef
     end
+    -- (a runtime patch is a WITNESS, not a target: a foreign call it would be picked for is refused, CART-1888)
+    local function resolve(name, file) return M._patch_gate(file, resolve_name(name, file)) end
     local n = 0
     -- CALL ACCESS is representation-neutral (callview, the record-fold PEAK arc):
     -- relink's base resolve loop + the cbarg pre-scan + the pipeline (via ctx.cv)

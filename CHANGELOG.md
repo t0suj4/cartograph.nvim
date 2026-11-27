@@ -2,6 +2,19 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-27 — a runtime patch is no call target (CART-1888)
+
+- A lua def assigned into a foreign metatable (`local idx = getmetatable(node).__index; idx.named_child = function …`)
+  is marked `rtpatch` (spec.def_patch). It stays in the name indexes as a WITNESS that the member belongs to a foreign
+  type, so a name it shares stays ambiguous; a call in another file that would pick it alone is refused `ambiguous`
+  with it as the candidate. In its own file, where the patch has run, it still answers.
+- A module node records the members its table holds of any value (`mfld`, spec.module_fields): `M.load = memo { … }`
+  mints no def, so `pm.load = function …` in a test was taken for a definition. It is now an `override`, out of the
+  name indexes like any other patch of a declared member.
+- On our own tree: 116 product calls no longer land in test instrumentation (60 `pm.load`, 55 a TSNode mock's
+  `named_child`, 1 `cache._artifact_key`); bnw, desynced and factorio unchanged. Calls through a real node type
+  (`Band:named`, 146) still join by name and wait on receiver typing (CART-1621).
+
 ## 2026-11-27 — file-level calls get a target and an owner (CART-1885)
 
 - A bare call outside every function, refused `samefile` between block-local definitions of one name (lua's

@@ -2326,6 +2326,80 @@ return {
     -- not write" -- so the strictness fails toward disclosure, never toward a
     -- guessed prologue.
     module_table = function (lines) return module_table_name(lines) end,
+    -- ★ A MEMBER THE MODULE TABLE HOLDS, WHATEVER ITS VALUE (CART-1888): `M.load = validity.memo { … }` mints no def —
+    -- the value is a callable table, not a function — so a spec's runtime patch `pm.load = function … end` (pm the
+    -- required module) was the only `load` the name join knew, and 25 product calls joined into the test. The names the
+    -- file assigns into its module table at the top level -> module node `mfld`; drop_overrides counts them as declared
+    module_fields = function (tsroot, src, lines)
+        local mt = module_table_name(lines)
+        if not mt then return nil end
+        local out
+        for _, st in tsutil.inamed, tsroot, -1 do
+            if st:type() == 'assignment_statement' then
+                local vl = st:named_child(0)
+                for _, v in tsutil.inamed, vl or st, -1 do
+                    if v:type() == 'dot_index_expression' then
+                        local t, f = v:field('table')[1], v:field('field')[1]
+                        if t and f and t:type() == 'identifier' and node_text(t, src) == mt then
+                            out = out or {}; out[#out + 1] = node_text(f, src)
+                        end
+                    end
+                end
+            end
+        end
+        if out then table.sort(out) end
+        return out
+    end,
+    -- ★ A DEF ASSIGNED INTO A FOREIGN METATABLE IS A RUNTIME PATCH, NOT A MEMBER (CART-1888). tests/treewalk_spec.lua's
+    -- `local idx = getmetatable(root).__index; idx.named_child = function … end` instruments TSNode, and the name join read
+    -- it as THE `named_child` def: 78 product `x:named_child(i)` calls joined into the test. A function assigned into a
+    -- table whose root is a local bound to `getmetatable(…)` (indexed or not) — the nearest binding before the statement,
+    -- in any enclosing block — is marked an override: kept as a node, left out of the name indexes
+    def_patch = function (defn, src)
+        local el = defn:parent()
+        local asg = el and el:parent()
+        if not (asg and asg:type() == 'assignment_statement') then return nil end
+        local vl = asg:named_child(0)
+        local var = vl and vl:named_child(0)
+        local t = var
+        while t and (t:type() == 'dot_index_expression' or t:type() == 'method_index_expression'
+            or t:type() == 'bracket_index_expression') do t = t:field('table')[1] end
+        if not (t and t ~= var and t:type() == 'identifier') then return nil end
+        local name = node_text(t, src)
+        local function getmeta(e)
+            while e and (e:type() == 'dot_index_expression' or e:type() == 'bracket_index_expression') do e = e:field('table')[1] end
+            if not (e and e:type() == 'function_call') then return false end
+            local callee = e:field('name')[1]
+            local cn = callee and node_text(callee, src)
+            return cn == 'getmetatable' or cn == 'debug.getmetatable'
+        end
+        local stmt = asg
+        while stmt do
+            local blk = stmt:parent()
+            if not blk then return nil end
+            local before = {}
+            for _, c in tsutil.inamed, blk, -1 do
+                if c:id() == stmt:id() then break end
+                before[#before + 1] = c
+            end
+            for k = #before, 1, -1 do
+                local c = before[k]
+                if c:type() == 'variable_declaration' then
+                    local a = c:named_child(0)
+                    local names, vals = a and a:named_child(0), a and a:named_child(1)
+                    local i = 0
+                    for _, nm in tsutil.inamed, names or c, -1 do
+                        i = i + 1
+                        if nm:type() == 'identifier' and node_text(nm, src) == name then
+                            return getmeta(vals and vals:named_child(i - 1)) or nil
+                        end
+                    end
+                end
+            end
+            stmt = blk
+        end
+        return nil
+    end,
     -- (CART-2141) a file ending in `return { k = f, … }` names each export as exactly as `M.k`: key -> the local def it
     -- names — an identifier value names that local, a function literal the field def minted under the key. Any other
     -- field (a computed key, a call, a nested table) is left out; a chunk ending otherwise answers nil

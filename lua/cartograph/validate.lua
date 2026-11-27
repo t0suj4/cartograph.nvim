@@ -28,6 +28,7 @@ M.NODE_FIELDS = {
     -- extraction facts
     params = true, locals = true, arrow = true, vfn = true, torn = true, decl = true, macro = true, cbarg = true,
     globals = true, -- (php) the names a function declares `global` (spec.fn_globals, CART-1903)
+    mfld = true, -- (lua module node) the members its module table holds, any value (spec.module_fields, CART-1888)
     variadic = true, -- a varargs def: params are the fixed prefix (CART-0676)
     unparsed = true, df = true, flow = true, data = true, ctype = true, ret = true,
     noparser = true, -- an unparsed module whose language has NO PARSER on the host: the language (CART-2131)
@@ -126,6 +127,7 @@ M.NODE_FIELDS = {
     -- folded flow slice (flow.fold, same lifecycle): _flow = store ref, _flow0/_flown =
     -- row slice, _flowp0/_flowpn = params slice.
     _flow = true, _flow0 = true, _flown = true, _flowp0 = true, _flowpn = true,
+    rtpatch = true, -- (CART-1888) a runtime patch into a foreign metatable (spec.def_patch): a witness in the name indexes, never a foreign call's target (M._patch_gate)
     override = true, -- (CART-0616) the monkey-patch fence: a def that overrides a member its own imported module
                      -- declares, kept OUT of the name indexes and marked here — a finding, not a secret (CART-0717)
     anon = true,     -- (CART-1490) an anonymous fn (callback, returned closure `X#ret`): never a call target by name,
