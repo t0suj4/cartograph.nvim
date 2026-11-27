@@ -2,6 +2,17 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-27 — a Lua metatable holds Lua values (CART-2356)
+
+- flowtype walks lua, go and javascript in one solve, and unknown code's value (EXT) is one object for all of them.
+  JavaScript's `Object.assign` / `setPrototypeOf` with EXT as the target gave EXT JS prototypes (luajs/pack.js's
+  arrays and callbacks), and a Lua `setmetatable(c, getmetatable(v))` with v unknown code read EXT's `__index` through
+  them: 33 JS functions were a Lua table's `__index` handlers (cinterp/facts.lua). A Lua link (setmetatable's) now skips
+  a prototype or handler whose source file is another language's (`G7.objlang`); an object with no file — EXT, a
+  native, a type — is kept, and EXT keeps its prototypes for the escape closure.
+- lua/ snapshot: exact 470 unchanged; 126 partial answers lost their verdict and 42 answers gained a partial one
+  (every mover partial on both sides — the leaked handlers' taint had reshaped which partials existed).
+
 ## 2026-11-27 — Lean 4: definitions and references (CART-1882)
 
 - A Lean 4 spec on tree-sitter-lean (github.com/Julian/tree-sitter-lean, MIT; vetted at f35fa9b1ad and installed

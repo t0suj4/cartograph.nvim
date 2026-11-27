@@ -6289,3 +6289,45 @@ test('flowtype: the metatable slot is read raw — an __index FUNCTION is not ca
     local v1 = R.verdict(call('getmetatable(H):go'))
     ok(not (v1 and v1.kind == 'exact'), 'getmetatable(H) is the metatable, which has no go — no exact X.go: ' .. vim.inspect(v1))
 end)
+
+-- (CART-2356: one solve walks lua and javascript, and unknown code's value EXT is ONE object for both. JS's
+-- setPrototypeOf / Object.assign with EXT as the target gave EXT JS prototypes; a Lua `setmetatable(c,
+-- getmetatable(v))` with v unknown code read EXT's __index through that chain, and JS functions became the Lua table's
+-- __index handlers — a load on c called them. A Lua metatable holds Lua values)
+test('flowtype: a JS function never becomes a Lua table\'s __index handler through unknown code (CART-2356)', function ()
+    if not parser_available('lua') or not parser_available('javascript') then skip 'no lua / javascript parser' end
+    local root = tree({
+        ['pack.js'] = table.concat({
+            'const ext = require("notintree");',
+            'class Box { constructor() {} go() { return 1; } }',
+            'Object.setPrototypeOf(ext, [function () { return new Box(); }]);',
+        }, '\n') .. '\n',
+        ['m.lua'] = table.concat({
+            'local A, B = {}, {}',
+            'function A.go(self) return 1 end',
+            'function B.go(self) return 2 end',
+            'local ext = require("alsonotintree")',
+            'local c = setmetatable({}, getmetatable(ext))',
+            'local function u() return c.k:go() end',
+            'return u',
+        }, '\n') .. '\n',
+    })
+    store.ingest(ts.extract(root))
+    local callrec = require 'cartograph.callrec'
+    local function call(full) for _, c in ipairs(store.data.calls) do if callrec.full(c) == full then return c end end end
+    local R = flowtype.solve(store, { open = false, ctx = false, exp = 'expose' })
+    vim.fn.delete(root, 'rf')
+    local I = R.internals
+    -- (c: the Lua table setmetatable gave unknown code's metatable; its prototypes — handlers included — read)
+    local c, langs = nil, {}
+    for o, lab in pairs(I.obinfo) do if tostring(lab):match('^tbl:m%.lua:4:') then c = o end end
+    ok(c, 'the Lua table c')
+    for p in pairs(I.protos[c] or {}) do
+        local fp = I.fnports[p]
+        local lab = tostring((fp and fp.id) or I.obinfo[p])
+        langs[#langs + 1] = lab
+    end
+    for _, lab in ipairs(langs) do ok(not lab:match('pack%.js'), 'no JavaScript object is a prototype of a Lua table: ' .. vim.inspect(langs)) end
+    -- (and unknown code itself stays one: a load through c is unknown code's)
+    ok(vim.tbl_contains(langs, 'external'), 'unknown code is still c\'s prototype: ' .. vim.inspect(langs))
+end)

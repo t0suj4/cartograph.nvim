@@ -1188,7 +1188,29 @@ local function build(store, opts)
     -- (`setmetatable(t, { __index = idx })`: every object at t has every object at idx as a prototype — linked when
     -- EITHER side gains one; linking only on t's arrivals lost an idx object that came later, an ORDER-dependent miss)
     local protos_rev = {}
+    -- ★ A LUA METATABLE HOLDS LUA VALUES (CART-2356). One solve walks lua, go and javascript files, and their objects
+    -- meet in the ports they share — above all unknown code's value, EXT, ONE object for every language: the JS
+    -- walker's `Object.assign(t, s)` / setPrototypeOf with t holding EXT gave EXT prototypes (luajs/pack.js's arrays
+    -- and callbacks), and a Lua `setmetatable(c, getmetatable(v))` with v unknown code read EXT's `__index` THROUGH
+    -- that chain — 33 JavaScript functions became a Lua table's __index handlers (cinterp/facts.lua's relocate), each
+    -- replayed to 277 readers. A JS function or table can never be a Lua metatable's __index: a LUA link (setmetatable's,
+    -- `lua`) skips a prototype whose source file is another language's. An object with no file — EXT itself, a native,
+    -- a type, a host table — is every language's and is kept. -> 'lua' | 'js' | 'go' | nil
+    local OLANG = {}
+    local LANG_EXT = { lua = 'lua', js = 'js', jsx = 'js', ts = 'js', tsx = 'js', mjs = 'js', cjs = 'js', mts = 'js',
+        cts = 'js', go = 'go' }
+    function G7.objlang(o)
+        local l = OLANG[o]
+        if l == nil then
+            local s = tostring((fnports[o] and fnports[o].id) or obinfo[o] or '')
+            local file = s:match('^([^:]+)::') or s:match('^%a+:([^:]+):%d')
+            l = file and LANG_EXT[file:match('%.(%w+)$') or ''] or false
+            OLANG[o] = l
+        end
+        return l or nil
+    end
     local function protolink(o, c, lua, via)
+        if lua then local l = G7.objlang(c); if l and l ~= 'lua' then return end end
         -- (a lua __index FUNCTION: each load on o calls it, CART-1703 — and it stays a prototype: the field rosters see a
         -- function there and refuse, rename-field / reshape. A NATIVE one too — `__index = assert` answers the table:
         -- bindcall runs its model, or the call is lost and the load tainted. As a table it had read the native's absent
