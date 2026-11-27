@@ -2,6 +2,21 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-27 — Lean 4: definitions and references (CART-1882)
+
+- A Lean 4 spec on tree-sitter-lean (github.com/Julian/tree-sitter-lean, MIT; vetted at f35fa9b1ad and installed
+  through pkgit as ~/.local/share/nvim/site/parser/lean.so — the vetting is on CART-1882). Definitions: theorem / def /
+  abbrev / instance / axiom / opaque, named by their namespace; structure / inductive as type nodes. References: every
+  identifier in a term, less the defining ones; a DOTTED reference resolves only as an exact suffix of a definition's
+  full name (`alt_keys` + `exact_only_key`), never by its tail; binders are parameters and shadow; `import` edges.
+  A definition is torn only when its NAME or its namespace is damaged (an unparsed scope command), not by an error in
+  its proof body.
+- NOT modelled (the spec says so): open / export, dot notation by type, fields / constructors, notation / macro /
+  syntax, `where` helpers; tree-sitter-lean leaves ERROR regions where Lean outruns it.
+- flowpath/lean (flowpath f12870c, 119 files): before, 2 files / 12 nodes indexed; now 2,904 definitions + 113 types,
+  0 torn, 257 imports, 14,444 of 200,200 references resolved, 0 dotted references joined to a target whose name does
+  not end with the spelling. Cache v422.
+
 ## 2026-11-27 — the metatable slot is read raw (CART-2036)
 
 - flowtype: a load of a HIDDEN field (the metatable slot `\1mt`, read by getmetatable and every metamethod lookup)

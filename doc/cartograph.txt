@@ -33,8 +33,8 @@ statements) beside real source, and lets you stage multi-file edits — merge
 clones, move functions, extract modules — that preview as diffs, apply
 through a journal, and undo byte-exact.
 
-Seventeen languages ship specs (lua, c, cpp, python, javascript, typescript,
-php, ruby, java, go, rust, haskell, scheme, zig, odin, bash, erlang) plus
+Eighteen languages ship specs (lua, c, cpp, python, javascript, typescript,
+php, ruby, java, go, rust, haskell, scheme, zig, odin, bash, erlang, lean) plus
 vue/svelte single-file components. Everything cross-file is name-matched and marked `~`
 unless an oracle proved it; ambiguity refuses to link rather than guess.
 

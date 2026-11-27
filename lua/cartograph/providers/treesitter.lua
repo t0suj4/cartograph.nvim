@@ -887,6 +887,7 @@ M.spec.scheme = require 'cartograph.spec.scheme'
 M.spec.javascript = require 'cartograph.spec.javascript'
 M.spec.go = require 'cartograph.spec.go'
 M.spec.haskell = require 'cartograph.spec.haskell'
+M.spec.lean = require 'cartograph.spec.lean' -- (CART-1882: tree-sitter-lean, installed through pkgit)
 M.spec.erlang = require 'cartograph.spec.erlang'
 M.spec.rust = require 'cartograph.spec.rust'
 M.spec.python = require 'cartograph.spec.python'

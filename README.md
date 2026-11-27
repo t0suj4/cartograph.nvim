@@ -52,8 +52,10 @@ specific adapters — framework entry points, FSM browsing, the live oracle,
 database links — are plain `setup{}` blocks; [`examples/`](examples/) has
 complete wirings to copy from.
 
-Seventeen languages (lua, c, cpp, python, js, ts, php, ruby, java, go, rust,
-haskell, scheme, zig, odin, bash, erlang) plus vue/svelte single-file components.
+Eighteen languages (lua, c, cpp, python, js, ts, php, ruby, java, go, rust,
+haskell, scheme, zig, odin, bash, erlang, lean) plus vue/svelte single-file components.
+(Lean 4 needs the tree-sitter-lean grammar installed, and covers definitions and references only: see
+`lua/cartograph/spec/lean.lua` for what it does not model.)
 Everything cross-file is name-matched and marked `~` unless an oracle proved
 it; ambiguity refuses to link rather than guess.
 
