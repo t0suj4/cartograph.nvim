@@ -2008,7 +2008,8 @@ local function litval(n, src, spec, depth)
         for _, item in inext, n, -1 do
             if item:named() and not tsutil.is_comment(item) then
                 count = count + 1
-                if count > LIT_ITEMS then break end
+                -- (a TRUNCATED literal is no complete roster: the var says so, dtrunc — dispatchtab reads it open, CART-2339)
+                if count > LIT_ITEMS then M._LIT_CUT = true; break end
                 local it = item:type()
                 if it == 'initializer_pair' then
                     -- C designated initializer: .field = value
@@ -2061,6 +2062,7 @@ local function litval(n, src, spec, depth)
     end
     return nil
 end
+M._litval = litval -- (a post-pass reads a literal the graph did not keep: `M.VERBS = { … }`, dispatchtab, CART-2339)
 
 -- a callable ARGUMENT shape, classified at parse time (they are free
 -- here; recovering them later means re-reading source):
@@ -10953,6 +10955,7 @@ local MATCH_OPTS = { match_limit = 65536 }
                 if not seen_var[id] then
                     seen_var[id] = true
                     local uv = valn and M._lit_unwrap(valn, spec) -- (go's expression_list, CART-0826; through M: extract is at the 60-upvalue limit)
+                    M._LIT_CUT = nil
                     local d = uv and (spec.litdata_types or {})[uv:type()]
                         and litval(uv, src, spec, 0) or nil
                     local torn = torn_of(defn, sp)
@@ -10961,6 +10964,7 @@ local MATCH_OPTS = { match_limit = 65536 }
                         torn = torn, decl = declonly or nil,
                         ty = spec.decl_type and spec.decl_type(namen, src) or nil, -- the declared type as written (CART-0696)
                         data = type(d) == 'table' and d or nil,
+                        dtrunc = (type(d) == 'table' and M._LIT_CUT) or nil, -- (past LIT_ITEMS somewhere inside, CART-2339)
                         vlocal = spec.var_local and spec.var_local(defn) or nil,
                         vext = spec.var_extern and spec.var_extern(defn, src, file) or nil } -- (CART-2224, CART-2226)
                     if spec.decl_class then -- (CART-2119: a global receiver's class)

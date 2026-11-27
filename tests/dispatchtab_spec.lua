@@ -410,3 +410,131 @@ test('use axis: a table literal\'s key is no read of a same-named local, sequent
     eq(uses(data), uses(got), 'parallel agrees')
     vim.fn.delete(root, 'rf')
 end)
+
+-- (CART-2339: F1-F3 — the same population through pcall's first argument, a depth-2 field, field-defined arms, and a
+-- single-assignment local; a reassigned local is refused and counted)
+local FORMS = table.concat({
+    'local M = {}',                                                                          -- 0
+    'local OPS = { add = function (a, b) return a + b end, sub = function (a, b) return a - b end }', -- 1
+    'function M.run1(k, a, b) return pcall(OPS[k], a, b) end',                               -- 2  F1
+    'local function v_one(x) return x end',                                                  -- 3
+    'local function v_two(x) return x end',                                                  -- 4
+    "local VERBS = { one = { run = v_one, doc = 'x' }, two = { run = v_two } }",             -- 5
+    'function M.run2(k, x) return VERBS[k].run(x) end',                                      -- 6  F2 depth 2
+    'function M.run3(k, x) local v = VERBS[k]; return pcall(v.run, x) end',                  -- 7  F3 + F1
+    'function M.run4(k, x) local f = OPS[k]; return f(x, x) end',                            -- 8  F3 depth 1
+    'M.FAMILIES = {}',                                                                       -- 9
+    'function M.FAMILIES.tonumber(r) return r end',                                          -- 10
+    'function M.FAMILIES.tostring(r) return r end',                                          -- 11
+    'function M.run5(k, r) local fam = M.FAMILIES[k]; return fam(r) end',                    -- 12 a PATH table: open
+    'function M.run6(k, x) local v = VERBS[k]; v = VERBS.one; return v.run(x) end',          -- 13 reassigned: refused
+    'local T = {}',                                                                          -- 14
+    'function T.a(x) return x end',                                                          -- 15
+    'function T.b(x) return x end',                                                          -- 16
+    'function M.run7(k) return T[k](1) end',                                                 -- 17 F0 over field-defined arms
+    'local P = { F = {} }',                                                                  -- 18 P itself closed
+    'function P.F.a(x) return x end',                                                        -- 19
+    'function P.F.b(x) return x end',                                                        -- 20
+    'function M.run8(k) return pcall(P.F[k]) end',                                           -- 21 a PATH table: still open
+    'return M',
+}, '\n') .. '\n'
+
+test('dispatchtab: pcall(T[k]), T[k].run, field-defined arms and a one-assignment local reach the arms (CART-2339)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local data = tree({ ['m.lua'] = FORMS })
+    local s = DT.attach(data)
+    local got = {}
+    for _, e in ipairs(data.edges) do
+        if e.pop and e.pop.rule == 'dispatch-table' then
+            got[#got + 1] = ('%s>%s %s %s'):format(e.from:match('::(.-)@'), e.to:match('::(.-)@'), e.pop.closed and 'closed' or 'open', tostring(e.pop.via))
+        end
+    end
+    table.sort(got)
+    eq({ 'M.run1>add closed pcall', 'M.run1>sub closed pcall',
+        'M.run2>v_one closed depth2', 'M.run2>v_two closed depth2',
+        'M.run3>v_one closed pcall+alias', 'M.run3>v_two closed pcall+alias',
+        'M.run4>add closed alias', 'M.run4>sub closed alias',
+        'M.run5>M.FAMILIES.tonumber open alias', 'M.run5>M.FAMILIES.tostring open alias',
+        'M.run7>T.a closed nil', 'M.run7>T.b closed nil',
+        'M.run8>P.F.a open pcall', 'M.run8>P.F.b open pcall' }, got,
+        'every form reaches its arms; the PATH table is open; run6 (a reassigned local) reaches nothing')
+    eq(6, s.forms, 'six call sites in the new forms')
+    eq(1, s.alias_refused, 'the reassigned local is counted, not followed')
+end)
+
+test('dispatchtab: a literal cut at LIT_ITEMS is open; depth-2 function-literal arms are the population (CART-2339)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local big = {}
+    for i = 1, 70 do big[#big + 1] = ('k%d = function () return %d end'):format(i, i) end
+    local data = tree({ ['m.lua'] = table.concat({
+        'local M = {}',
+        'local BIG = { ' .. table.concat(big, ', ') .. ' }',
+        'local D = { one = { run = function () return 1 end }, two = { run = function () return 2 end } }',
+        'function M.big(k) return pcall(BIG[k]) end',
+        'function M.deep(k) return D[k].run() end',
+        'return M' }, '\n') .. '\n' })
+    local var
+    for _, n in ipairs(data.nodes) do if n.name == 'BIG' and n.kind == 'var' then var = n end end
+    eq(true, var.dtrunc, 'the 70-entry literal is marked cut')
+    DT.attach(data)
+    local closed, deep = {}, 0
+    for _, e in ipairs(data.edges) do
+        if e.pop and e.pop.rule == 'dispatch-table' then
+            closed[e.from:match('::(.-)@')] = e.pop.closed
+            if e.from:match('M%.deep') then deep = deep + 1 end
+        end
+    end
+    eq(false, closed['M.big'], 'a truncated roster is a lower bound: open')
+    eq(true, closed['M.deep'], 'the depth-2 literal is closed')
+    eq(2, deep, 'both `run` function literals')
+end)
+
+test('dispatchtab: a literal assigned to a module FIELD (`M.VERBS = { … }`) is the roster of `M.VERBS[k]` (CART-2339)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    -- (agent.lua's verb table: no var node holds the literal; the arms are read off its one top-level assignment)
+    local data = tree({ ['m.lua'] = table.concat({
+        'local M = {}',
+        'local function v_a(s) return 1 end',
+        'local function v_b(s) return 2 end',
+        'M.VERBS = {',
+        "  a = { run = v_a, doc = 'x' },",
+        '  b = { run = v_b },',
+        '}',
+        'local function answer(verb)',
+        '  local v = M.VERBS[verb]',
+        '  return pcall(v.run, 1)',
+        'end',
+        'local function param(f) return f(1) end', -- (a parameter call: no dispatch, not counted as refused)
+        'return M, answer, param' }, '\n') .. '\n' })
+    local s = DT.attach(data)
+    local got = {}
+    for _, e in ipairs(data.edges) do
+        if e.pop and e.pop.rule == 'dispatch-table' then
+            got[#got + 1] = ('%s>%s %s'):format(e.from:match('::(.-)@'), e.to:match('::(.-)@'), e.pop.closed and 'closed' or 'open')
+        end
+    end
+    table.sort(got)
+    eq({ 'answer>v_a open', 'answer>v_b open' }, got, 'the verb table\'s `run` arms, open (a module field)')
+    eq(0, s.alias_refused, 'a parameter callee is no refused alias')
+end)
+
+test('dispatchtab: a roster assigned TWICE at top level, and a local declared twice, reach nothing (CART-2339)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local data = tree({ ['m.lua'] = table.concat({
+        'local M = {}',
+        'local function v_a(s) return 1 end',
+        'local function v_b(s) return 2 end',
+        'M.VERBS = { a = { run = v_a }, b = { run = v_b } }',
+        'M.VERBS = { a = { run = v_b }, b = { run = v_a } }', -- (which literal holds? not one: no roster)
+        'local function answer(verb) local v = M.VERBS[verb]; return v.run(1) end',
+        'local OPS = { add = function () return 1 end, sub = function () return 2 end }',
+        'local function twice(k, j) local f = OPS[k]; local f = OPS[j]; return f() end', -- (which f? refused)
+        'return M, answer, twice' }, '\n') .. '\n' })
+    local s = DT.attach(data)
+    local got = {}
+    for _, e in ipairs(data.edges) do
+        if e.pop and e.pop.rule == 'dispatch-table' then got[#got + 1] = e.from:match('::(.-)@') .. '>' .. e.to:match('::(.-)@') end
+    end
+    eq({}, got, 'no edges from a twice-assigned roster or a twice-declared local')
+    eq(1, s.alias_refused, 'the redeclared local is counted')
+end)

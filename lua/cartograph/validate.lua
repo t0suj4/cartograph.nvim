@@ -127,6 +127,7 @@ M.NODE_FIELDS = {
     -- folded flow slice (flow.fold, same lifecycle): _flow = store ref, _flow0/_flown =
     -- row slice, _flowp0/_flowpn = params slice.
     _flow = true, _flow0 = true, _flown = true, _flowp0 = true, _flowpn = true,
+    dtrunc = true, -- (CART-2339) a var's literal data was cut at LIT_ITEMS: not a complete roster (dispatchtab reads it open)
     rtpatch = true, -- (CART-1888) a runtime patch into a foreign metatable (spec.def_patch): a witness in the name indexes, never a foreign call's target (M._patch_gate)
     override = true, -- (CART-0616) the monkey-patch fence: a def that overrides a member its own imported module
                      -- declares, kept OUT of the name indexes and marked here — a finding, not a secret (CART-0717)

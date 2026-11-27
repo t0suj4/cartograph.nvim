@@ -2,6 +2,18 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-27 — dispatchtab: pcall, depth-2, field-defined and aliased dispatch (CART-2339)
+
+- The `dispatchtab` post-pass reaches a table's arms through more spellings of the same dispatch (the
+  dispatch-through-data report's F1-F3): `pcall(T[k], …)` / `xpcall`; `T[k].run(…)` (depth-2 arms, the literal's
+  `run` field); arms DEFINED as `function T.x`; and `local v = T[k]` followed by `v(…)` / `v.run(…)` /
+  `pcall(v.run, …)` when v has one assignment in the function (a reassigned alias is refused and counted,
+  `alias_refused`). A module-field roster (`M.VERBS = { … }`, `M.FAMILIES[k]`) is read from its one top-level
+  assignment and is OPEN. A literal cut at LIT_ITEMS (64) reads open: var nodes carry `dtrunc`. Edges are the same
+  population edges (`pop.rule = 'dispatch-table'`, now with `pop.via`); a post-pass, so no pin moves. Cache v419.
+- lua/: dispatch edges 6 -> 149 (24 new-form sites; agent `answer` -> the verb table's `run` arms, libdiff `M.run` ->
+  `FAMILIES.tonumber` / `.tostring`, terraform `eval` -> `FUNCS.*`); desynced 0 -> 46.
+
 ## 2026-11-27 — cpp: a macro before `class` is repaired (CART-1891)
 
 - `V8_OBJECT class String : public Name { … }` (v8: 98 files) parsed as a function_definition whose declarator is an
