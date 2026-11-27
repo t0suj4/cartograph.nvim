@@ -2,6 +2,16 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-27 — agent answers are deterministic across processes (CART-2337)
+
+- `cone` and `node_find` rows sort by file, then the line as a NUMBER, then the id. They had sorted by (file, line as
+  a string): two definitions on one line tied and came back in pairs() order, which varies per process (25 of 438
+  cones on the self tree), and node_find's `limit` could clip a different row. Visible change: line 9 now sorts before
+  line 10 (it had sorted after).
+- `graph.frontier.examples` are the first 8 unparsed files by path, not by arrival order.
+- Two runs over the same snapshot (1314 callers / callees / cone answers) now parse identical; only JSON object key
+  order differs.
+
 ## 2026-11-27 — edges_callers: one alibi context per graph (CART-1966)
 
 - An empty `edges_callers` answer (and `cone`, which delegates to it) built lint.alibi's whole-graph context — every

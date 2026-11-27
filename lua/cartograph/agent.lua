@@ -349,6 +349,19 @@ end
 M.PROTOCOL = 5 -- 5: the `portability_sites` verb (CART-1951); 4: the `sites` verb (CART-1933); 3: the `selection` verb, the list pane's current item (CART-2101); 2: CHARACTER columns (CART-2086)
 M.POSITIONS = { line = 1, col = 1, unit = 'char' }
 
+-- ★ A ROW ORDER IS TOTAL (CART-2337). Rows sorted by (file, line) alone tied wherever two definitions share a line —
+-- a returned closure and a callback on one line — and table.sort left the tie in the order the rows were collected,
+-- which is pairs() order over a string-keyed set: LuaJIT's per-process string hash, so two runs of the same code over
+-- the same graph answered in different orders (25 of 438 cones on the self tree) and node_find could clip a different
+-- row at its limit. The id breaks every tie; the line compares as a NUMBER ('148' had sorted before '15').
+local function site_lt(a, b)
+    if tostring(a.file) ~= tostring(b.file) then return tostring(a.file) < tostring(b.file) end
+    local la, lb = tonumber(a.line) or math.huge, tonumber(b.line) or math.huge
+    if la ~= lb then return la < lb end
+    return tostring(a.id) < tostring(b.id)
+end
+M._site_lt = site_lt
+
 local function build_graph(store)
     local d = store.data or {}
     local files, unparsed, unparsed_files = 0, 0, {}
@@ -358,11 +371,14 @@ local function build_graph(store)
             files = files + 1
             if n.unparsed then
                 unparsed = unparsed + 1
-                if #unparsed_files < 8 then unparsed_files[#unparsed_files + 1] = n.file end
+                unparsed_files[#unparsed_files + 1] = n.file
                 if n.noparser then nop[n.noparser] = (nop[n.noparser] or 0) + 1 end
             end
         end
     end
+    -- (the EXAMPLES are the first 8 by path, not by node order — the order the files arrived in varied per run, CART-2337)
+    table.sort(unparsed_files)
+    for i = #unparsed_files, 9, -1 do unparsed_files[i] = nil end
     local no_parser = {}
     for l, k in pairs(nop) do no_parser[#no_parser + 1] = { lang = l, files = k } end
     table.sort(no_parser, function (a, b) if a.files ~= b.files then return a.files > b.files end return a.lang < b.lang end)
@@ -1161,8 +1177,7 @@ local function v_node_find(store, args)
     local rank = { exact = 1, tail = 2, substring = 3 }
     table.sort(rows, function (a, b)
         if a.match ~= b.match then return rank[a.match] < rank[b.match] end
-        if a.file ~= b.file then return tostring(a.file) < tostring(b.file) end
-        return tostring(a.line) < tostring(b.line)
+        return site_lt(a, b)
     end)
     local notes = {}
     if #rows > limit then
@@ -2510,8 +2525,7 @@ local function v_cone(store, args)
     end
     table.sort(rows, function (x, y)
         if x.direct ~= y.direct then return x.direct end
-        if tostring(x.file) ~= tostring(y.file) then return tostring(x.file) < tostring(y.file) end
-        return tostring(x.line) < tostring(y.line)
+        return site_lt(x, y)
     end)
     local notes = { refnote }
     -- (an OMITTED direction picked the question — out vs in are opposite answers about one node, and nothing in the
