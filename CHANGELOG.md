@@ -2,6 +2,16 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-27 — cpp: a macro before `class` is repaired (CART-1891)
+
+- `V8_OBJECT class String : public Name { … }` (v8: 98 files) parsed as a function_definition whose declarator is an
+  identifier spelled `class`, and the class body became a function body: member prototypes were minted as free
+  functions, `friend` and fields read as statements. cpp's src_repair blanks the macro (length-preserving), gated on
+  that keyword-as-identifier shape, which no valid C++ has. Cache v418.
+- v8 src/objects (459 files): 97 free-function prototypes that were class members are gone, 6 inline methods are
+  methods; the expression census drops 2446 -> 2142 disagreements (binder:declaration 221/7 -> 109/5). The rest is
+  a different shape (`EXPORT_TEMPLATE_DECLARE(V8_EXPORT_PRIVATE) static …` inside a class body).
+
 ## 2026-11-27 — every lua/ file parses under PUC Lua 5.4 (CART-2125)
 
 - cinterp.lua, irinterp.lua and luajs/libdiff.lua used LuaJIT's 64-bit literal suffix (`0x...ULL`), which PUC Lua 5.4

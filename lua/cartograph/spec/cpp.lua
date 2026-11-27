@@ -244,9 +244,12 @@ local function cpp_macro_repair(root, src)
     -- 467 C++ files and 94% of 7kaa's 514 before any tree is walked, and what
     -- survives costs 2.9% / 4.0% of a cold extract. A superset — it can only save
     -- work, never skip a hit.
+    -- (and `<ident> class <ident>`: the macro BEFORE the keyword, CART-1891)
     if not (src:find('%f[%w_]class%s+[%a_][%w_]*%s+[%a_]')
             or src:find('%f[%w_]struct%s+[%a_][%w_]*%s+[%a_]')
-            or src:find('%f[%w_]union%s+[%a_][%w_]*%s+[%a_]')) then
+            or src:find('%f[%w_]union%s+[%a_][%w_]*%s+[%a_]')
+            or src:find('[%w_]%s+class%s+[%a_]') or src:find('[%w_]%s+struct%s+[%a_]')
+            or src:find('[%w_]%s+union%s+[%a_]')) then
         return nil
     end
     local hits
@@ -261,7 +264,25 @@ local function cpp_macro_repair(root, src)
         end
         return false
     end
+    -- ★ A MACRO BEFORE THE KEYWORD (CART-1891): v8's `V8_OBJECT class String : public Name { … }` (98 files) and
+    -- `V8_OBJECT_INNER_CLASS class FlatContent { … }` read as a function_definition whose TYPE is the macro and whose
+    -- DECLARATOR is an identifier spelled `class` — a keyword, which no C++ identifier can be, so the shape exists only
+    -- as this misread and the gate fabricates nothing. The class body had become the function's compound_statement:
+    -- `friend class X;` and the fields read as statements (v8: 215 friend + 41 other binder:declaration rows left
+    -- after CART-0404). The macro is blanked like the in-between one; the genuine elaborated return
+    -- (`class JitPage* JitPage()`) has a class_specifier TYPE and is untouched
+    local CLASS_KW = { class = true, struct = true, union = true }
     local function scan (n)
+        if n:type() == 'function_definition' then
+            local ty, dc = n:field('type')[1], n:field('declarator')[1]
+            if ty and dc and ty:type() == 'type_identifier' and dc:type() == 'identifier'
+                and CLASS_KW[tsutil.node_text(dc, src)] then
+                local _, _, sb = ty:start()
+                local _, _, eb = ty:end_()
+                hits = hits or {}
+                hits[#hits + 1] = { sb, eb }
+            end
+        end
         if n:type() == 'function_definition' then
             local ty = n:field('type')[1]
             local tt = ty and ty:type()

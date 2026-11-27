@@ -2092,3 +2092,40 @@ test('expr: a file ending in a newline reuses the extractor\'s tree through pars
     eq(1, s1.shared - s0.shared, 'served by the shared tree, not re-parsed')
     eq(2, e and #e.fl.stmts, 'and the rows are the function\'s')
 end)
+
+-- (CART-1891: A MACRO BEFORE `class`. v8 writes `V8_OBJECT class String : public Name {` (98 files): the grammar reads
+-- a function_definition whose type is the macro and whose declarator is an identifier spelled `class`, and the class
+-- BODY became its compound_statement — `friend class F;` and the fields were statements, the members free functions.
+-- The repair blanks the macro, as for the macro between `class` and the name (CART-0404 / 0439))
+test('cpp: a macro BEFORE `class` is repaired — the class, its method, and no body rows from the class (CART-1891)', function ()
+    if not ready('cpp') then skip 'no cpp parser' end
+    local root = vim.fn.tempname()
+    vim.fn.mkdir(root, 'p')
+    local fd = assert(io.open(root .. '/s.cpp', 'w'))
+    fd:write(table.concat({
+        'V8_OBJECT class String : public Name {',
+        ' public:',
+        '  V8_OBJECT_INNER_CLASS class FlatContent {',
+        '   public:',
+        '    int length() const { return n_; }',
+        '   private:',
+        '    int n_;',
+        '  } V8_OBJECT_INNER_CLASS_END;',
+        '  friend class F;',
+        '  void m(int a) { g(a); }',
+        '};',
+        'class JitPage* JitPage() { return 0; }', -- (the genuine elaborated return: not a wreck)
+        '' }, '\n'))
+    fd:close()
+    store.ingest(ts.extract(root))
+    local by = {}
+    for _, n in ipairs(store.data.nodes) do by[n.name] = n end
+    ok(by['String::m'], 'the method is String::m: ' .. vim.inspect(vim.tbl_keys(by)))
+    ok(by['FlatContent::length'], 'the inner class\'s method too')
+    eq(nil, by['m'], 'not a free function m')
+    ok(by['JitPage'], 'the genuine elaborated-return function is untouched')
+    local e = expr.of(store, by['String::m'].id)
+    vim.fn.delete(root, 'rf')
+    eq(1, #e.fl.stmts, 'the method has its one row, not the class body: '
+        .. table.concat(vim.tbl_map(function (st) return tostring(st.t) end, e.fl.stmts), ','))
+end)
