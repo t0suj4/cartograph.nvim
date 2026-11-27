@@ -1690,8 +1690,22 @@ local CALLER_BLOCKERS = { unparsed = true, ['refusal-shadow'] = true, escapes = 
 --- measured premise set (CART-0143), and its reporting precedence — most
 --- SPECIFIC first, not provably_dead's premise order — is why `refused` is
 --- reportable at all.
+-- ★ ONE GRAPH, ONE ALIBI CONTEXT (CART-1966). lint.alibi(store) builds whole-graph maps — every refused call's site
+-- list (refusal_sites), the contract index over every node, the occurrence maps — and returns a per-node closure. Built
+-- per QUERY it was 90% of edges_callers: 20 ms a query on the self tree, ~140 ms on ES server (71k functions), so a
+-- sweep over every function took hours. Memoized ON THE STORE per generation and data table, as edge_provs is (CART-0823)
+local function per_gen(store, key, build)
+    local data, gen = store.data or {}, store.generation or 0
+    local c = store[key]
+    if not (c and c.gen == gen and c.data == data) then
+        c = { gen = gen, data = data, v = build(store, data) }
+        store[key] = c
+    end
+    return c.v
+end
+
 local function callers_empty(store, n)
-    local verdict = require('cartograph.lint').alibi(store)(n)
+    local verdict = per_gen(store, '_alibi_ctx', function (st) return require('cartograph.lint').alibi(st) end)(n)
     local notes, decided = {}, nil
     for _, b in ipairs(verdict.blockers) do
         if CALLER_BLOCKERS[b.kind] and not decided then
@@ -1923,7 +1937,18 @@ local function passed_callers(store, n)
     -- (fit_in_file's rule, over the subject's file: tail-indexed — qualified — defs first, bare ones only if none;
     -- the same exclusions the resolver's index makes: torn, override, decl, anon)
     local qual, bare = {}, {}
-    for _, m in ipairs(store.data.nodes or {}) do
+    -- (the subject's file's definitions, from a per-generation index: this had scanned every node per query, CART-1966)
+    local byfile = per_gen(store, '_fns_by_file', function (_, data)
+        local t = {}
+        for _, m in ipairs(data.nodes or {}) do
+            if m.file and (m.kind == 'function' or m.kind == 'method') then
+                local l = t[m.file]; if not l then l = {}; t[m.file] = l end
+                l[#l + 1] = m
+            end
+        end
+        return t
+    end)
+    for _, m in ipairs(byfile[n.file] or {}) do
         if m.file == n.file and (m.kind == 'function' or m.kind == 'method') and type(m.name) == 'string'
             and not (m.torn or m.override or m.decl or m.anon) then
             if m.name == member then bare[#bare + 1] = m

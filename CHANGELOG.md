@@ -2,6 +2,14 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-27 — edges_callers: one alibi context per graph (CART-1966)
+
+- An empty `edges_callers` answer (and `cone`, which delegates to it) built lint.alibi's whole-graph context — every
+  refused call's site list, the contract index, the occurrence maps — per query. It is memoized on the store per
+  generation and data table, as the edge-provenance index is; the subject file's definitions come from a per-generation
+  index too. Self tree, every 50th function: 20.4 -> 0.49 ms per query (callees 0.15 -> 0.12 ms); 1314 answers
+  identical as sets.
+
 ## 2026-11-27 — expr reuses the extractor's tree (CART-1890)
 
 - `expr`'s parse peeks parsecache under the file's own bytes too: store.content's lines lose the final newline, so
