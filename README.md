@@ -4305,6 +4305,12 @@ nvim --headless -u NONE -l tools/gridgate.lua java
 # It plants two cells that open tickets NAME but nobody had ever emitted: MODIFIER x LOOP
 # (CART-0394) and `for x in xs` (CART-0393).
 nvim --headless -u NONE -l tools/gridgate.lua ruby
+# cpp adds an axis the other two lack: the HEAD, what CONTAINS the method — free, plain class,
+# out-of-line, `class MACRO Foo` and `MACRO class Foo` each with and without a base, inner class,
+# namespace. A macro in a class head dissolves the class in tree-sitter-cpp (TSGAP-0007), so the
+# repairs (CART-0439 extractor, CART-0404 expr re-parse, CART-1891) each have cells; the raw
+# grammar's own wreck is pinned as `grammar:wreck:<head>`. tests/gridgate_spec.lua runs all three.
+nvim --headless -u NONE -l tools/gridgate.lua cpp
 nvim --headless -u NONE -l tools/gridgate.lua java --show expr:try_with_resources_statement
 # --show <class>: the divergence EXPLORER — dump a class's instances with source
 # + the flow={}/df={} sets (the fix-side view); no class lists the classes.

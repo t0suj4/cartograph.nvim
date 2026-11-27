@@ -2,6 +2,22 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-27 — a C++ grid with class heads; the grids run in the suite (CART-1892)
+
+- `tools/gridgate.lua cpp`: a C++ grid (tools/genmatrix.lua) of 3,969 cells — 8 control forms x 7 shells x 5 bodies
+  x chain, minted in 9 HEADS (free, plain class, out-of-line, `class MACRO Foo` and `MACRO class Foo` each with and
+  without a base, inner class, namespace). A cpp cell is looked up by its exact node name and checked for its BOX
+  (the class chain around it), so a class dissolved by a macro head (TSGAP-0007) fails at mint instead of passing
+  under a bare name. Coverage reads the tree after the spec's `src_repair`, as the extractor does; the raw grammar's
+  wreck is pinned apart as `grammar:wreck:<head>`.
+- First mint, pinned: CART-1891's repair misses `MACRO class Foo : public Base` when the base name is 6+ bytes
+  (tree-sitter's error recovery picks a different wreck shape by token length) — 441 cells, CART-2357; and a cpp
+  lambda body has no rows in any node — 664 `norow` in the `inlambda` shell, CART-2358.
+- Every in-class cell opens its own `public:` section: in a wrecked class body the member after an access specifier
+  is a label's declaration, where a re-parse without expr's repair (CART-0404) falls back to the wreck's function.
+  Without it, removing that repair left the grid green.
+- tests/gridgate_spec.lua runs the java, ruby and cpp grids against their pins. Nothing ran them before.
+
 ## 2026-11-27 — a Lua metatable holds Lua values (CART-2356)
 
 - flowtype walks lua, go and javascript in one solve, and unknown code's value (EXT) is one object for all of them.

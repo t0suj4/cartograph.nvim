@@ -42,8 +42,8 @@
 --
 -- ★ THE FIRST RUN IS EXPECTED TO BE RED, and that is the deliverable, not a setback. So the
 -- result is a PINNED CENSUS (M.EXPECTED below), diffed like rowcensus/dfparity/exprcensus —
--- a count that ROSE is a new hole, a class that GOES is a fix. This gate is deliberately NOT
--- wired into the push-time sweep until its pin has been reviewed cell by cell.
+-- a count that ROSE is a new hole, a class that GOES is a fix. Each language's pin was reviewed
+-- cell by cell before tests/gridgate_spec.lua started running it (CART-1892: until then nothing did).
 
 local here = debug.getinfo(1, 'S').source:sub(2)
 local repo = vim.fn.fnamemodify(here, ':p:h:h')
@@ -145,17 +145,39 @@ local src = table.concat(vim.fn.readfile(dir .. '/' .. g1.file), '\n')
 local okp, parser = pcall(vim.treesitter.get_string_parser, src, lang)
 if not (okp and parser) then say('gridgate: NO PARSER for ' .. lang); os.exit(2) end
 local root = parser:parse()[1]:root()
-
--- method name -> node, so a cell is checked against ITS OWN subtree
-local mnode = {}
-local function findm(n)
-    if n:type() == (g1.method_node or 'method_declaration') then
-        local nm = n:field('name')[1]
-        if nm then mnode[vim.treesitter.get_node_text(nm, src)] = n end
+-- ★ COVERAGE READS THE TREE THE EXTRACTOR READS. A spec's `src_repair` (cpp: a macro in a class head, TSGAP-0007)
+-- re-parses a file its grammar demonstrably misread, with the extractor's own bound; counting the RAW tree would
+-- score every macro-headed cell against the wreck. The raw tree is kept: its boxes are the grammar's own number.
+local rawroot, rawsrc = root, src
+local rep = (ts.spec[lang] or {}).src_repair
+if rep then
+    for _ = 1, 4 do
+        local fixed = rep(root, src)
+        if not fixed then break end
+        local okr, p2 = pcall(vim.treesitter.get_string_parser, fixed, lang)
+        local t2 = okr and p2:parse()[1]
+        if not t2 then break end
+        src, parser, root = fixed, p2, t2:root()
     end
-    for c in n:iter_children() do if c:named() then findm(c) end end
 end
-findm(root)
+
+-- method name -> node, so a cell is checked against ITS OWN subtree. A grid whose method node has no `name` field
+-- (cpp's function_definition) hands its own locator, which also reports the method's BOX (its class chain).
+local function locate(r, text)
+    if g1.locate then return g1.locate(r, text) end
+    local out = {}
+    local function findm(n)
+        if n:type() == (g1.method_node or 'method_declaration') then
+            local nm = n:field('name')[1]
+            if nm then out[vim.treesitter.get_node_text(nm, text)] = { node = n } end
+        end
+        for c in n:iter_children() do if c:named() then findm(c) end end
+    end
+    findm(r)
+    return out
+end
+local mnode = locate(root, src)
+local rawm = rep and g1.locate and locate(rawroot, rawsrc) or nil
 
 local cats = { cells = #g1.cells, skipped = #g1.skipped }
 local inst = {}
@@ -166,7 +188,18 @@ local function record(class, s)
 end
 
 for _, c in ipairs(g1.cells) do
-    local n = mnode[c.m]
+    local hit = mnode[c.m]
+    local n = hit and hit.node
+    -- ★ THE BOX: a method found under the wrong class chain is a wrecked container (TSGAP-0007 — the class
+    -- dissolves and its methods re-emerge free). Repaired tree: must match. Raw tree: the grammar's own gap,
+    -- pinned as evidence — if tree-sitter-cpp ever parses these heads, `grammar:wreck` goes GONE.
+    if c.box and hit and hit.box ~= c.box then
+        record('coverage:box', ('%s box %s, wanted %s'):format(c.m, tostring(hit.box), c.box))
+    end
+    if c.box and rawm then
+        local r = rawm[c.m]
+        if not r or r.box ~= c.box then record('grammar:wreck:' .. c.head, c.m) end
+    end
     if not n then
         record('coverage:no-method', c.m)
     else
@@ -199,10 +232,14 @@ end
 for _, c in ipairs(g1.cells) do
     -- java methods are CLASS-QUALIFIED in the node name (`Grid::c_ifs_top_one_ch1`)
     local Q = g1.qualify or 'Grid::'
-    local nd = bym[c.m] or bym[Q .. c.m]
-    if not nd then
-        record('rows:no-node', c.m)
-    else
+    -- ★ A STRICT GRID NAMES EACH CELL'S NODE EXACTLY. The bare-name fallback below is what a TSGAP-0007 wreck
+    -- produces (the class gone, its methods FREE functions under bare names), so for cpp it would go green on
+    -- the very failure the head axis plants: each cell carries its node name and kind, and nothing else answers.
+    local nd
+    if g1.strict then nd = bym[c.node]
+    else nd = bym[c.m] or bym[Q .. c.m] end
+    if not nd then record('rows:no-node', c.m) end
+    if nd then
         -- ★ A CELL'S ROWS CAN LIVE IN MORE THAN ONE NODE, and assuming otherwise would
         -- have shown the CART-0406 fix as NO CHANGE AT ALL. A java lambda now MINTS its own
         -- node — that IS the fix — so an `inlambda` cell's control rows sit under the
@@ -214,7 +251,7 @@ for _, c in ipairs(g1.cells) do
         -- turned 112 honest `norow` into 203 fabricated `opaque`, a bigger number that looked
         -- like a worse bug. Two sets, checked independently, summed at the end.
         local SETS = { (flow.record(nd) or {}).stmts or {} }
-        local sub = bym[Q .. 'lam_' .. c.m]
+        local sub = bym[c.lam or (Q .. 'lam_' .. c.m)]
         if sub then SETS[#SETS + 1] = (flow.record(sub) or {}).stmts or {} end
         local nrows = 0
         for _, s in ipairs(SETS) do nrows = nrows + #s end
@@ -376,6 +413,33 @@ M.EXPECTED = {
     -- the 12 above (CART-0394's cell). And `for x in xs` no longer AGREES wrongly: CART-0377 made x a def.
     ruby = { hash = '16ce80058d0c1aa03bb14eec7946819d674980c41ae4d6c1c15a3b340b215139',
         cells = 456, skipped = 0 },
+    -- ★ CPP IS THE THIRD LANGUAGE, AND THE FIRST WITH A HEAD AXIS (CART-1892): every cell is minted in 9 containers —
+    -- free / plain class / out-of-line / `class MACRO Foo` with and without a base / `MACRO class Foo` with and without
+    -- a base / inner class / namespace — so the TSGAP-0007 repair (CART-0439), expr's re-parse of it (CART-0404) and
+    -- the macro-before-class repair (CART-1891) each have cells. Calibrated 2026-11-27 on its first mint; every class
+    -- below was opened by --show and attributed:
+    --   grammar:wreck:* 441 x4 — THE GRAMMAR'S OWN GAP, by design: on the RAW tree every macro-headed cell sits outside
+    --     its class (TSGAP-0007). Evidence, not a defect of ours — if tree-sitter-cpp ever parses these heads, they go GONE.
+    --   rows:no-node 441 + coverage:no-method 221 + coverage:box 220 — ALL of `preb` (`GRID_OBJECT class GridQ :
+    --     public GridBase {`): the CART-1891 repair misses it, because error recovery flips the wreck's shape on the
+    --     BASE NAME'S BYTE LENGTH (6+ chars: `class` lands inside the ERROR, not as the declarator). CART-2357 — found
+    --     on the first mint. (In the wreck a cell after its `public:` is a label's declaration — no-method — or a
+    --     function outside any class — box; the split is the wreck's, all 441 are the one hole.)
+    --   norow:* 664 — every `inlambda` cell in the 8 heads that reach rows: a cpp lambda body has no rows in any node,
+    --     java's CART-0406 hole in C++ (CART-2358). The `lambda` FORM's body is the same hole, but claims no control.
+    --   expr / opaque / underrow: 0. Every in-class cell opens its own `public:` section and every class head holds a
+    --     friend declaration and a data member — what a re-parse WITHOUT the repair runs flow over (CART-0404's 360
+    --     `friend` rows); removing expr's repair loop fires expr:declaration 6 — the first cell of each repaired
+    --     macro head (exp, expb, pre), where flow runs over the class body and reads `friend GridFriend` as a use.
+    -- NOT COVERED: a `.h` beside the `.cc` (a lone `.h` parses as C, cache v134) — one `.cc` holds the whole grid.
+    cpp = { hash = 'e3608ac86633b302dd491f41875c156acf1518bacd8e3e11a59da32a2dc6fbad',
+        cells = 3969, skipped = 441,
+        ['grammar:wreck:exp'] = 441, ['grammar:wreck:expb'] = 441,
+        ['grammar:wreck:pre'] = 441, ['grammar:wreck:preb'] = 441,
+        ['rows:no-node'] = 441, ['coverage:no-method'] = 221, ['coverage:box'] = 220,
+        ['norow:if_statement'] = 120, ['norow:case_statement'] = 96, ['norow:catch_clause'] = 96,
+        ['norow:switch_statement'] = 96, ['norow:try_statement'] = 96, ['norow:do_statement'] = 40,
+        ['norow:for_range_loop'] = 40, ['norow:for_statement'] = 40, ['norow:while_statement'] = 40 },
 }
 local pin = M.EXPECTED[lang]
 if not pin then

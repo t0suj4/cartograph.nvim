@@ -145,6 +145,7 @@ Every verb here PROPOSES: it writes nothing and returns a plan handle for the ne
 |---|---|
 | What tree does tree-sitter really build (field names, anonymous tokens)? Did a grammar upgrade change it? | `tools/tsdump.lua <lang> <file|-> [--named] [--view] [--parser <so>] [--vs <so>]` (bob keeps the previous nvim's parsers for `--vs`) |
 | Does the parse view (lua dialect, scheme `@`, cpp `= default`) fix a misread? | `tools/tsdump.lua <lang> <file> --view` |
+| Do cpp's class-head repairs still hold — an export macro between `class` and the name, a macro before `class`, with and without a base — in the extractor AND in expr's own re-parse? Which control forms inside which container lose their rows? | `tools/gridgate.lua cpp [--show <class>]` (9 heads x 8 forms x 7 shells x 5 bodies; `grammar:wreck:*` is the raw grammar's own count, the rest must hold their pin; run by tests/gridgate_spec.lua) |
 | "Walk a corpus and count that" without writing a file | `tools/probe.lua <corpus|dir> --expr '<chunk>'` |
 
 ## Is it already here? (ask BEFORE implementing something or searching elsewhere)

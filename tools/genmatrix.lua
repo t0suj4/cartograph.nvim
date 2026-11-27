@@ -555,7 +555,304 @@ local function ruby(opts)
         method_node = 'method', qualify = 'Grid#' }
 end
 
-local LANGS = { java = java, ruby = ruby }
+-- ── cpp ─────────────────────────────────────────────────────────────────────────────────
+-- ★ THE THIRD LANGUAGE ADDS AN AXIS THE OTHER TWO DO NOT HAVE: THE HEAD — what CONTAINS the method. In java and
+-- ruby every cell sits in one plain class, because nothing about a class head can go wrong there. In C++ it can,
+-- and NOT LOCALLY (TSGAP-0007): tree-sitter-cpp has no preprocessor, so `class GRID_EXPORT GridE {` names the class
+-- GRID_EXPORT, turns its body into a function's compound_statement, and every method re-emerges as a FREE FUNCTION
+-- under its bare name. The two calibrated cpp corpora (7kaa, colobot) use no export macro, so neither ever showed
+-- it; v8 did, twice — CART-0404 (expr's re-parse skipped the repair: 472 rows) and CART-1891 (the macro BEFORE
+-- `class`: 256 rows). Each repair now has a cell, minted per run, so removing either turns this grid red.
+-- ★ A MACRO HEAD IS MINTED WITH AND WITHOUT A BASE CLAUSE: the wreck has no ERROR at all without one (`has_error()`
+-- cannot see it), and with one the wreck's SHAPE depends on the base — measured on the first mint, where `MACRO class
+-- Foo : public GridBase` stayed unrepaired because a 6+-byte base name moves `class` into the ERROR (CART-2357).
+-- NOT planted: a macro IN the base clause (`: public NON_EXPORTED_BASE(Z)`), the shape the repair's
+-- ERROR-before-declarator test exists for — TSGAP-0007 records it as a residue no repair claims.
+-- ★ EVERY CLASS HEAD CARRIES `friend class` AND A DATA MEMBER, because those are what a wrecked class body turns
+-- into statements (v8: 360 of the 472 CART-0404 rows were `friend`).
+-- ★ ONE `.cc`, NO HEADER AXIS. A lone `.h` parses as C (cache v134); `.h` beside `.cc` is NOT covered here.
+-- `exp`/`pre` macros are defined NOWHERE in the file, as in a real library (they come from an export header).
+local CPP_FORMS = {
+    { id = 'ifs',      node = 'if_statement',     chain = 3 },
+    { id = 'whiles',   node = 'while_statement' },
+    { id = 'dowhile',  node = 'do_statement' },
+    { id = 'for3',     node = 'for_statement' },
+    { id = 'rangefor', node = 'for_range_loop' },
+    { id = 'switchc',  node = 'case_statement',   chain = 3, nobody = { unbraced = true } },
+    { id = 'trycatch', node = 'catch_clause',     chain = 3, nobody = { unbraced = true } },
+    { id = 'lambda',   node = 'lambda_expression', nobody = { unbraced = true } },
+}
+local CPP_SHELLS = { 'top', 'inloop', 'inif', 'inelse', 'indo', 'incatch', 'inlambda' }
+-- HEAD: `q` = the node-name prefix the extractor gives a method there (namespaces are NOT part of it, and an inner
+-- class qualifies by itself alone: `Inner::m`), `box` = the enclosing class/namespace chain the TREE must show,
+-- `open`/`close` wrap the head's cells; `ool` declares in the class and defines outside.
+local CPP_HEADS = {
+    { id = 'free',  q = '',        box = '' },
+    { id = 'cls',   q = 'GridC::', box = 'GridC', open = { 'class GridC {' } },
+    { id = 'ool',   q = 'GridO::', box = 'GridO', open = { 'class GridO {' }, ool = true },
+    { id = 'exp',   q = 'GridE::', box = 'GridE', open = { 'class GRID_EXPORT GridE {' } },
+    { id = 'expb',  q = 'GridB::', box = 'GridB',
+        open = { 'class GRID_EXPORT GridB : public GridBase {' } },
+    { id = 'pre',   q = 'GridP::', box = 'GridP', open = { 'GRID_OBJECT class GridP {' } },
+    { id = 'preb',  q = 'GridQ::', box = 'GridQ',
+        open = { 'GRID_OBJECT class GridQ : public GridBase {' } },
+    { id = 'inner', q = 'GridI::', box = 'GridOuter::GridI',
+        open = { 'class GridOuter {', ' public:', '  int outer_ = 0;', 'class GridI {' }, close = { '};' } },
+    { id = 'ns',    q = '',        box = 'gridns', open = { 'namespace gridns {' }, ns = true },
+}
+
+local function cpp(opts)
+    opts = opts or {}
+    local fname = 'grid.cc'
+    local B, cells, skipped = {}, {}, {}
+    local function w(l) B[#B + 1] = l end
+    local pad = function (n) return ('    '):rep(n) end
+
+    w('#include <stdexcept>')
+    w('#include <vector>')
+    w('')
+    w('static int step(int v) { return v + 1; }')
+    w('static int twice(int v) { return v * 2; }')
+    w('class GridBase {};')
+    w('class GridFriend;')
+    w('')
+
+    -- one method's text, plus its claim. Same shape as the java emitter: `want` is accumulated AS IT WRITES.
+    local function cell(head, form, shell, body, chain, out, sig)
+        local want = {}
+        local function claim(t) want[t] = (want[t] or 0) + 1 end
+        local function o(l) out[#out + 1] = l end
+        local emit_form
+        local function emit_body(kind, ind)
+            if kind == 'empty' then return end
+            if kind == 'one' or kind == 'unbraced' then o(pad(ind) .. 'acc = step(acc);') return end
+            if kind == 'two' then
+                o(pad(ind) .. 'acc = step(acc);')
+                o(pad(ind) .. 'acc = twice(acc);')
+                return
+            end
+            emit_form(form, 1, 'one', ind) -- nest
+        end
+        local function ob(kind, p, hd) o(p .. hd .. (kind == 'unbraced' and '' or ' {')) end
+        local function cb(kind, p, tail)
+            if kind ~= 'unbraced' then o(p .. '}' .. (tail or '')) elseif tail then o(p .. tail) end
+        end
+        function emit_form(f, nchain, bodykind, ind)
+            local p = pad(ind)
+            if f == 'ifs' then
+                -- C++ spells `else if` as an if_statement inside an else_clause: one if_statement per link
+                claim('if_statement')
+                if bodykind == 'unbraced' then
+                    o(p .. 'if (m > 0)')
+                    emit_body(bodykind, ind + 1)
+                    for i = 2, nchain do
+                        claim('if_statement')
+                        o(p .. 'else if (m > ' .. i .. ')')
+                        emit_body(bodykind, ind + 1)
+                    end
+                    if nchain > 1 then o(p .. 'else'); emit_body(bodykind, ind + 1) end
+                else
+                    o(p .. 'if (m > 0) {')
+                    emit_body(bodykind, ind + 1)
+                    for i = 2, nchain do
+                        claim('if_statement')
+                        o(p .. '} else if (m > ' .. i .. ') {')
+                        emit_body(bodykind, ind + 1)
+                    end
+                    if nchain > 1 then o(p .. '} else {'); emit_body(bodykind, ind + 1) end
+                    o(p .. '}')
+                end
+            elseif f == 'whiles' then
+                claim('while_statement')
+                ob(bodykind, p, 'while (acc < 1)')
+                emit_body(bodykind, ind + 1)
+                if bodykind ~= 'unbraced' then o(p .. '    break;') end
+                cb(bodykind, p)
+            elseif f == 'dowhile' then
+                claim('do_statement')
+                ob(bodykind, p, 'do')
+                emit_body(bodykind, ind + 1)
+                if bodykind == 'unbraced' then o(p .. 'while (false);') else o(p .. '} while (false);') end
+            elseif f == 'for3' then
+                claim('for_statement')
+                ob(bodykind, p, 'for (int i = 0; i < 2; i++)')
+                emit_body(bodykind, ind + 1)
+                cb(bodykind, p)
+            elseif f == 'rangefor' then
+                claim('for_range_loop')
+                ob(bodykind, p, 'for (int x : xs)')
+                emit_body(bodykind, ind + 1)
+                if bodykind ~= 'unbraced' then o(p .. '    acc += x;') end
+                cb(bodykind, p)
+            elseif f == 'switchc' then
+                claim('switch_statement')
+                o(p .. 'switch (m) {')
+                for i = 1, nchain do
+                    claim('case_statement')
+                    o(p .. 'case ' .. i .. ':')
+                    emit_body(bodykind, ind + 1)
+                    o(p .. '    break;')
+                end
+                claim('case_statement') -- (tree-sitter-cpp: `default:` is a case_statement too)
+                o(p .. 'default:')
+                emit_body(bodykind, ind + 1)
+                o(p .. '    break;')
+                o(p .. '}')
+            elseif f == 'trycatch' then
+                claim('try_statement')
+                o(p .. 'try {')
+                emit_body(bodykind, ind + 1)
+                local ex = { 'std::invalid_argument', 'std::range_error', 'std::exception' }
+                for i = 1, nchain do
+                    claim('catch_clause')
+                    o(p .. '} catch (const ' .. ex[i] .. ' &e' .. i .. ') {')
+                    emit_body(bodykind, ind + 1)
+                end
+                o(p .. '}')
+            elseif f == 'lambda' then
+                claim('lambda_expression')
+                o(p .. 'auto fl = [&]() {')
+                emit_body(bodykind, ind + 1)
+                o(p .. '};')
+                o(p .. 'fl();')
+            else
+                error('genmatrix: no cpp emitter for form ' .. tostring(f))
+            end
+        end
+
+        local name = ('c_%s_%s_%s_%s_ch%d'):format(form, head.id, shell, body, chain)
+        -- ★ EVERY IN-CLASS CELL OPENS ITS OWN `public:` SECTION, because that is where a wreck hurts: in a dissolved
+        -- class body the access specifier is a LABEL and the first member after it a `labeled_statement > declaration`,
+        -- not a function_definition — so a re-parse without the repair finds no function there and falls back to the
+        -- wreck's (CART-0404: flow over a whole class body). A method after a method still parses as a function, and
+        -- the first grid placed none here: removing expr's repair left it green (measured by mutation).
+        if head.open and not head.ns and not head.ool then o(' public:') end
+        o(sig(name) .. ' {')
+        o('    int acc = 0;')
+        if shell == 'top' then
+            emit_form(form, chain, body, 1)
+        elseif shell == 'inloop' then
+            claim('for_statement')
+            o('    for (int s = 0; s < 2; s++) {')
+            emit_form(form, chain, body, 2)
+            o('    }')
+        elseif shell == 'inif' then
+            claim('if_statement')
+            o('    if (m > 0) {')
+            emit_form(form, chain, body, 2)
+            o('    }')
+        elseif shell == 'inelse' then
+            claim('if_statement')
+            o('    if (m > 0) {')
+            o('        acc = step(acc);')
+            o('    } else {')
+            emit_form(form, chain, body, 2)
+            o('    }')
+        elseif shell == 'indo' then
+            claim('do_statement')
+            o('    do {')
+            emit_form(form, chain, body, 2)
+            o('    } while (false);')
+        elseif shell == 'incatch' then
+            claim('try_statement'); claim('catch_clause')
+            o('    try {')
+            o('        acc = step(acc);')
+            o('    } catch (const std::exception &e0) {')
+            emit_form(form, chain, body, 2)
+            o('    }')
+        elseif shell == 'inlambda' then
+            -- the binding is named after the cell (java's CART-0406 lesson): a node minted for it must be addressable
+            claim('lambda_expression')
+            o('    auto lam_' .. name .. ' = [&]() {')
+            emit_form(form, chain, body, 2)
+            o('    };')
+            o('    lam_' .. name .. '();')
+        end
+        o('    return acc;')
+        o('}')
+        cells[#cells + 1] = { m = name, node = head.q .. name, box = head.box,
+            head = head.id, form = form, shell = shell, body = body, chain = chain, want = want,
+            lam = head.q .. 'lam_' .. name }
+    end
+
+    for _, H in ipairs(CPP_HEADS) do
+        local defs, decls = {}, {}
+        local PARAMS = '(int m, std::vector<int> &xs)'
+        local sig
+        if H.ool then
+            sig = function (nm) decls[#decls + 1] = '    int ' .. nm .. PARAMS .. ';'; return 'int GridO::' .. nm .. PARAMS end
+        elseif H.open and not H.ns then
+            sig = function (nm) return 'int ' .. nm .. PARAMS end
+        else
+            sig = function (nm) return 'static int ' .. nm .. PARAMS end
+        end
+        for _, F in ipairs(CPP_FORMS) do
+            for _, shell in ipairs(CPP_SHELLS) do
+                for _, body in ipairs(BODIES) do
+                    for chain = 1, (F.chain or 1) do
+                        if F.nobody and F.nobody[body] then
+                            skipped[#skipped + 1] = { form = F.id, shell = shell, body = body, chain = chain,
+                                head = H.id, why = 'body variant not legal for this form' }
+                        else
+                            cell(H, F.id, shell, body, chain, defs, sig)
+                        end
+                    end
+                end
+            end
+        end
+        for _, l in ipairs(H.open or {}) do w(l) end
+        if H.open and not H.ns then
+            -- what a wrecked body turns into statements: a friend declaration and a data member
+            w(' public:')
+            w('    friend class GridFriend;')
+            w('    int field_ = 0;')
+        end
+        local inside = H.open and not H.ns and not H.ool
+        for _, l in ipairs(H.ool and decls or defs) do w(inside and ('    ' .. l) or l) end
+        if H.ns then w('}  // namespace gridns')
+        elseif H.open then w('};') end
+        for _, l in ipairs(H.close or {}) do w(l) end
+        if H.ool then for _, l in ipairs(defs) do w(l) end end
+        w('')
+    end
+    return { files = { [fname] = table.concat(B, '\n') .. '\n' },
+        cells = cells, skipped = skipped, file = fname, lang = 'cpp', strict = true,
+        -- a cpp `function_definition` has no `name` field: the name is the innermost declarator's last identifier,
+        -- and its BOX is the class/namespace chain around it plus the qualifier of an out-of-line definition
+        method_node = 'function_definition', locate = function (root, src) return M.cpp_locate(root, src) end }
+end
+
+--- cpp: method name -> { node, box } over a tree. `box` = enclosing class/struct/namespace names joined by `::`,
+--- then an out-of-line definition's qualifier — so a wreck (the class gone, its methods free) shows as a box mismatch.
+function M.cpp_locate(root, src)
+    local out = {}
+    local function text(n) return vim.treesitter.get_node_text(n, src) end
+    local function walk(n, chain)
+        local t = n:type()
+        if t == 'function_definition' then
+            local d = n:field('declarator')[1]
+            while d and d:type() ~= 'function_declarator' do d = d:field('declarator')[1] end
+            local id = d and d:field('declarator')[1]
+            if id then
+                local box = chain
+                if id:type() == 'qualified_identifier' then
+                    local sc, nm = id:field('scope')[1], id:field('name')[1]
+                    if sc then box = (box ~= '' and (box .. '::') or '') .. text(sc) end
+                    id = nm
+                end
+                if id then out[text(id)] = { node = n, box = box } end
+            end
+        end
+        local nm = (t == 'class_specifier' or t == 'struct_specifier' or t == 'namespace_definition')
+            and n:field('name')[1]
+        local sub = nm and n:field('body')[1] and ((chain ~= '' and (chain .. '::') or '') .. text(nm)) or chain
+        for c in n:iter_children() do if c:named() then walk(c, sub) end end
+    end
+    walk(root, '')
+    return out
+end
+
+local LANGS = { java = java, ruby = ruby, cpp = cpp }
 
 --- Emit the grid for `lang`. Pure: returns text, writes nothing.
 ---@param lang string
