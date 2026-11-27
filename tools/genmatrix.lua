@@ -565,7 +565,7 @@ end
 -- `class`: 256 rows). Each repair now has a cell, minted per run, so removing either turns this grid red.
 -- ★ A MACRO HEAD IS MINTED WITH AND WITHOUT A BASE CLAUSE: the wreck has no ERROR at all without one (`has_error()`
 -- cannot see it), and with one the wreck's SHAPE depends on the base — measured on the first mint, where `MACRO class
--- Foo : public GridBase` stayed unrepaired because a 6+-byte base name moves `class` into the ERROR (CART-2357).
+-- Foo : public GridBase` was unrepaired because a 6+-byte base name moves `class` into the ERROR (CART-2357, fixed).
 -- NOT planted: a macro IN the base clause (`: public NON_EXPORTED_BASE(Z)`), the shape the repair's
 -- ERROR-before-declarator test exists for — TSGAP-0007 records it as a residue no repair claims.
 -- ★ EVERY CLASS HEAD CARRIES `friend class` AND A DATA MEMBER, because those are what a wrecked class body turns

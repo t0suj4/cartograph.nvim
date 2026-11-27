@@ -1148,6 +1148,62 @@ function M.decl_macro_repair(root, src)
     return src
 end
 
+-- ★★ A REPAIR MUST NOT MAKE THE PARSE GLOBALLY WORSE (CART-2357). Error recovery is not local: in v8's string.h,
+-- repairing all 13 macro-headed classes in one round turned the whole include guard into ONE ERROR (1,441 lines),
+-- though leaving out any one of the last ten blanks parsed — a cost cliff, not a bad blank (a 33-line reproducer
+-- needs the classes, a macro-call member and the `} V8_OBJECT_END;` trailers together). So a round is measured: the bytes under OUTERMOST ERROR nodes
+-- in the view the extractor parses. A round that does not grow them is taken whole (the common case: one extra parse,
+-- and only for a file a repair already fired on). One that does is taken SPAN BY SPAN in position order — a repair is
+-- a set of length-preserving blanks — keeping each span that does not grow them; nil when none survives.
+local function err_bytes(root)
+    local total = 0
+    local function walk(n)
+        if n:type() == 'ERROR' then
+            local _, _, sb = n:start()
+            local _, _, eb = n:end_()
+            total = total + (eb - sb)
+            return
+        end
+        for _, c in M.inext, n, -1 do walk(c) end
+    end
+    walk(root)
+    return total
+end
+M._err_bytes = err_bytes
+function M.guard_repair(rep, lang)
+    return function (root, src)
+        local fixed = rep(root, src)
+        if not fixed then return nil end
+        local view = require('cartograph.parseview').view
+        local function measure(text)
+            local ok, p = pcall(vim.treesitter.get_string_parser, view(text, lang), lang)
+            local t = ok and p:parse()[1]
+            return t and err_bytes(t:root()) or math.huge
+        end
+        local base = err_bytes(root)
+        if measure(fixed) <= base then return fixed end
+        -- the spans the round blanked (length-preserving, so byte runs where the two texts differ)
+        local spans, i, n = {}, 1, #src
+        while i <= n do
+            if src:byte(i) ~= fixed:byte(i) then
+                local j = i
+                while j < n and src:byte(j + 1) ~= fixed:byte(j + 1) do j = j + 1 end
+                spans[#spans + 1] = { i, j }
+                i = j + 1
+            else
+                i = i + 1
+            end
+        end
+        local cur, cost, took = src, base, false
+        for _, sp in ipairs(spans) do
+            local try = cur:sub(1, sp[1] - 1) .. fixed:sub(sp[1], sp[2]) .. cur:sub(sp[2] + 1)
+            local c = measure(try)
+            if c <= cost then cur, cost, took = try, c, true end
+        end
+        return took and cur or nil
+    end
+end
+
 -- ★ A TRAILING DECORATION MACRO (CART-2226): GCC-attribute macros written AFTER what they decorate. guile writes
 -- `scm_print_state *pstate SCM_UNUSED` in a parameter list and `static inline SCM f (double z) SCM_UNUSED;` after a
 -- declarator; an error in a definition's HEAD tears it (libguile: 32 first errors). Two shapes, both

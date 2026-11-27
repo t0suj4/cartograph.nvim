@@ -420,12 +420,11 @@ M.EXPECTED = {
     -- below was opened by --show and attributed:
     --   grammar:wreck:* 441 x4 — THE GRAMMAR'S OWN GAP, by design: on the RAW tree every macro-headed cell sits outside
     --     its class (TSGAP-0007). Evidence, not a defect of ours — if tree-sitter-cpp ever parses these heads, they go GONE.
-    --   rows:no-node 441 + coverage:no-method 221 + coverage:box 220 — ALL of `preb` (`GRID_OBJECT class GridQ :
-    --     public GridBase {`): the CART-1891 repair misses it, because error recovery flips the wreck's shape on the
-    --     BASE NAME'S BYTE LENGTH (6+ chars: `class` lands inside the ERROR, not as the declarator). CART-2357 — found
-    --     on the first mint. (In the wreck a cell after its `public:` is a label's declaration — no-method — or a
-    --     function outside any class — box; the split is the wreck's, all 441 are the one hole.)
-    --   norow:* 664 — every `inlambda` cell in the 8 heads that reach rows: a cpp lambda body has no rows in any node,
+    --   (first mint: rows:no-node 441 + coverage:no-method 221 + coverage:box 220 — ALL of `preb` (`GRID_OBJECT class
+    --     GridQ : public GridBase {`): the CART-1891 repair missed it, because error recovery flips the wreck's shape on
+    --     the BASE NAME'S BYTE LENGTH (6+ chars: `class` lands inside the ERROR). FIXED by CART-2357 the same day: the
+    --     classes went GONE and `preb`'s inlambda cells joined the norow below, 664 -> 747.)
+    --   norow:* 747 — every `inlambda` cell in all 9 heads: a cpp lambda body has no rows in any node,
     --     java's CART-0406 hole in C++ (CART-2358). The `lambda` FORM's body is the same hole, but claims no control.
     --   expr / opaque / underrow: 0. Every in-class cell opens its own `public:` section and every class head holds a
     --     friend declaration and a data member — what a re-parse WITHOUT the repair runs flow over (CART-0404's 360
@@ -436,10 +435,9 @@ M.EXPECTED = {
         cells = 3969, skipped = 441,
         ['grammar:wreck:exp'] = 441, ['grammar:wreck:expb'] = 441,
         ['grammar:wreck:pre'] = 441, ['grammar:wreck:preb'] = 441,
-        ['rows:no-node'] = 441, ['coverage:no-method'] = 221, ['coverage:box'] = 220,
-        ['norow:if_statement'] = 120, ['norow:case_statement'] = 96, ['norow:catch_clause'] = 96,
-        ['norow:switch_statement'] = 96, ['norow:try_statement'] = 96, ['norow:do_statement'] = 40,
-        ['norow:for_range_loop'] = 40, ['norow:for_statement'] = 40, ['norow:while_statement'] = 40 },
+        ['norow:if_statement'] = 135, ['norow:case_statement'] = 108, ['norow:catch_clause'] = 108,
+        ['norow:switch_statement'] = 108, ['norow:try_statement'] = 108, ['norow:do_statement'] = 45,
+        ['norow:for_range_loop'] = 45, ['norow:for_statement'] = 45, ['norow:while_statement'] = 45 },
 }
 local pin = M.EXPECTED[lang]
 if not pin then

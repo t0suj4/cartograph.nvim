@@ -2,6 +2,25 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-27 — a macro before `class` is repaired in every wreck shape (CART-2357)
+
+- cpp's source repair for `MACRO class Foo …` (CART-1891) required the misread function's DECLARATOR to be the
+  keyword. Error recovery picks the wreck's shape by token length and by the base's spelling: a base name of 6+ bytes
+  (`: public HeapObject`, v8's usual one) puts `class` inside an ERROR; `ns::Base`, `Base<T>`, two macros, a
+  multi-base `struct` (read as a declaration) and a macro-headed class INSIDE a class each give another shape. The
+  gate is now one tell for all of them: after the macro type, a run of identifier-like tokens ending in `class` /
+  `struct` / `union` spelled as an identifier node (no C++ token can be). A type spelled as a keyword (`friend` in a
+  still-wrecked body) is never the macro. `M class Fwd;` no longer mints a torn `var class`.
+- Every cpp source repair is now GUARDED (`tsutil.guard_repair`): a round that grows the bytes under ERROR is taken
+  span by span, keeping the blanks that do not. Error recovery is a cost cliff — in v8's string.h, repairing all 13
+  macro-headed classes at once made the whole include guard one ERROR; the guard holds back the one class that tips it.
+- v8 src/objects (459 files, v8 0646faaa): torn functions 3958 -> 989 (member prototypes of wrecked classes, now
+  inside their class); untorn methods 7029 -> 7154; untorn types 971 -> 1394; exprcensus disagreements 2142 -> 906
+  (binder:declaration 109 -> 0, missing:declaration 946 -> 42, missing:preproc_function_def 874 -> 669,
+  extra:struct_specifier 18 -> 0; no class rose). Lost: 2 types torn in string.h (`ObjectTraits<SlicedString>`,
+  `ObjectTraits<ThinString>`) where the guard holds a class back. gridgate cpp: the `preb` head's 441 cells are clean.
+  Cache v423.
+
 ## 2026-11-27 — a C++ grid with class heads; the grids run in the suite (CART-1892)
 
 - `tools/gridgate.lua cpp`: a C++ grid (tools/genmatrix.lua) of 3,969 cells — 8 control forms x 7 shells x 5 bodies

@@ -2129,3 +2129,138 @@ test('cpp: a macro BEFORE `class` is repaired — the class, its method, and no 
     eq(1, #e.fl.stmts, 'the method has its one row, not the class body: '
         .. table.concat(vim.tbl_map(function (st) return tostring(st.t) end, e.fl.stmts), ','))
 end)
+
+-- (CART-2357: THE SAME MISREAD IN OTHER SHAPES. Error recovery picks the wreck's shape by TOKEN LENGTH and by the base's
+-- spelling: a base of 6+ bytes (`HeapObject`, v8's usual one) puts `class` inside an ERROR and makes the base the
+-- declarator; `ns::Base` reads `class` as a namespace_identifier, `Base<T>` as a template_function's name; two macros
+-- put the second first; a multi-base `struct` is a DECLARATION; inside a class body `class` is a field_identifier. The
+-- tell is one: after the macro type, a run of identifiers ending in a class keyword spelled as an identifier node)
+test('cpp: a macro before `class` is repaired whatever shape the base gives the wreck (CART-2357)', function ()
+    if not ready('cpp') then skip 'no cpp parser' end
+    local root = vim.fn.tempname()
+    vim.fn.mkdir(root, 'p')
+    local fd = assert(io.open(root .. '/s.cpp', 'w'))
+    fd:write(table.concat({
+        'V8_OBJECT class String : public HeapObject {',
+        ' public:',
+        '  friend class F;',
+        '  void m(int a) { g(a); }',
+        '};',
+        'M class Q : public ns::HeapObject {',
+        ' public:',
+        '  void a(int x) { g(x); }',
+        '};',
+        'M class T : public Base<HeapObject> {',
+        ' public:',
+        '  void b(int x) { g(x); }',
+        '};',
+        'A B class AB : public HeapObject {',
+        ' public:',
+        '  void c(int x) { g(x); }',
+        '};',
+        'M struct MS : public HeapObject, private Other {',
+        '  void d(int x) { g(x); }',
+        '};',
+        'class Outer {',
+        ' public:',
+        '  M class Inner : public HeapObject {',
+        '    void e(int x) { g(x); }',
+        '  };',
+        '};',
+        'M class Fwd;',
+        'Foo bar;',
+        'struct S make() { return S(); }', -- (genuine elaborated returns: no macro, untouched)
+        'class JitPage* JitPage() { return 0; }',
+        '' }, '\n'))
+    fd:close()
+    store.ingest(ts.extract(root))
+    local by = {}
+    for _, n in ipairs(store.data.nodes) do by[n.name] = n end
+    local names = vim.inspect(vim.tbl_keys(by))
+    for _, want in ipairs({ 'String::m', 'Q::a', 'T::b', 'AB::c', 'MS::d', 'Inner::e' }) do
+        ok(by[want] and by[want].kind == 'method', want .. ': ' .. names)
+    end
+    for _, gone in ipairs({ 'm', 'a', 'b', 'c', 'd', 'e', 'class' }) do eq(nil, by[gone], 'no free ' .. gone) end
+    ok(by['bar'] and by['make'] and by['JitPage'], 'a plain declaration and the elaborated returns are untouched')
+    ok(not (by['Outer'] or {}).torn, 'the class holding the macro-headed inner class is not torn')
+    local e = expr.of(store, by['String::m'].id)
+    vim.fn.delete(root, 'rf')
+    eq(1, #e.fl.stmts, 'the method has its one row, not the class body: '
+        .. table.concat(vim.tbl_map(function (st) return tostring(st.t) end, e.fl.stmts), ','))
+end)
+
+-- the repair's OUTPUT BYTES, asked directly (CART-2357): the extractor's fixpoint, 4 rounds, on the raw text
+local function repaired(text)
+    local rep = ts.spec.cpp.src_repair
+    local view = require('cartograph.parseview').view
+    for _ = 1, 4 do
+        local root = vim.treesitter.get_string_parser(view(text, 'cpp'), 'cpp'):parse()[1]:root()
+        local f = rep(root, text)
+        if not f then break end
+        text = f
+    end
+    return text, vim.treesitter.get_string_parser(view(text, 'cpp'), 'cpp'):parse()[1]:root()
+end
+
+test('cpp: a keyword read as the misread TYPE is never blanked — `friend class X;` inside a wreck stays (CART-2357)', function ()
+    if not ready('cpp') then skip 'no cpp parser' end
+    -- (while the class is still wrecked, its body's `friend class F;` is a DECLARATION whose type is `friend` and whose
+    -- next leaf is `class` — the macro tell, on a keyword. Blanking it cost v8's string.h 40 friend declarations)
+    local out = repaired(table.concat({
+        'V8_OBJECT class String : public HeapObject {',
+        ' public:',
+        '  friend class Fr;',
+        '  friend struct Fs;',
+        '  void m(int a) { g(a); }',
+        '};', '' }, '\n'))
+    ok(out:find('  friend class Fr;', 1, true) and out:find('  friend struct Fs;', 1, true), out)
+    ok(out:find('^          class String : public HeapObject {'), 'the macro is blanked: ' .. out)
+end)
+
+test('cpp: a repair round that would make the parse globally worse is taken span by span (CART-2357)', function ()
+    if not ready('cpp') then skip 'no cpp parser' end
+    -- (v8 src/objects/string.h, minimised to 33 lines: repairing every macro-headed class in one round made the whole
+    -- namespace ONE ERROR — tree-sitter's recovery is a cost cliff, so the guard measures the bytes under ERROR)
+    local src = table.concat({
+        "namespace v8::internal {",
+        "namespace maglev {",
+        "  V8_OBJECT_INNER_CLASS class FlatContent {",
+        "  } V8_OBJECT_INNER_CLASS_END;",
+        "};",
+        "class SeqString : public String {",
+        "  struct DataAndPaddingSizes {",
+        "    bool operator==(const DataAndPaddingSizes& other) const {",
+        "    }",
+        "  };",
+        "  EXPORT_DECL_VERIFIER(SeqString)",
+        "};",
+        "V8_OBJECT class InternalizedString : public String {",
+        "  // TODO(neis): Possibly move some stuff from String here.",
+        "} V8_OBJECT_END;",
+        "V8_OBJECT class SeqOneByteString : public SeqString {",
+        " public:",
+        "  static const bool kHasOneByteEncoding = true;",
+        "  using Char = uint8_t;",
+        "  inline void SetResource(Isolate* isolate, const Resource* buffer);",
+        "  // Used only during serialization.",
+        "  inline void set_resource(Isolate* isolate, const Resource* buffer);",
+        "  // which the pointer cache has to be refreshed.",
+        "  inline void update_data_cache(Isolate* isolate, Resource* resource);",
+        "  inline const uint16_t* GetChars() const;",
+        "  inline uint16_t Get(",
+        "      uint32_t index,",
+        "      const SharedStringAccessGuardIfNeeded& access_guard) const;",
+        "  // For regexp code.",
+        "  inline const uint16_t* ExternalTwoByteStringGetData(uint32_t start);",
+        "} V8_OBJECT_END;",
+        "static_assert(sizeof(ExternalTwoByteString) == sizeof(ExternalString));",
+        "}  // namespace v8::internal",
+        '' }, '\n')
+    local raw = vim.treesitter.get_string_parser(src, 'cpp'):parse()[1]:root()
+    eq('namespace_definition', raw:child(0):type(), 'the raw parse holds the namespace')
+    local out, root = repaired(src)
+    eq('namespace_definition', root:child(0):type(), 'and so does the repaired one — not one ERROR over the file')
+    ok(require('cartograph.spec.tsutil')._err_bytes(root) <= require('cartograph.spec.tsutil')._err_bytes(raw),
+        'no more bytes under ERROR than the raw parse')
+    ok(out ~= src, 'and the repair still did something (the spans that do not tip it)')
+end)

@@ -271,12 +271,49 @@ local function cpp_macro_repair(root, src)
     -- `friend class X;` and the fields read as statements (v8: 215 friend + 41 other binder:declaration rows left
     -- after CART-0404). The macro is blanked like the in-between one; the genuine elaborated return
     -- (`class JitPage* JitPage()`) has a class_specifier TYPE and is untouched
+    -- ★★ AND THE KEYWORD NEED NOT BE THE DECLARATOR (CART-2357). Error recovery picks the wreck's shape by TOKEN
+    -- LENGTH and by the base's spelling: `M class Foo : public Basee` gives the declarator `class` above, but a base
+    -- of 6+ bytes (`HeapObject`, v8's usual one) puts `class` inside an ERROR and makes the BASE the declarator; a
+    -- qualified base (`ns::HeapObject`) reads `class` as a namespace_identifier, a template base (`Base<T>`) as a
+    -- template_function's name; two macros (`A B class Foo`) put B first; and a multi-base `struct` reads as a
+    -- DECLARATION; inside a class body (`V8_OBJECT_INNER_CLASS class FlatContent`) the keyword is a field_identifier
+    -- of a field_declaration or function_definition. One tell covers them all: after the macro TYPE, the leaves run identifier, identifier, … and then
+    -- a class keyword spelled as an IDENTIFIER-LIKE node — which no C++ token can be, so nothing is fabricated. The
+    -- first macro is blanked; a second is the next round's (the caller iterates to a fixpoint). Found by the C++
+    -- grid's first mint (gridgate cpp, head `preb`: 441 of 441 cells).
     local CLASS_KW = { class = true, struct = true, union = true }
+    local IDLIKE = { identifier = true, namespace_identifier = true, type_identifier = true, field_identifier = true }
+    -- ★ THE TYPE MUST BE A MACRO, AND A MACRO IS NEVER A KEYWORD. Inside a body still wrecked this round,
+    -- `friend class X;` reads as a declaration whose TYPE is `friend` — and blanking it made v8's string.h lose 40
+    -- friend declarations (measured, CART-2357). A specifier keyword read as a type is the same misread, never a macro.
+    local NOT_MACRO = { friend = true, typedef = true, using = true, extern = true, static = true, inline = true,
+        virtual = true, explicit = true, mutable = true, constexpr = true, consteval = true, constinit = true,
+        thread_local = true, register = true, export = true, template = true, typename = true }
+    local function kw_after_type(n, ty)
+        local _, _, tb = ty:end_()
+        local verdict
+        local function walk(x)
+            local _, _, eb = x:end_()
+            if eb <= tb then return end
+            if x:child_count() == 0 then
+                if not IDLIKE[x:type()] then verdict = false return end -- (punctuation, a body's `{`: the run ended)
+                if CLASS_KW[tsutil.node_text(x, src)] then verdict = true end
+                return
+            end
+            for _, c in tsutil.inext, x, -1 do
+                walk(c)
+                if verdict ~= nil then return end
+            end
+        end
+        walk(n)
+        return verdict == true
+    end
     local function scan (n)
-        if n:type() == 'function_definition' then
-            local ty, dc = n:field('type')[1], n:field('declarator')[1]
-            if ty and dc and ty:type() == 'type_identifier' and dc:type() == 'identifier'
-                and CLASS_KW[tsutil.node_text(dc, src)] then
+        local nt = n:type()
+        if nt == 'function_definition' or nt == 'declaration' or nt == 'field_declaration' then
+            local ty = n:field('type')[1]
+            if ty and ty:type() == 'type_identifier' and not NOT_MACRO[tsutil.node_text(ty, src)]
+                and kw_after_type(n, ty) then
                 local _, _, sb = ty:start()
                 local _, _, eb = ty:end_()
                 hits = hits or {}
@@ -499,11 +536,18 @@ return {
     -- never converges to a class — the `name` requirement stops it after one.
     -- (then a brace a preprocessor group opens and another closes, CART-2220: tsutil.preproc_brace_repair)
     -- (and an initializer split across #if branches, CART-2222: tsutil.preproc_init_repair)
-    src_repair = function (root, src)
-        return cpp_macro_repair(root, src) or tsutil.preproc_brace_repair(root, src) or tsutil.preproc_init_repair(root, src)
-            or tsutil.decl_macro_repair(root, src) -- (a decoration macro in a declaration's head, CART-2225)
-            or tsutil.trailing_decor_repair(root, src) -- (a decoration macro after it, CART-2226)
-    end,
+    -- (each repair GUARDED: a round that grows the bytes under ERROR is taken span by span, CART-2357)
+    src_repair = (function ()
+        local G = {}
+        for i, r in ipairs({ cpp_macro_repair, tsutil.preproc_brace_repair, tsutil.preproc_init_repair,
+                tsutil.decl_macro_repair, -- (a decoration macro in a declaration's head, CART-2225)
+                tsutil.trailing_decor_repair }) do -- (a decoration macro after it, CART-2226)
+            G[i] = tsutil.guard_repair(r, 'cpp')
+        end
+        return function (root, src)
+            return G[1](root, src) or G[2](root, src) or G[3](root, src) or G[4](root, src) or G[5](root, src)
+        end
+    end)(),
         exts = { 'cpp', 'hpp', 'cc', 'hh', 'cxx', 'hxx' },
         functions = [=[
             (function_definition
