@@ -5266,6 +5266,24 @@ local function lexical_pick(cands, file, fn, call_at, parent_fn, node_index)
     return best
 end
 M._lexical_pick = lexical_pick
+--- ★ THE BINDER THE SCOPE MODEL SAW (CART-1885). A bare call's `cb` is its binder's declaration row (CART-1602): the
+--- one same-file candidate DEFINED on that row is the binding. lexical_pick decides by function nesting and returns
+--- nothing for a call outside every function, so a file-level `walk(root)` between block-local `local function walk`s
+--- stayed `refused samefile` (tools/navcensus.lua's three walks at file level, each in a loop or if block) and the walks
+--- read dead. The binder knows the BLOCK, which nesting depth alone does not (a depth-0 "latest declared" rule would
+--- pick a block-local def whose block has closed). -> the node, or nil
+function M._binder_pick(cands, cb, file, node_index)
+    if type(cb) ~= 'number' then return nil end -- (a parameter's -1 equals no def's row)
+    local pick
+    for _, cid in ipairs(cands or {}) do
+        local n = type(cid) == 'table' and cid or node_index[cid]
+        if n and n.file == file and n.range and atr.sl(n.range) == cb then
+            if pick and pick.id ~= n.id then return nil end
+            pick = n
+        end
+    end
+    return pick
+end
 -- (CART-1883: a samefile refusal's `cands` is a capped SAMPLE — tsutil.refusal, 8 of n — and the binder must see EVERY
 -- same-file definition: a name defined more than 8 times left the later ones' calls refused. The whole list rides beside
 -- the refusal, weakly keyed, never into the graph)
@@ -9630,7 +9648,15 @@ end
 --- Takes an ACCESSOR rather than a list because relink reads its calls through a
 --- COLUMN VIEW while extract holds plain records. One rule, two adapters — writing
 --- the rule twice is exactly what produced the split this pass exists to close.
-local function own_module_calls(count, get, region_at, addref)
+--- the ids of the corpus's own code in `nodes` (a node with a file, not a minted `external` one — whose `file` is the
+--- profile's name, `ruby-rails`), as a predicate — own_module_calls' is_code
+function M._code_ids(nodes)
+    local set = {}
+    for _, n in ipairs(nodes or {}) do if n.file and not n.external then set[n.id] = true end end
+    return function (to) return set[to] == true end
+end
+--- (`is_code(to)`: the target is the corpus's own code — a node with a file, not a minted library node; CART-1885)
+local function own_module_calls(count, get, region_at, addref, is_code)
     local added = 0
     for i = 1, count do
         local to, fn, file = get(i, 'to'), get(i, 'fn'), get(i, 'file')
@@ -9640,7 +9666,14 @@ local function own_module_calls(count, get, region_at, addref)
             -- is folded (d057518), a table before it. atr is dual-mode — indexing
             -- .start here crashed every post-write refresh (CART-0541).
             local line = (at and atr.sl(at)) or get(i, 'line')
-            local reg = line and region_at(file, line)
+            -- ★ NO REGION, THE MODULE (CART-1885): a statement that is a DEFINITION by its shape (CART-2304: its only
+            -- function argument is its last — `drop('label', function () … end)`) mints no region, so its call had no
+            -- owner and no edge: tools/peakattr.lua's drop and tools/peak.lua's run, called only so, read dead. The call
+            -- still runs at load; the file's module node is its caller, as it is a load-time registrant (addreg).
+            -- Only for the corpus's OWN code: a class body's `belongs_to :x` reaches a minted library node, region-less
+            -- for the same reason — 1,018 such module edges on rails, owned by the class rather than the file, and no
+            -- question of deadness. Those stay as they were
+            local reg = line and (region_at(file, line) or (is_code and is_code(to) and file) or nil)
             -- reg ~= to guards the degenerate self-edge (a region that IS the target)
             if reg and reg ~= to then
                 addref(reg, to, at
@@ -9652,6 +9685,8 @@ local function own_module_calls(count, get, region_at, addref)
     end
     return added
 end
+
+M._own_module_calls = own_module_calls -- (for the spec, CART-1885)
 
 --- ★ A FUNCTION REACHES THE CALLBACKS IT DEFINES (CART-2319). An anonymous callable (`anon`: a `#cb` argument, a
 --- `#ret` closure, a ruby block) owns the calls inside it, and nothing linked its ENCLOSING function to it: js's
@@ -9721,7 +9756,7 @@ function M.own_module_calls_of(data, calls, touched)
         add(from, to, at, inferred)
         if touched then touched[from:match('^(.-)::') or from] = true end
     end
-    return own_module_calls(#calls, function (i, f) return calls[i][f] end, region_index(data.nodes), addref)
+    return own_module_calls(#calls, function (i, f) return calls[i][f] end, region_index(data.nodes), addref, M._code_ids(data.nodes))
 end
 
 
@@ -13243,6 +13278,7 @@ local MATCH_OPTS = { match_limit = 65536 }
                 if refused and refused.rule == 'samefile' then
                     local pick = M._lexical_pick(M._samefile_all(refused), p.file, from and node_index[from], p.at, parent_fn, node_index) -- (via M: this function is at the 60-upvalue limit)
                         or M._path_pick(M._samefile_all(refused), p.call.cpath, p.file, node_index) -- (the nested-class path, CART-1077)
+                        or (not p.call.full and M._binder_pick(M._samefile_all(refused), p.call.cb, p.file, node_index)) -- (CART-1885)
                     if pick then target, inferred, refused = pick, false, nil end
                 end
                 if p.call.cpath == '' and p.call.qhow == 'self' then -- (inside an anonymous body: its own member first, CART-2124)
@@ -13490,7 +13526,7 @@ local MATCH_OPTS = { match_limit = 65536 }
     -- the fold below: a chunk's work is provisional.
     if not (opts and (opts.skip_idpass or opts.defs_only or opts.dataflow_only)) then
         own_module_calls(#calls, function (i, f) return calls[i][f] end,
-            region_index(data.nodes), addref)
+            region_index(data.nodes), addref, M._code_ids(data.nodes))
         M._anon_edges(data.nodes, parent_fn, region_index(data.nodes), addref, refEdge) -- (CART-2319)
     end
     -- fat-record migration P3: fold df/flow at PRODUCTION so the fat records never persist
@@ -14189,6 +14225,7 @@ function M._relink(data, touched, opts)
                 M._RCRK, M._RSELFNODE = nil, nil
                 if refused and refused.rule == 'samefile' and not cfull then
                     local pick = M._lexical_pick(M._samefile_all(refused), cfile, cfn and node_index[cfn], cget(i, 'at'), parent_fn, node_index) -- (via M: this function is at the 60-upvalue limit)
+                        or M._binder_pick(M._samefile_all(refused), cget(i, 'cb'), cfile, node_index) -- (extract's, CART-1885)
                     if pick then target, inferred, refused = pick, false, nil end
                 end
                 if refused and refused.rule == 'samefile' and cget(i, 'cpath') then -- (the nested-class path, CART-1077: a keyed call)
@@ -14364,7 +14401,7 @@ function M._relink(data, touched, opts)
     -- union is exactly the inline set.
     -- (WHOLE-GRAPH even under `only`: a module-level call the id pass resolved AFTER the last relink gets its region
     -- edge here, on whatever save comes next — a cutoff that skipped it would lag the full path by that edge)
-    own_module_calls(full_cv.n, full_cv.get, region_at, addref)
+    own_module_calls(full_cv.n, full_cv.get, region_at, addref, function (to) local n = node_index[to]; return n ~= nil and n.file ~= nil and not n.external end)
     M._anon_edges(node_index, parent_fn, region_at, addref, refEdge) -- (CART-2319: relink's half, as above)
     -- the parallel parent assembles its reg set from worker chunks plus relink's
     -- own minting, so the same collapse is owed here (CART-0623)

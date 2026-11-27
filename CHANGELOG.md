@@ -2,6 +2,23 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-27 — file-level calls get a target and an owner (CART-1885)
+
+- A bare call outside every function, refused `samefile` between block-local definitions of one name (lua's
+  `for … do local function walk … end walk(root)`), is picked by its binder: the scope model's declaration row (`cb`)
+  names the one def it binds. The nesting pick had nothing for a call with no enclosing function, and a depth-0 "latest
+  declared" rule would pick a block-local def whose block had closed.
+- A resolved file-level call whose statement mints no region (a definition by its shape, CART-2304:
+  `drop('label', function () … end)`) is owned by the file's module node, when its target is the corpus's own code. It
+  had no owner and no edge, so its callee read dead. A call into a minted library node (a class body's `belongs_to`)
+  stays ownerless.
+- Our tree: navcensus / ctrlcensus / rootjoin's walks and peak.lua's run / peakattr.lua's drop no longer read dead.
+- Re-pinned, every added edge read and 0 removed:
+  - cppmodern +9, grocy +17, nio +3, rails +33, ruby +26, rust +18, blesh +4 (module edges);
+  - odin +11 (binder picks);
+  - mootools' known-red record 624 -> 626.
+  Struct baselines re-saved for cppmodern / nio / rails / ruby (drift exactly the added edges). Cache VERSION 415.
+
 ## 2026-11-27 — a php variable's write claim stands on the files run in the same request (CART-1903)
 
 - An included php file runs in its includer's scope, so its file-level `$cfg` is shared with every file run in the same
