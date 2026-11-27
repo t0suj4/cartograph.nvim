@@ -497,6 +497,30 @@ local function php_fn_scope(node, src, out)
     if body then walk(body) end
     for g in pairs(glob) do out[g] = nil end
 end
+-- the names a function declares `global` in its OWN body (`global $cfg, $db;`), sorted — the variables it reads and
+-- writes as the request's globals, not as locals (node.globals, CART-1903: atlas's include scope counts a twin's writer
+-- only where it writes the global; the same-file link CART-2076 also joins a plain function LOCAL to the file's var)
+local function php_fn_globals(node, src)
+    local body = node:field('body')[1]
+    if not body then return nil end
+    local glob = {}
+    local function walk(n)
+        for _, c in tsutil.inext, n, -1 do
+            local t = c:type()
+            if not PHP_OWN_SCOPE[t] then
+                if t == 'global_declaration' then
+                    for _, v in tsutil.inext, c, -1 do php_var(v, src, glob) end
+                end
+                walk(c)
+            end
+        end
+    end
+    walk(body)
+    local out = {}
+    for nm in pairs(glob) do out[#out + 1] = nm end
+    table.sort(out)
+    return out[1] and out or nil
+end
 local PHP_LEXICAL_SCOPES = {
     function_definition = { kind = 'param', harvest = php_fn_scope }, method_declaration = { kind = 'param', harvest = php_fn_scope },
     anonymous_function = { kind = 'param', harvest = php_fn_scope }, arrow_function = { kind = 'param', harvest = php_params },
@@ -709,6 +733,25 @@ return {
     -- scope (flowpath probes/loaders: mantisbt's require_api includes inside a function), so a bound php variable keeps
     -- its same-file link — the inner-bound rule other languages apply stops only at a real shadow here
     function_vars_reach_file = true,
+    -- ★ AN INCLUDED FILE SHARES ITS INCLUDER'S SCOPE (CART-1903): `include 'lib.php'` runs lib.php's top level in the
+    -- includer's scope, so lib.php's `$cfg` is the includer's `$cfg` — and every file run in the same request (its
+    -- includers, transitively, and what they include) may write it. atlas reads this: a claim about such a variable's
+    -- writes stands on those files (a premise record, CART-1902), and a twin's function writer is its writer
+    include_shares_scope = true,
+    fn_globals = php_fn_globals, -- (node.globals: what a function declares `global`, CART-1903)
+    -- (and an include the analysis cannot enumerate — a computed path import_fold cannot fold, outside an includer's
+    -- body — is an APERTURE: who it includes is unknown, so a file's include scope is not complete. Its own rule name,
+    -- `computed-include`: the namespaced-name refuser reads only bash's `eval`)
+    aperture_query = [=[
+        (require_once_expression [(binary_expression) (variable_name) (subscript_expression)] @computed-include)
+        (require_expression [(binary_expression) (variable_name) (subscript_expression)] @computed-include)
+        (include_once_expression [(binary_expression) (variable_name) (subscript_expression)] @computed-include)
+        (include_expression [(binary_expression) (variable_name) (subscript_expression)] @computed-include)
+        (require_once_expression (parenthesized_expression [(binary_expression) (variable_name) (subscript_expression)] @computed-include))
+        (require_expression (parenthesized_expression [(binary_expression) (variable_name) (subscript_expression)] @computed-include))
+        (include_once_expression (parenthesized_expression [(binary_expression) (variable_name) (subscript_expression)] @computed-include))
+        (include_expression (parenthesized_expression [(binary_expression) (variable_name) (subscript_expression)] @computed-include))
+    ]=],
     -- INDEX POSITIONS (CART-0533): parent node type -> the child holding the
     -- OBJECT of a BRACKET-style access. Separate from `member_positions` because
     -- the two answer different questions: a member name is a NAME (and must not

@@ -2452,6 +2452,7 @@ M.LENS_HOOKS = { function (data) require('cartograph.at').repoint(data) end }
 -- (`store._fx/_fxgen`, snapshotted per band) and is left alone — it is sound,
 -- it is small, and re-deciding it is not this ticket.
 M.BAND_TRANSIENT = { _topo = true, _fold = true, _topo_gen = true, _ws_bfs = true,
+    _inc_scope = true,      -- atlas.lua      the include-scope index: who runs in the same request (CART-1903)
     _post = true, _post_gen = true, _scopes = true, _scopes_gen = true,
     -- CART-0822: re-homed from module-level upvalues in six other modules
     _diag = true,           -- lsp.lua        the lint run behind diagnostics

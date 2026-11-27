@@ -68,6 +68,78 @@ M.LABELS = { 'const', 'dead', 'set-once', 'single-writer', 'multi-writer',
 ---   var written by a fn and read only by key) is exactly ONE var on mantis.
 ---   Small, and still worth wiring: a promise rule that ignores refuting evidence
 ---   it could have consulted is wrong, not conservative.
+-- ── THE INCLUDE SCOPE (CART-1903, the conditional promise's step 2) ─────────
+-- In a language whose included file runs in its includer's scope (spec.include_shares_scope: php), a file-level
+-- variable is shared with every file run in the SAME REQUEST: the files that include it, transitively, and everything
+-- those or it include — file-site include edges only (an include inside a function makes the included file that
+-- function's locals). A function there writing the same name writes this variable, though its edge lands on that file's
+-- own twin node (each file mints its own). So a write claim about the variable stands on those files: the twins' writers
+-- ARE its writers (found evidence: the label moves), and the files are the claim's premises (a premise record,
+-- CART-1902) — never discharged from a one-file look, since not finding a write is not proof of none.
+-- An APERTURE — an include import_fold could not resolve, outside an includer's body (node.incl.i, CART-2126) — may
+-- include any file, so the record is INCOMPLETE where one exists: premise.promotable refuses it. The label is not wiped:
+-- whether it should speak differently under an aperture is a vocabulary question, as CART-0534's was.
+-- MEASURED on mantisbt (513 files): 349 file-site include edges, 2,218 variables in a shared scope; 4 write claims a
+-- twin's writers contradict (3 const, 1 unobserved); 14 computed includes the fold leaves, of which those in includer
+-- bodies are no aperture.
+local function inc_index(store)
+    local c = store._inc_scope
+    if c and c.gen == store.generation then return c end
+    local fwd, rev, folded = {}, {}, {}
+    for _, e in ipairs(store.data.edges or {}) do
+        if e.kind == 'import' then
+            if e.site == 'file' then
+                fwd[e.from] = fwd[e.from] or {}; fwd[e.from][e.to] = true
+                rev[e.to] = rev[e.to] or {}; rev[e.to][e.from] = true
+            end
+            -- (an import edge AT a computed path's line: the fold resolved it, CART-0944 — no aperture)
+            local a = e.at and e.at[1]
+            local l = a and require('cartograph.at').sl(a) -- (a site is folded or a table: the accessor reads both)
+            if l then folded[e.from .. '\31' .. l] = true end
+        end
+    end
+    local apert = {}
+    for _, n in ipairs(store.data.nodes or {}) do
+        if n.kind == 'module' and n.apertures then
+            for _, a in ipairs(n.apertures) do
+                if a.rule == 'computed-include' and not folded[n.file .. '\31' .. a.line] then
+                    -- (inside an includer's body: its calls name the path, CART-2126 — enumerable, no aperture)
+                    local covered = false
+                    for _, d in ipairs(store.defs_at and store.defs_at(n.file, a.line + 1) or {}) do
+                        if d.incl and d.incl.i then covered = true; break end
+                    end
+                    if not covered then apert[#apert + 1] = { file = n.file, line = a.line + 1 } end
+                end
+            end
+        end
+    end
+    c = { gen = store.generation, fwd = fwd, rev = rev, apert = apert, memo = {} }
+    store._inc_scope = c
+    return c
+end
+local function reach(start, g)
+    local seen, stack = {}, {}
+    for f in pairs(start) do seen[f] = true; stack[#stack + 1] = f end
+    while #stack > 0 do
+        local x = table.remove(stack)
+        for y in pairs(g[x] or {}) do if not seen[y] then seen[y] = true; stack[#stack + 1] = y end end
+    end
+    return seen
+end
+--- the files run in the same request as `file` (itself excluded), sorted
+function M.include_scope(store, file)
+    local ix = inc_index(store)
+    local m = ix.memo[file]
+    if m then return m, ix end
+    local all = reach(reach({ [file] = true }, ix.rev), ix.fwd)
+    all[file] = nil
+    m = {}
+    for f in pairs(all) do m[#m + 1] = f end
+    table.sort(m)
+    ix.memo[file] = m
+    return m, ix
+end
+
 function M.classify(store, id, opts)
     local nr, nw, unk, gwmin = 0, 0, false, nil
     local writers = {}
@@ -112,6 +184,57 @@ function M.classify(store, id, opts)
             end
         end
     end
+    -- ★ THE INCLUDE SCOPE (CART-1903, above): a twin's writers are this variable's writers; the request's files are the
+    -- write claim's premises. opts.noinclude: the variable's own edges only (the twin's classification, here)
+    local inc
+    local node = not (opts and opts.noinclude) and store.node and store.node(id)
+    if node and node.kind == 'var' and node.file then
+        local ts = require 'cartograph.providers.treesitter'
+        local lang = ts.lang_of(node.file)
+        local sp = lang and ts.spec[lang]
+        if sp and sp.include_shares_scope then
+            local scope, ix = M.include_scope(store, node.file)
+            if #scope > 0 or #ix.apert > 0 then
+                local inscope = {}
+                for _, f in ipairs(scope) do inscope[f] = true end
+                local nm = (node.name or ''):gsub('^%$', '')
+                local seenw, via = {}, {}
+                for _, w in ipairs(writers) do seenw[w] = true end
+                for _, f in ipairs(scope) do
+                    for _, n2 in ipairs(store.by_file and store.by_file[f] or {}) do
+                        if n2.kind == 'var' and n2.id ~= id and (n2.name or ''):gsub('^%$', '') == nm then
+                            local tw = M.classify(store, n2.id, { noinclude = true, indirect = opts and opts.indirect })
+                            for _, w in ipairs(tw.writers or {}) do
+                                -- (a FUNCTION writes the shared variable only where it declares it `global`: the
+                                -- same-file link, CART-2076, also joins a plain function local to the file's var — a
+                                -- top-level writer of a shared-scope file writes the global itself)
+                                local wn = store.node(w)
+                                local glob = true
+                                if wn and (wn.kind == 'function' or wn.kind == 'method') then
+                                    glob = false
+                                    for _, g in ipairs(wn.globals or {}) do if g == nm then glob = true; break end end
+                                end
+                                if glob and not seenw[w] then
+                                    seenw[w] = true
+                                    nw = nw + 1; writers[nw] = w; via[#via + 1] = w
+                                    nmut = nmut + 1
+                                    gwmin = math.min(gwmin or (tw.gw or 1), tw.gw or 1)
+                                end
+                            end
+                        end
+                    end
+                end
+                local ps = {}
+                for _, f in ipairs(scope) do ps[#ps + 1] = { kind = 'include-scope', at = f, discharge = 'writes no $' .. nm .. ' in a function' } end
+                local rec = require('cartograph.premise').record('no write of $' .. nm .. ' through a shared include scope', ps)
+                -- (an aperture may include this file: who else shares its scope is not enumerable)
+                if #ix.apert > 0 then rec.complete, rec.apertures = false, ix.apert end
+                if #via > 0 then rec.refuted = via end
+                nedge = nedge + #via -- (a writer found through a twin is EVIDENCE: no longer `unobserved`)
+                inc = { demands = rec, via = #via > 0 and via or nil }
+            end
+        end
+    end
     -- derived reads are READS: a call with a literal key was SEEN, so each is a
     -- witness, and they enter the ladder on the same footing. They are counted
     -- separately as well (`dnr`) because a reader is owed the difference between a
@@ -140,7 +263,10 @@ function M.classify(store, id, opts)
     -- `rebinds` / `mutations` split `nw` (CART-0534); the LABEL is unchanged — what to call "never rebound, object
     -- mutated" is a browser vocabulary decision the ticket leaves with the user
     return { label = label, nr = nr, nw = nw, nwi = nwi > 0 and nwi or nil, writers = writers, gw = gwmin,
-        dnr = dnr > 0 and dnr or nil, rebinds = nrb, mutations = nmut }
+        dnr = dnr > 0 and dnr or nil, rebinds = nrb, mutations = nmut,
+        -- (the include scope, CART-1903: `demands` is the write claim's premise record — the request's files, complete
+        -- unless an aperture exists; `via` the writers found through a twin in it)
+        include = inc }
 end
 
 -- ── the FIELD atlas: one var, decomposed per field, on demand ────────────

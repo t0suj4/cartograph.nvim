@@ -9529,6 +9529,14 @@ end
 -- else the global witness — the ref is refused with that witness; nil = no
 -- aperture story (stay silent). extract and relink build the same resolver over
 -- their own ns_pfx / apertures / global_witness (all final by construction time).
+--- the apertures the namespaced-name refuser reads: every rule but php's `computed-include`, which is an include-scope
+--- fact (atlas, CART-1903), not a function conjured by eval — nil when none is left
+function M._eval_apertures(aps)
+    if not aps then return nil end
+    local out
+    for _, a in ipairs(aps) do if a.rule ~= 'computed-include' then out = out or {}; out[#out + 1] = a end end
+    return out
+end
 local function aperture_refuser(ns_pfx, apertures, global_witness)
     return function (name, file)
         local pfx = name:match('^([^/#]+)[/#]')
@@ -10673,6 +10681,7 @@ local MATCH_OPTS = { match_limit = 65536 }
                     abody = spec.def_abody and spec.def_abody(defn, src) or nil,
                     -- an INCLUDER by its body (php): which parameter ends the path it includes (CART-2126)
                     incl = spec.def_includes and spec.def_includes(defn, src, file) or nil,
+                    globals = spec.fn_globals and spec.fn_globals(defn, src) or nil, -- (php `global $x`, CART-1903)
                     -- declared inside `extern "C"` (C/C++ join bridge, CART-1079)
                     clink = spec.clink and spec.clink(defn, src) or nil,
                     -- file-local by linkage (C `static`, a macro in a source file): confined (CART-1081)
@@ -12578,10 +12587,11 @@ local MATCH_OPTS = { match_limit = 65536 }
     -- (same file first, else lexicographically smallest file's first site)
     local apertures, ns_pfx, global_witness = {}, {}, nil
     for _, n in ipairs(nodes) do
-        if n.kind == 'module' and n.apertures then
-            apertures[n.file] = n.apertures
+        if n.kind == 'module' and M._eval_apertures(n.apertures) then
+            local ap = M._eval_apertures(n.apertures)
+            apertures[n.file] = ap
             if not global_witness or n.file < global_witness.file then
-                global_witness = { file = n.file, line = n.apertures[1].line }
+                global_witness = { file = n.file, line = ap[1].line }
             end
         elseif n.kind == 'function' or n.kind == 'method' then
             local pfx = n.name:match('^([^/#]+)[/#]')
@@ -13538,10 +13548,11 @@ local function build_index(nodes)
         end
     end
     for _, n in ipairs(nodes) do
-        if n.kind == 'module' and n.apertures then
-            apertures[n.file] = n.apertures
+        if n.kind == 'module' and M._eval_apertures(n.apertures) then
+            local ap = M._eval_apertures(n.apertures)
+            apertures[n.file] = ap
             if not global_witness or n.file < global_witness.file then
-                global_witness = { file = n.file, line = n.apertures[1].line }
+                global_witness = { file = n.file, line = ap[1].line }
             end
         elseif n.kind == 'function' or n.kind == 'method' then
             local pfx = n.name:match('^([^/#]+)[/#]')
@@ -13613,10 +13624,11 @@ local function build_symtab(nodes)
     -- aux tables relink also reads (light): apertures (literal-name langs), ns_pfx, witness.
     -- non-def nodes aren't in node_index (resolution never looks them up by id).
     for _, n in ipairs(nodes) do
-        if n.kind == 'module' and n.apertures then
-            apertures[n.file] = n.apertures
+        if n.kind == 'module' and M._eval_apertures(n.apertures) then
+            local ap = M._eval_apertures(n.apertures)
+            apertures[n.file] = ap
             if not global_witness or n.file < global_witness.file then
-                global_witness = { file = n.file, line = n.apertures[1].line }
+                global_witness = { file = n.file, line = ap[1].line }
             end
         elseif n.kind == 'function' or n.kind == 'method' then
             local pfx = n.name:match('^([^/#]+)[/#]')

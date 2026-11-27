@@ -27,6 +27,7 @@ M.NODE_FIELDS = {
     order = true,
     -- extraction facts
     params = true, locals = true, arrow = true, vfn = true, torn = true, decl = true, macro = true, cbarg = true,
+    globals = true, -- (php) the names a function declares `global` (spec.fn_globals, CART-1903)
     variadic = true, -- a varargs def: params are the fixed prefix (CART-0676)
     unparsed = true, df = true, flow = true, data = true, ctype = true, ret = true,
     noparser = true, -- an unparsed module whose language has NO PARSER on the host: the language (CART-2131)

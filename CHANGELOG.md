@@ -2,6 +2,20 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-27 — a php variable's write claim stands on the files run in the same request (CART-1903)
+
+- An included php file runs in its includer's scope, so its file-level `$cfg` is shared with every file run in the same
+  request: its includers (transitively) and everything they include.
+- atlas: a twin's writer in one of those files is now a writer of the variable. That means a function declaring the
+  name `global` (new node field `globals`) or a top-level writer; a plain function local of the same name is not.
+- `classify(...).include` carries the claim's premise record (CART-1902): those files, never discharged from a one-file
+  look, and incomplete where an APERTURE exists.
+- php records an include the fold cannot resolve, outside an includer's body, as a module-node aperture (rule
+  `computed-include`). The namespaced-name refuser reads only bash's `eval` apertures.
+- mantisbt (513 files): 2,520 vars carry the record, all incomplete (14 computed includes); 1 label moved (a page's
+  top-level `$g_notify_flags = array()` writes config_defaults' var, unobserved -> dead); 0 purity labels changed.
+  php corpus counts / valid / par OK. Cache VERSION 414.
+
 ## 2026-11-26 — one premise record for hedged claims, carrying whether the list is whole (CART-1902)
 
 - `cartograph.premise`: `{ claim, premises = { { kind, at, discharge } }, complete, n }`. `promotable(rec, discharged)`
