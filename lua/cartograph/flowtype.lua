@@ -1283,9 +1283,11 @@ local function build(store, opts)
             -- per call and builtin. A model without one stays a LOST call there)
             local key = G7.NATIVE[o]
             local mdl = G7.NATMODEL[key]
+            local nosite -- (a model the DUMP drops: why it is lost, CART-2032)
             if G7.REC then
                 local ir = G7.NATIR[key]
                 if type(ir) == 'function' then ir = ir(args) end
+                if mdl and ir and not G7.RESFN[r1] then nosite = true end
                 if not (ir and G7.RESFN[r1]) then mdl = nil end
             end
             if mdl then
@@ -1298,7 +1300,7 @@ local function build(store, opts)
                 mdl(args, type(res) == 'table' and res or { res }, cerr)
                 G7.NATFN = nil
             else
-                G7.NATLOST[#G7.NATLOST + 1] = { res, args, cerr }
+                G7.NATLOST[#G7.NATLOST + 1] = { res, args, cerr, nosite }
                 -- (setfenv by VALUE — an alias: its function argument, for the fixed-env decision, CART-1813)
                 if (key == 'setfenv' or key == 'debug#setfenv') and args[1] then G7.SETFENVS[#G7.SETFENVS + 1] = { port = args[1] } end
             end
@@ -7020,8 +7022,14 @@ local function build(store, opts)
         end
     end
     G7.WHYNAT = 'a builtin reached by value with no model: a lost call (CART-1791)'
-    TCUR = G7.WHYNAT
+    -- ★ A MODEL THE DUMP COULD NOT INLINE IS NOT "NO MODEL" (CART-2032). In a dump a native's model runs only where its
+    -- template inlines into a call — `assert` reached by a load as an __index handler has a model AND a template, but the
+    -- load is no call: lost all the same (sound; flowpath refuses a native handler at parse time, D40), and its reason
+    -- now says why
+    G7.WHYNOSITE = 'a builtin with a model reached where the dump has no call to inline its template at (a metatable '
+        .. 'handler a load runs): a lost call (CART-2032)'
     for _, e in ipairs(G7.NATLOST) do
+        TCUR = e[4] and G7.WHYNOSITE or G7.WHYNAT
         for _, r in ipairs(type(e[1]) == 'table' and e[1] or { e[1] }) do taint(r) end
         local cs = G7.callsite(e[1])
         if TFROM then G7.HOCUR = { 'builtin-lost', cs } end
@@ -8109,8 +8117,8 @@ local function build(store, opts)
                     elseif type(w) == 'table' then q = w[1]
                     elseif w then q = w else break end
                 end
-                if why == G7.WHYNAT or why == G7.WHYANY then
-                    local k = why == G7.WHYNAT and 'builtin-lost' or 'host-any'
+                if why == G7.WHYNAT or why == G7.WHYNOSITE or why == G7.WHYANY then
+                    local k = why == G7.WHYANY and 'host-any' or 'builtin-lost'
                     return { cause = k, sites = { k .. ' ' .. (G7.callsite(q) or '-') }, at = label(q), why = why }
                 end
                 if top[q] then return { cause = 'saturated', at = label(q), why = why } end

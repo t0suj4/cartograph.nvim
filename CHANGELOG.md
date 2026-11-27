@@ -2,6 +2,14 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-27 — a dump says why a native __index handler is lost (CART-2032)
+
+- In a dump, a native with a model AND an IR template (`assert`, `next`, `rawget`) reached as a metatable `__index`
+  handler is still a lost call (a load is no call to inline the template at; flowpath refuses a native handler at
+  parse time, CORE.md D40). Its taint reason was "a builtin reached by value with no model"; it now reads "a builtin
+  with a model reached where the dump has no call to inline its template at …" (`G7.WHYNOSITE`). A native with no
+  model keeps the old reason; both count as `builtin-lost`.
+
 ## 2026-11-27 — dispatchtab: pcall, depth-2, field-defined and aliased dispatch (CART-2339)
 
 - The `dispatchtab` post-pass reaches a table's arms through more spellings of the same dispatch (the

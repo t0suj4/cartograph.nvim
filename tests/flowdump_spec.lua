@@ -3152,6 +3152,17 @@ test('flowdump: a native __index handler is a lost call in the dump — the load
         local r = rets(D)
         ok(#r == 1 and vim.tbl_contains(D.solution.taint.ports, r[1]), h .. ' as __index: the load A.x is tainted: ' .. vim.inspect(r))
         eq(0, flowcheck.check(D).failed, h .. ': closed')
+        -- (CART-2032: WHY it is lost. assert has a model and a template — lost only because a load is no call to inline
+        -- at; debug.traceback has no model at all. The first-cause links say which)
+        local why = {}
+        for _, l in ipairs(D.solution.taint.from or {}) do if type(l[3]) == 'string' then why[#why + 1] = l[3] end end
+        local nosite = vim.tbl_contains(why, 'a builtin with a model reached where the dump has no call to inline its template at (a metatable handler a load runs): a lost call (CART-2032)')
+        local nomodel = vim.tbl_contains(why, 'a builtin reached by value with no model: a lost call (CART-1791)')
+        if h == 'debug.traceback' then
+            ok(nomodel and not nosite, h .. ': no model — ' .. vim.inspect(why))
+        else
+            ok(nosite and not nomodel, h .. ': a model the dump could not inline — ' .. vim.inspect(why))
+        end
     end
     -- (a lost call hands its arguments out: the table KEY a dynamic load passes the handler escapes. Its object escapes
     -- with it, so a later dynamic load's key escapes by that route too — dynamic-load-key)
