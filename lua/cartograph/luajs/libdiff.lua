@@ -11,18 +11,27 @@
 local M = {}
 
 local ffi = require 'ffi'
+-- (a 64-bit constant from its two 32-bit halves, not a `0x...ULL` literal: LuaJIT's suffix does not PARSE under PUC
+-- Lua 5.4, which rejected the whole file; the value is the same uint64 cdata, CART-2125)
+local K_0 = ffi.new('uint64_t', 0)
+local K_000FFFFFFFFFFFFF = bit.bor(bit.lshift(ffi.new('uint64_t', 0x000fffff), 32), 0xffffffff)
+local K_2545F4914F6CDD1D = bit.bor(bit.lshift(ffi.new('uint64_t', 0x2545F491), 32), 0x4F6CDD1D)
+local K_7FF0000000000000 = bit.bor(bit.lshift(ffi.new('uint64_t', 0x7ff00000), 32), 0x00000000)
+local K_8000000000000000 = bit.bor(bit.lshift(ffi.new('uint64_t', 0x80000000), 32), 0x00000000)
+local K_800FFFFFFFFFFFFF = bit.bor(bit.lshift(ffi.new('uint64_t', 0x800fffff), 32), 0xffffffff)
+local K_9E3779B97F4A7C15 = bit.bor(bit.lshift(ffi.new('uint64_t', 0x9E3779B9), 32), 0x7F4A7C15)
 local u64 = ffi.typeof('uint64_t[1]')
 local BC = require 'cartograph.bitcast' -- (CART-1588: a union, never a pointer-cast pun)
 
 --- a deterministic xorshift64* generator -> { int(lo, hi), pick(list), chance(p) }
 function M.rng(seed)
-    local s = ffi.new('uint64_t[1]', seed or 0x9E3779B97F4A7C15ULL)
+    local s = ffi.new('uint64_t[1]', seed or K_9E3779B97F4A7C15)
     local r = {}
     function r.next()
         local x = s[0]
         x = bit.bxor(x, bit.rshift(x, 12)); x = bit.bxor(x, bit.lshift(x, 25)); x = bit.bxor(x, bit.rshift(x, 27))
         s[0] = x
-        return tonumber(bit.rshift(x * 0x2545F4914F6CDD1DULL, 11)) / 2 ^ 53
+        return tonumber(bit.rshift(x * K_2545F4914F6CDD1D, 11)) / 2 ^ 53
     end
     function r.int(lo, hi) return lo + math.floor(r.next() * (hi - lo + 1)) end
     function r.pick(l) return l[r.int(1, #l)] end
@@ -56,11 +65,12 @@ end
 --- have, so no input is lost that the oracle could see.
 local function from_bits(u)
     local b = u64(u)
-    if bit.band(b[0], 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL and bit.band(b[0], 0x000fffffffffffffULL) ~= 0ULL then
-        return bit.band(b[0], 0x8000000000000000ULL) ~= 0ULL and 0 / 0 or -(0 / 0)
+    if bit.band(b[0], K_7FF0000000000000) == K_7FF0000000000000 and bit.band(b[0], K_000FFFFFFFFFFFFF) ~= K_0 then
+        return bit.band(b[0], K_8000000000000000) ~= K_0 and 0 / 0 or -(0 / 0)
     end
     return BC.bits_f64(b[0])
 end
+M._from_bits = from_bits
 
 M.FAMILIES = {}
 
@@ -138,7 +148,7 @@ function M.FAMILIES.tostring(r, n)
             d = near(10 ^ r.int(-323, 308), r.int(-2, 2))
         elseif kind == 5 then
             d = r.pick { 0, -0, 1 / 0, -1 / 0, 0 / 0, 5e-324, -5e-324, 2.2250738585072014e-308, 1.7976931348623157e308,
-                from_bits(bit.band(rbits(), 0x800fffffffffffffULL)) } -- the last: a random subnormal
+                from_bits(bit.band(rbits(), K_800FFFFFFFFFFFFF)) } -- the last: a random subnormal
         elseif kind == 6 then
             d = (r.chance(0.5) and -1 or 1) * r.next() * 10 ^ r.int(-30, 30)
         else

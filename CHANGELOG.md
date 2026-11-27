@@ -2,6 +2,13 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-27 — every lua/ file parses under PUC Lua 5.4 (CART-2125)
+
+- cinterp.lua, irinterp.lua and luajs/libdiff.lua used LuaJIT's 64-bit literal suffix (`0x...ULL`), which PUC Lua 5.4
+  does not parse, so it rejected the whole file. The constants are built from their 32-bit halves (the same uint64
+  cdata); libdiff exposes `_from_bits` for the check. A fence spec parses every lua/ file with `luac5.4 -p`
+  (skipped where luac5.4 is absent). Nothing changes under LuaJIT.
+
 ## 2026-11-27 — a key match on a pinned edge is proven (CART-2334)
 
 - xlang: a declared binding's key match sets `xlang` on the ref edge it joins, not only on one it creates. The pin

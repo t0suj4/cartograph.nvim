@@ -24,7 +24,9 @@ local BINOPS = { add = true, sub = true, mul = true, udiv = true, sdiv = true, u
     fdiv = true, frem = true }
 local CASTS = { trunc = true, zext = true, sext = true, fptrunc = true, fpext = true, fptoui = true, fptosi = true,
     uitofp = true, sitofp = true, ptrtoint = true, inttoptr = true, bitcast = true, addrspacecast = true }
-local ONES = U64(0xFFFFFFFFFFFFFFFFULL)
+-- (a 64-bit constant from its two 32-bit halves, not a `0x...ULL` literal: LuaJIT's suffix does not PARSE under PUC
+-- Lua 5.4, which rejected the whole file; the value is the same uint64 cdata, CART-2125)
+local ONES = bit.bor(bit.lshift(U64(0xFFFFFFFF), 32), 0xFFFFFFFF)
 local function mask(w) if w >= 64 then return ONES end return bit.lshift(U64(1), w) - 1 end
 local function int(v, w) return { k = 'i', v = bit.band(U64(v), mask(w)), w = w } end
 M.int = int

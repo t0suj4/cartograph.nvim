@@ -20,6 +20,9 @@ local ffi = require 'ffi'
 local I64 = ffi.typeof('int64_t')
 local SLOT_BYTES -- (set by M.analyzer: the slot type's size, for a byte view's arithmetic)
 local U64 = ffi.typeof('uint64_t')
+-- (a 64-bit constant from its two 32-bit halves, not a `0x...ULL` literal: LuaJIT's suffix does not PARSE under PUC
+-- Lua 5.4, which rejected the whole file; the value is the same uint64 cdata, CART-2125)
+local U64_I64MAX = bit.bor(bit.lshift(U64(0x7fffffff), 32), 0xffffffff)
 
 local function wrap(v, w, u)
     v = I64(v)
@@ -388,7 +391,7 @@ local function literal(t)
     if not long and not u and v > 0x7fffffff then if v <= 0xffffffff and base ~= 10 then u = true else w = 64 end end
     if not long and u and v > 0xffffffff then w = 64 end
     -- (C 6.4.4.1: a 64-bit constant past LONG_MAX is unsigned long — hex/octal by the list, decimal as gcc types it)
-    if w == 64 and v > U64(0x7fffffffffffffffULL) then u = true end
+    if w == 64 and v > U64_I64MAX then u = true end
     if neg then v = U64(0) - v end
     return int(v, w, u)
 end
