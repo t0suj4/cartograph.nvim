@@ -2,6 +2,14 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-27 — a key match on a pinned edge is proven (CART-2334)
+
+- xlang: a declared binding's key match sets `xlang` on the ref edge it joins, not only on one it creates. The pin
+  loop runs first, so a call a person pinned AND the code key-matched kept `decl` only and the ladder filed it under
+  `declared`, below the rung the code proved. Now `proven`, with `decl` still recorded. A discovered binding's match
+  still never sets `xlang` (CART-0725). Cache v417. No shipped corpus runs xlang.link with pins: factorio / erlang /
+  grocy / desynced / bnw edge flags unchanged.
+
 ## 2026-11-27 — agent answers are deterministic across processes (CART-2337)
 
 - `cone` and `node_find` rows sort by file, then the line as a NUMBER, then the id. They had sorted by (file, line as

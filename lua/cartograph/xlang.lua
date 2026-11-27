@@ -615,15 +615,18 @@ function M.link(data, bindings, opts)
             refEdge[k] = e
             data.edges[#data.edges + 1] = e
         end
-        if not disc then e.inferred = nil end -- the key match outranks a name hypothesis
+        -- (the key match outranks a name hypothesis — and is ON the edge, whoever made it first: a pin's edge is made
+        -- before the key matching runs, and it stayed `decl` only, below the rung the code proved, CART-2334)
+        if not disc then e.inferred = nil; e.xlang = true end
         e.declonly = nil -- (a key match joins a pinned edge: the pin is no longer its only evidence, CART-1925)
         if at and fresh_site(e, at) then e.at[#e.at + 1] = at end
         return e
     end
     -- ★ A PIN'S EDGE IS DECLARED, NOT KEY-MATCHED (CART-0610). The pin loop below used addref, so a target A PERSON
     -- TYPED became `xlang = true` — the 3rd rung, above typed and stdlib — and ladder.lua's proven set (xlang or proven)
-    -- reported the pinned call as PROVEN. A supplied fact gets its own rung, `declared`; a key match that already made
-    -- the same edge keeps its own (stronger) flag, because the rung is the highest flag set.
+    -- reported the pinned call as PROVEN. A supplied fact gets its own rung, `declared`; a key match on the same edge —
+    -- before or after the pin (the pin loop runs FIRST, addref joins its edge) — sets its own (stronger) flag too,
+    -- because the rung is the highest flag set (CART-2334).
     local function addpin(from, to, at)
         local k = from .. '\31' .. to
         local e = refEdge[k]
