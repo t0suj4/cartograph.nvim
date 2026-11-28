@@ -2,6 +2,16 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-28 — a class head split by a conditional group (CART-2365)
+
+- v8 trusted-pointer.h writes `class TrustedPointerMember` / `#ifndef V8_ENABLE_SANDBOX` / `: public TaggedMember<T>` /
+  `#endif` / `{`: tree-sitter reads a function_definition whose type is the bodyless class and whose body is the class
+  body, so every member is a statement (its `friend class IndirectPointerSlot;` was the last 12 binder:declaration rows
+  on v8 src/objects). cpp's class-macro repair now takes such a head the way the brace repair takes a split brace: the
+  first arm stays, the directives and any `#elif` / `#else` arm are blanked, length-preserving.
+- v8 src/objects: exprcensus 359 -> 347, binder:declaration 12 -> 0; 12 torn functions become the class and its method.
+  cpp / cppmodern / gridgate unchanged. Cache v430.
+
 ## 2026-11-28 — a C++ member prototype is no free function (CART-2364)
 
 - A member declared but not defined in a class body is a field_declaration and mints nothing — except where tree-sitter

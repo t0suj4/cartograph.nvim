@@ -252,7 +252,9 @@ local function cpp_macro_repair(root, src)
             or src:find('%f[%w_]union%s+[%a_][%w_]*%s+[%a_]')
             or src:find('[%w_]%s+class%s+[%a_]') or src:find('[%w_]%s+struct%s+[%a_]')
             or src:find('[%w_]%s+union%s+[%a_]')
-            or src:find('[%w_]%s+template%s*<')) then -- (`V8_OBJECT template <…>`, CART-2362)
+            or src:find('[%w_]%s+template%s*<') -- (`V8_OBJECT template <…>`, CART-2362)
+            or src:find('%f[%w_]class%s+[%a_][%w_]*%s*\n%s*#') or src:find('%f[%w_]struct%s+[%a_][%w_]*%s*\n%s*#')) then
+            -- (a class head split by a conditional group, CART-2365)
         return nil
     end
     local hits
@@ -355,6 +357,52 @@ local function cpp_macro_repair(root, src)
                     end
                 end
                 prev = c
+            end
+        end
+        -- ★ A CLASS HEAD SPLIT BY A CONDITIONAL GROUP (CART-2365). v8 trusted-pointer.h:
+        --     class TrustedPointerMember
+        --     #ifndef V8_ENABLE_SANDBOX
+        --         : public TaggedMember<T>
+        --     #endif
+        --     {
+        -- reads as a function_definition whose TYPE is the bodyless class specifier, the directives in ERRORs and the
+        -- class body its compound_statement — every member a statement (its `friend class IndirectPointerSlot;` 12
+        -- binder:declaration rows). A directive between a class NAME and its body is never anything else. Taken the way
+        -- preproc_brace_repair takes a split brace: the FIRST arm stays (here the base clause), the directive lines and
+        -- any later arm (#elif / #else) are blanked, length-preserving, newlines kept.
+        if nt == 'function_definition' then
+            local ty, body = n:field('type')[1], n:field('body')[1]
+            local tt = ty and ty:type()
+            if (tt == 'class_specifier' or tt == 'struct_specifier' or tt == 'union_specifier')
+                and ty:field('name')[1] and #ty:field('body') == 0 and body then
+                local _, _, hs = ty:end_()
+                local _, _, he = body:start()
+                local head = src:sub(hs + 1, he)
+                if head:find('\n%s*#%s*if') then
+                    local pos, arm, depth = hs, 1, 0
+                    for line in head:gmatch('[^\n]*\n?') do
+                        if line == '' then break end
+                        local d = line:match('^%s*#%s*(%a+)')
+                        local blank = false
+                        if d == 'if' or d == 'ifdef' or d == 'ifndef' then
+                            depth = depth + 1; blank = true
+                        elseif depth > 0 and (d == 'elif' or d == 'else') then
+                            arm = arm + 1; blank = true
+                        elseif depth > 0 and d == 'endif' then
+                            depth = depth - 1; arm = 1; blank = true
+                        elseif depth > 0 and arm > 1 then
+                            blank = true
+                        end
+                        if blank then
+                            local len = #line:gsub('\n$', '')
+                            if len > 0 then
+                                hits = hits or {}
+                                hits[#hits + 1] = { pos, pos + len }
+                            end
+                        end
+                        pos = pos + #line
+                    end
+                end
             end
         end
         if n:type() == 'function_definition' then

@@ -2463,3 +2463,75 @@ test('cpp: the guard counts a wreck body\'s classes as nested, and breaks a tie 
     ok(code:find('\n          class GcSafeCode', 1, true), 'GcSafeCode is repaired: ' .. code)
     ok(code:find('\nV8_OBJECT class Code', 1, true), 'Code, whose repair only grows the errors, is held back')
 end)
+
+-- (CART-2365: a class head split by a conditional group — v8 trusted-pointer.h's base clause under `#ifndef`. The head
+-- reads as a function_definition with the class body as its compound_statement; the first arm stays, the directives
+-- and any later arm are blanked)
+test('cpp: a class head split by #if / #else keeps its first arm and becomes a class (CART-2365)', function ()
+    if not ready('cpp') then skip 'no cpp parser' end
+    local src = table.concat({
+        'template <typename T, int kTagRange>',
+        'class TrustedPointerMember',
+        '#ifndef V8_ENABLE_SANDBOX',
+        '    : public TaggedMember<T>',
+        '#endif',
+        '{',
+        ' public:',
+        '  int f(int m) { return m; }',
+        ' private:',
+        '#ifdef V8_ENABLE_SANDBOX',
+        '  friend class IndirectPointerSlot;',
+        '#endif',
+        '};',
+        'class X',
+        '#if A',
+        '    : public B',
+        '#else',
+        '    : public C',
+        '#endif',
+        '{',
+        '  int g(int m) { return m; }',
+        '};',
+        '' }, '\n')
+    local out = repaired(src)
+    ok(out:find('\n    : public TaggedMember<T>\n', 1, true) and not out:find('#ifndef V8_ENABLE_SANDBOX', 1, true), out)
+    -- (the #else head alone — trusted-pointer.h's own head with an #else arm, a shape that reaches this repair as a
+    -- function_definition; nothing else in it passes the older text prefilters, so its own clause admits it)
+    local xs = table.concat({ 'template <typename T, int kTagRange>', 'class TrustedPointerMember',
+        '#ifndef V8_ENABLE_SANDBOX', '    : public TaggedMember<T>', '#else', '    : public SandboxedMember<T>', '#endif',
+        '{', ' public:', '  int f(int m) { return m; }', '};', '' }, '\n')
+    local xo = repaired(xs)
+    ok(xo:find('\n    : public TaggedMember<T>\n', 1, true) and not xo:find('SandboxedMember', 1, true),
+        'the first arm stays, the #else arm goes: ' .. xo)
+    -- (and trusted-pointer.h's own head alone, #ifndef with no #else: only this repair reaches it — CART-2222's takes an
+    -- arm only where there are alternatives — and only its own prefilter clause admits the file)
+    local ys = table.concat({ 'template <typename T, int kTagRange>', 'class TrustedPointerMember',
+        '#ifndef V8_ENABLE_SANDBOX', '    : public TaggedMember<T>', '#endif', '{', ' public:',
+        '  int f(int m) { return m; }', '};', '' }, '\n')
+    local yo = repaired(ys)
+    ok(yo:find('\n    : public TaggedMember<T>\n', 1, true) and not yo:find('#ifndef', 1, true), 'the lone #ifndef head: ' .. yo)
+    ok(out:find('#ifdef V8_ENABLE_SANDBOX', 1, true), 'a conditional group inside the class BODY is untouched')
+    local dir = vim.fn.tempname(); vim.fn.mkdir(dir, 'p')
+    local fd = assert(io.open(dir .. '/t.hpp', 'w')); fd:write(src); fd:close()
+    local d = ts.extract(dir)
+    vim.fn.delete(dir, 'rf')
+    local by = {}
+    for _, n in ipairs(d.nodes) do by[n.name] = n end
+    ok(by['TrustedPointerMember::f'] and by['TrustedPointerMember::f'].kind == 'method' and not by['TrustedPointerMember::f'].torn,
+        vim.inspect(vim.tbl_keys(by)))
+    ok(by['X::g'] and by['X::g'].kind == 'method', 'and the #else head')
+end)
+
+test('cpp: a conditional group in a clean class head or body is untouched (CART-2365)', function ()
+    if not ready('cpp') then skip 'no cpp parser' end
+    local src = table.concat({
+        'class Clean : public Base {',
+        '#if A',
+        '  int a;',
+        '#endif',
+        '  int f(int m) { return m; }',
+        '};',
+        'int broken( {', -- (an error elsewhere, so the repair walks the tree)
+        '' }, '\n')
+    eq(src, (repaired(src)))
+end)
