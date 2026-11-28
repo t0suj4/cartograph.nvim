@@ -2,6 +2,20 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-28 — a C++ lambda is a function node (CART-2358)
+
+- A lambda bound to a name (`auto f = [&]{ … };`) or passed as an argument (`for_each(…, [&](int x){ … })`, named
+  `for_each#cb`) mints a function node, so its body has rows, its calls an owner, and a call of the binding resolves to
+  it. Before, flow stopped at `lambda_expression` and nothing held the body (java's CART-0406 hole).
+- A lambda is no member: it keeps its bare name, kind function, in an inline method and an out-of-line one alike.
+  Class-qualified, `w.f()` from an unrelated class resolved to it and its own call was refused.
+- A lambda bound inside a function is no other file's name (js's CART-2311 rule, `fnlocal`) unless its value escapes:
+  a bare `helper(2)` in another file no longer binds to it, or turns ambiguous beside the real `helper`.
+- gridgate cpp: norow 747 -> 0, every analyzer class on the grid is zero. colobot: nodes +44, refs 9807 -> 9885,
+  rows +173 (14 calls of a local lambda that were refused now resolve). Cache v424.
+- Not done: a bare call in one function still binds to another function's local lambda IN THE SAME FILE — the gap js
+  has too (CART-2361).
+
 ## 2026-11-27 — a macro before `class` is repaired in every wreck shape (CART-2357)
 
 - cpp's source repair for `MACRO class Foo …` (CART-1891) required the misread function's DECLARATOR to be the

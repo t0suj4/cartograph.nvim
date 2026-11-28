@@ -424,20 +424,20 @@ M.EXPECTED = {
     --     GridQ : public GridBase {`): the CART-1891 repair missed it, because error recovery flips the wreck's shape on
     --     the BASE NAME'S BYTE LENGTH (6+ chars: `class` lands inside the ERROR). FIXED by CART-2357 the same day: the
     --     classes went GONE and `preb`'s inlambda cells joined the norow below, 664 -> 747.)
-    --   norow:* 747 — every `inlambda` cell in all 9 heads: a cpp lambda body has no rows in any node,
-    --     java's CART-0406 hole in C++ (CART-2358). The `lambda` FORM's body is the same hole, but claims no control.
+    --   (norow:* 747 — every `inlambda` cell in all 9 heads: a cpp lambda body had no rows in any node, java's
+    --     CART-0406 hole in C++. FIXED by CART-2358: a lambda bound to a name, or passed as an argument, mints a node —
+    --     bare `lam_<cell>` in every head, a lambda being no member — and all 747 went GONE. The `lambda` FORM's
+    --     bindings are named after the cell since, `fl<k>_<cell>`, so no two cells' lambdas share a name.)
+    -- WHAT REMAINS IS THE GRAMMAR'S OWN GAP ALONE: every analyzer class on the cpp grid is zero.
     --   expr / opaque / underrow: 0. Every in-class cell opens its own `public:` section and every class head holds a
     --     friend declaration and a data member — what a re-parse WITHOUT the repair runs flow over (CART-0404's 360
     --     `friend` rows); removing expr's repair loop fires expr:declaration 6 — the first cell of each repaired
     --     macro head (exp, expb, pre), where flow runs over the class body and reads `friend GridFriend` as a use.
     -- NOT COVERED: a `.h` beside the `.cc` (a lone `.h` parses as C, cache v134) — one `.cc` holds the whole grid.
-    cpp = { hash = 'e3608ac86633b302dd491f41875c156acf1518bacd8e3e11a59da32a2dc6fbad',
+    cpp = { hash = 'dfb27b2b1741d4c4575c338239e3d2e5520818544e9895794a9f124e0ee17b5f',
         cells = 3969, skipped = 441,
         ['grammar:wreck:exp'] = 441, ['grammar:wreck:expb'] = 441,
-        ['grammar:wreck:pre'] = 441, ['grammar:wreck:preb'] = 441,
-        ['norow:if_statement'] = 135, ['norow:case_statement'] = 108, ['norow:catch_clause'] = 108,
-        ['norow:switch_statement'] = 108, ['norow:try_statement'] = 108, ['norow:do_statement'] = 45,
-        ['norow:for_range_loop'] = 45, ['norow:for_statement'] = 45, ['norow:while_statement'] = 45 },
+        ['grammar:wreck:pre'] = 441, ['grammar:wreck:preb'] = 441 },
 }
 local pin = M.EXPECTED[lang]
 if not pin then

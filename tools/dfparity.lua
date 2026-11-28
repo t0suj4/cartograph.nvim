@@ -170,7 +170,10 @@ M.EXPECTED = {
     -- (`for (const auto& mode : modes)` -> flow={mode} df={}), which is precisely the support
     -- this corpus was registered to witness. The single OTHER is one 2800-line function whose
     -- try statement differs on two names out of ~100.
-    cppmodern = { OTHER = 1, ['df-over-collects'] = 276, ['flow-over-collects'] = 221,
+    -- recalib 2026-11-28 (CART-2358, A CPP LAMBDA MINTS A NODE): df-over 276 -> 278, flow-over 221 -> 223. Both pairs are
+    -- the range-for class above, `for (CObject* obj : best)` at script/scriptfunc.cpp:974 / :1164, inside callback lambdas
+    -- (runSearch#cb@967, runRadar#cb@1156) whose bodies were never analysed before. No new class.
+    cppmodern = { OTHER = 1, ['df-over-collects'] = 278, ['flow-over-collects'] = 223,
         ['line-skew'] = 3, ['partition-mismatch'] = 268 }, -- line-skew 11->8: a for-init row now heads the coarse stmt at the INIT's line, which is the loop's own line
     -- recalib 2026-11-15 (CART-1896, GO WRITES ARE DEFS): flow-over-collects 6 -> 8. Both new rows are flow-correct, the
     -- class this note already describes for other languages: the legacy builder drops a read once the name was def'd

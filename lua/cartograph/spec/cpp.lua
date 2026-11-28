@@ -558,6 +558,9 @@ return {
             (function_definition
                 declarator: (reference_declarator
                     (function_declarator declarator: (_) @name))) @def
+            (declaration declarator: (init_declarator
+                declarator: (identifier) @name value: (lambda_expression) @def))
+            (argument_list (lambda_expression) @adef)
         ]=],
         calls = [=[
             (call_expression function: (identifier) @name) @call
@@ -640,8 +643,14 @@ return {
             field_initializer = true },
         -- inline class/struct methods carry their class (Unit::GetTarget);
         -- out-of-class definitions already capture the qualified text
+        -- ★ A LAMBDA IS NO MEMBER (CART-2358): `auto f = [&]{…};` in a method is a LOCAL binding, so it keeps its bare
+        -- name, kind function — as js's `const f = () => …` does. Class-qualified (`C::f`, java's convention) it posed as
+        -- a method: `w.f()` from an unrelated class resolved to it, and its own `f()` call was refused, the binder
+        -- declaring `f` and the node named `C::f`. (Calls FROM its body to the class's members still resolve: the
+        -- enclosing class is read off the syntax, not off the node's name.)
         qualify = function (name, defn, src)
             if name:find('::', 1, true) then return name end
+            if defn:type() == 'lambda_expression' then return name end
             local p = defn:parent()
             while p do
                 local t = p:type()
@@ -693,8 +702,36 @@ return {
             return out
         end,
         -- Engine::go, inline class methods, destructors: all dispatch-ish
+        -- (the escape rule for local_def's mention walk, js's form: an identifier is a VALUE mention unless it is a call's
+        -- callee or this vetoes its position — only the binding's own name, `auto NAME = …`; passing the lambda on, storing
+        -- it, returning it all stay mentions, and an escaped lambda keeps its cross-file edges)
+        escape_nonvalue = { init_declarator = 0 },
+        -- ★ A LAMBDA BOUND IN A FUNCTION IS NO OTHER FILE'S NAME (CART-2358, js's CART-2311 rule): `auto helper = [&]{…};`
+        -- is block-scoped, so another file reaches it by value or not at all. Without this a bare `helper(2)` in another
+        -- file bound to it — or turned ambiguous beside the real `helper` it named. -> its scope { start, end byte } (the
+        -- nearest block around the declaration) | false (a file-, namespace- or class-scope binding is a global's)
+        local_def = function (defn)
+            if defn:type() ~= 'lambda_expression' then return false end
+            local p = defn:parent()
+            local decl = p and p:type() == 'init_declarator' and p:parent()
+            if not (decl and decl:type() == 'declaration') then return false end
+            local a, scope = decl:parent(), nil
+            while a do
+                local at = a:type()
+                if not scope and at == 'compound_statement' then scope = a end
+                if at == 'function_definition' or at == 'lambda_expression' then
+                    return scope and { select(3, scope:start()), select(3, scope:end_()) } or false
+                end
+                if at == 'translation_unit' or at == 'namespace_definition' or at == 'field_declaration_list' then
+                    return false
+                end
+                a = a:parent()
+            end
+            return false
+        end,
         is_method = function (name, def)
             if name:find('::') or name:find('~', 1, true) then return true end
+            if def:type() == 'lambda_expression' then return false end -- (a lambda is no member, CART-2358)
             local p = def:parent()
             while p do
                 local t = p:type()

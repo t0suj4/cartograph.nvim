@@ -619,6 +619,8 @@ local function cpp(opts)
 
     -- one method's text, plus its claim. Same shape as the java emitter: `want` is accumulated AS IT WRITES.
     local function cell(head, form, shell, body, chain, out, sig)
+        local name = ('c_%s_%s_%s_%s_ch%d'):format(form, head.id, shell, body, chain)
+        local nfl = 0 -- (the `lambda` form's bindings, numbered within the cell: `nest` puts one inside another)
         local want = {}
         local function claim(t) want[t] = (want[t] or 0) + 1 end
         local function o(l) out[#out + 1] = l end
@@ -711,16 +713,19 @@ local function cpp(opts)
                 o(p .. '}')
             elseif f == 'lambda' then
                 claim('lambda_expression')
-                o(p .. 'auto fl = [&]() {')
+                -- ★ NAMED AFTER THE CELL, like the inlambda shell's binding: a cpp lambda MINTS a node (CART-2358), and a
+                -- shared `fl` would give hundreds of cells' lambdas one name — a collision no lookup could tell apart
+                nfl = nfl + 1
+                local fl = ('fl%d_%s'):format(nfl, name)
+                o(p .. 'auto ' .. fl .. ' = [&]() {')
                 emit_body(bodykind, ind + 1)
                 o(p .. '};')
-                o(p .. 'fl();')
+                o(p .. fl .. '();')
             else
                 error('genmatrix: no cpp emitter for form ' .. tostring(f))
             end
         end
 
-        local name = ('c_%s_%s_%s_%s_ch%d'):format(form, head.id, shell, body, chain)
         -- ★ EVERY IN-CLASS CELL OPENS ITS OWN `public:` SECTION, because that is where a wreck hurts: in a dissolved
         -- class body the access specifier is a LABEL and the first member after it a `labeled_statement > declaration`,
         -- not a function_definition — so a re-parse without the repair finds no function there and falls back to the
@@ -772,7 +777,7 @@ local function cpp(opts)
         o('}')
         cells[#cells + 1] = { m = name, node = head.q .. name, box = head.box,
             head = head.id, form = form, shell = shell, body = body, chain = chain, want = want,
-            lam = head.q .. 'lam_' .. name }
+            lam = 'lam_' .. name } -- (a lambda is no member: bare in every head, CART-2358)
     end
 
     for _, H in ipairs(CPP_HEADS) do

@@ -146,10 +146,13 @@ M.EXPECTED = {
         ['preproc_ifdef:opaque'] = 4, switch_statement = 319, while_statement = 176 },
     -- recalib 2026-11-22 (CART-2263, bisected): rows 63383 -> 63386 in ONE step, 6c0d7ad0 (CART-1092: the parse view recovers a
     -- defaulted member with a return type; its rows appear). Intended.
-    cppmodern = { rows = 63386, opened = 12999, opaque = 364, case_statement = 651, ['case_statement:opaque'] = 355,
-        catch = 42, ['cond:opaque'] = 5, do_statement = 5, for_range_loop = 259, for_statement = 623,
-        if_statement = 11193, ['if_statement:opaque'] = 4, preproc_else = 3, preproc_if = 3, preproc_ifdef = 2,
-        switch_statement = 86, try_statement = 41, while_statement = 91 },
+    -- recalib 2026-11-28 (CART-2358, A CPP LAMBDA MINTS A NODE): rows 63386 -> 63559, opened 12999 -> 13025, if 11193 ->
+    -- 11215, for_range_loop 259 -> 261, try / catch +1 — the 44 lambda bodies (named, and callback arguments) had no rows
+    -- in any node; opaque unchanged. Intended.
+    cppmodern = { rows = 63559, opened = 13025, opaque = 364, case_statement = 651, ['case_statement:opaque'] = 355,
+        catch = 43, ['cond:opaque'] = 5, do_statement = 5, for_range_loop = 261, for_statement = 623,
+        if_statement = 11215, ['if_statement:opaque'] = 4, preproc_else = 3, preproc_if = 3, preproc_ifdef = 2,
+        switch_statement = 86, try_statement = 42, while_statement = 91 },
     -- go / mootools / synjs recalib @ CART-0390: js/ts SWITCH BODIES now open (they were
     -- one opaque `switch_body` row). switch_case/switch_default are NEW keys; if_statement
     -- also rises, which is control NESTED INSIDE the bodies that were folded. go moves
