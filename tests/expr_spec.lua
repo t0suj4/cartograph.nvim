@@ -2264,3 +2264,52 @@ test('cpp: a repair round that would make the parse globally worse is taken span
         'no more bytes under ERROR than the raw parse')
     ok(out ~= src, 'and the repair still did something (the spans that do not tip it)')
 end)
+
+-- (CART-2362: two more class-head wrecks, both inside an ERROR — a macro before `template` (v8 ordered-hash-table.h) and
+-- a macro before a SPECIALIZATION's name (tagged.h). A type_identifier followed by the keyword `template`, and a bodyless
+-- class specifier followed by a template name, are sequences no valid C++ has)
+test('cpp: a macro before `template`, or before a specialization\'s name, is repaired (CART-2362)', function ()
+    if not ready('cpp') then skip 'no cpp parser' end
+    local root = vim.fn.tempname()
+    vim.fn.mkdir(root, 'p')
+    -- (shape A in a file of its own: nothing else in it passes the older text prefilters, so its own is what admits it)
+    local fa = assert(io.open(root .. '/a.cpp', 'w'))
+    fa:write('V8_OBJECT template <class Derived>\nclass SmallImpl : public SmallBase {\n public:\n  int f(int m) { return m; }\n};\n')
+    fa:close()
+    local fd = assert(io.open(root .. '/w.cpp', 'w'))
+    fd:write(table.concat({
+        'template <typename T> class Tagged;',
+        'template <>',
+        'class V8_GSL_POINTER Tagged<Weak<HeapObject>> : public WeakTaggedBase {',
+        ' public:',
+        '  int g(int m) { return m; }',
+        '};',
+        'template <typename... Ts>',
+        'class V8_GSL_POINTER Tagged<Union<Ts...>> : public TaggedBase {',
+        ' public:',
+        '  int h(int m) { return m; }',
+        '};',
+        '' }, '\n'))
+    fd:close()
+    store.ingest(ts.extract(root))
+    vim.fn.delete(root, 'rf')
+    local by = {}
+    for _, n in ipairs(store.data.nodes) do by[n.name] = n end
+    local names = vim.inspect(vim.tbl_keys(by))
+    for _, want in ipairs({ 'SmallImpl::f', 'Tagged<Weak<HeapObject>>::g', 'Tagged<Union<Ts...>>::h' }) do
+        ok(by[want] and by[want].kind == 'method' and not by[want].torn, want .. ': ' .. names)
+    end
+    for _, gone in ipairs({ 'f', 'g', 'h' }) do eq(nil, by[gone], 'no free ' .. gone) end
+end)
+
+test('cpp: a genuine `template` after punctuation, and a clean specialization, are untouched (CART-2362)', function ()
+    if not ready('cpp') then skip 'no cpp parser' end
+    local src = table.concat({
+        'template <class T> struct A { template <class U> struct X {}; template <class U> void f() {} };',
+        'template <class T> void g(T x) { x.template f<int>(); typename T::template X<int> y; }',
+        'template <class T> class Box;',
+        'template <> class Box<int> : public A<int> { int v; };',
+        'int broken( {', -- (an error elsewhere, so the repair walks the tree)
+        '' }, '\n')
+    eq(src, (repaired(src)), 'nothing blanked')
+end)

@@ -429,15 +429,20 @@ M.EXPECTED = {
     --     bare `lam_<cell>` in every head, a lambda being no member — and all 747 went GONE. The `lambda` FORM's
     --     bindings are named after the cell since, `fl<k>_<cell>`, so no two cells' lambdas share a name.)
     -- WHAT REMAINS IS THE GRAMMAR'S OWN GAP ALONE: every analyzer class on the cpp grid is zero.
+    -- ★ 9 -> 11 HEADS (CART-2362): `GRID_OBJECT template <class D>` / `class GridT : public GridBase {` (a macro before
+    -- `template`) and `template <>` / `class GRID_POINTER GridS<int> : …` (a macro before a SPECIALIZATION's name) —
+    -- v8's ordered-hash-table.h and tagged.h shapes, which no repair reached. Raw, each wrecks all 441 cells
+    -- (grammar:wreck:tmpl / :spec); repaired, every analyzer class stays zero. 3969 -> 4851 cells, 441 -> 539 skipped.
     --   expr / opaque / underrow: 0. Every in-class cell opens its own `public:` section and every class head holds a
     --     friend declaration and a data member — what a re-parse WITHOUT the repair runs flow over (CART-0404's 360
     --     `friend` rows); removing expr's repair loop fires expr:declaration 6 — the first cell of each repaired
     --     macro head (exp, expb, pre), where flow runs over the class body and reads `friend GridFriend` as a use.
     -- NOT COVERED: a `.h` beside the `.cc` (a lone `.h` parses as C, cache v134) — one `.cc` holds the whole grid.
-    cpp = { hash = 'dfb27b2b1741d4c4575c338239e3d2e5520818544e9895794a9f124e0ee17b5f',
-        cells = 3969, skipped = 441,
+    cpp = { hash = '286eb582b46c87660a4d28e6d80e2e3f12e28a7c6f89b8fd40057efb3ea23eee',
+        cells = 4851, skipped = 539,
         ['grammar:wreck:exp'] = 441, ['grammar:wreck:expb'] = 441,
-        ['grammar:wreck:pre'] = 441, ['grammar:wreck:preb'] = 441 },
+        ['grammar:wreck:pre'] = 441, ['grammar:wreck:preb'] = 441,
+        ['grammar:wreck:tmpl'] = 441, ['grammar:wreck:spec'] = 441 },
 }
 local pin = M.EXPECTED[lang]
 if not pin then

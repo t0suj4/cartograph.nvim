@@ -2,6 +2,19 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-28 — two more class-head macro shapes repaired (CART-2362)
+
+- cpp's class-macro repair also blanks a macro before `template` (`V8_OBJECT template <class Derived>` then `class
+  SmallOrderedHashTableImpl : public SmallOrderedHashTable {`) and a macro before a specialization's name (`class
+  V8_GSL_POINTER Tagged<Weak<HeapObject>> : …`). Both sit inside an ERROR, each a sibling sequence no valid C++ has:
+  a type name followed by the keyword `template`, and a bodyless class specifier followed by a template name.
+- gridgate cpp gains both as HEADs (11 now, 4851 cells): raw, each wrecks all 441 of its cells; repaired, every
+  analyzer class stays zero.
+- v8 src/objects: torn functions 1027 -> 970, methods 7154 -> 7190, untorn types +10 (ordered-hash-table.h's classes,
+  pod-array.h); exprcensus unchanged. Two pre-existing gaps the un-torn classes exposed are filed: a templated or
+  decorated member prototype mints a bare free function (CART-2364), and the repair guard refuses a correct class
+  repair whose body's X-macro errors cover more bytes (instruction-stream.h; CART-2363). Cache v427.
+
 ## 2026-11-28 — a C++ union is a class (CART-2359)
 
 - cpp's enclosure walks named class_specifier and struct_specifier only, so a member function defined inside a union

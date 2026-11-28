@@ -251,7 +251,8 @@ local function cpp_macro_repair(root, src)
             or src:find('%f[%w_]struct%s+[%a_][%w_]*%s+[%a_]')
             or src:find('%f[%w_]union%s+[%a_][%w_]*%s+[%a_]')
             or src:find('[%w_]%s+class%s+[%a_]') or src:find('[%w_]%s+struct%s+[%a_]')
-            or src:find('[%w_]%s+union%s+[%a_]')) then
+            or src:find('[%w_]%s+union%s+[%a_]')
+            or src:find('[%w_]%s+template%s*<')) then -- (`V8_OBJECT template <…>`, CART-2362)
         return nil
     end
     local hits
@@ -319,6 +320,41 @@ local function cpp_macro_repair(root, src)
                 local _, _, eb = ty:end_()
                 hits = hits or {}
                 hits[#hits + 1] = { sb, eb }
+            end
+        end
+        -- ★ TWO MORE CLASS-HEAD WRECKS, BOTH INSIDE AN ERROR (CART-2362). The parse is already wrong there, and each
+        -- has a sibling sequence no valid C++ has:
+        --   * a macro before `template` (v8 ordered-hash-table.h `V8_OBJECT template <class Derived>` / `class
+        --     SmallOrderedHashTableImpl : public SmallOrderedHashTable {`): a type_identifier whose NEXT token is the
+        --     keyword `template` — the dependent `::template` / `.template` follow punctuation, never a type name;
+        --   * a macro before a SPECIALIZATION's name (tagged.h `class V8_GSL_POINTER Tagged<Weak<HeapObject>> : …`): a
+        --     BODYLESS class/struct/union specifier whose next sibling is a template name — an elaborated type is
+        --     never followed by one. The specifier's `name` is the macro.
+        -- Blanked like the others; the class then parses with its body, its members and its base clause.
+        if nt == 'ERROR' then
+            local prev
+            for _, c in tsutil.inext, n, -1 do
+                if prev then
+                    local pt = prev:type()
+                    if pt == 'type_identifier' and c:type() == 'template' and not c:named()
+                        and not NOT_MACRO[tsutil.node_text(prev, src)] then
+                        local _, _, sb = prev:start()
+                        local _, _, eb = prev:end_()
+                        hits = hits or {}
+                        hits[#hits + 1] = { sb, eb }
+                    elseif (pt == 'class_specifier' or pt == 'struct_specifier' or pt == 'union_specifier')
+                        and #prev:field('body') == 0
+                        and (c:type() == 'template_function' or c:type() == 'template_type') then
+                        local nm = prev:field('name')[1]
+                        if nm and nm:type() == 'type_identifier' and not NOT_MACRO[tsutil.node_text(nm, src)] then
+                            local _, _, sb = nm:start()
+                            local _, _, eb = nm:end_()
+                            hits = hits or {}
+                            hits[#hits + 1] = { sb, eb }
+                        end
+                    end
+                end
+                prev = c
             end
         end
         if n:type() == 'function_definition' then

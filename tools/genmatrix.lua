@@ -596,6 +596,11 @@ local CPP_HEADS = {
     { id = 'pre',   q = 'GridP::', box = 'GridP', open = { 'GRID_OBJECT class GridP {' } },
     { id = 'preb',  q = 'GridQ::', box = 'GridQ',
         open = { 'GRID_OBJECT class GridQ : public GridBase {' } },
+    -- (CART-2362: a macro before `template`, and a macro before a SPECIALIZATION's name — `class MACRO Name<T>`)
+    { id = 'tmpl',  q = 'GridT::', box = 'GridT',
+        open = { 'GRID_OBJECT template <class D>', 'class GridT : public GridBase {' } },
+    { id = 'spec',  q = 'GridS<int>::', box = 'GridS<int>',
+        open = { 'template <>', 'class GRID_POINTER GridS<int> : public GridBase {' } },
     { id = 'inner', q = 'GridI::', box = 'GridOuter::GridI',
         open = { 'class GridOuter {', ' public:', '  int outer_ = 0;', 'class GridI {' }, close = { '};' } },
     { id = 'ns',    q = '',        box = 'gridns', open = { 'namespace gridns {' }, ns = true },
@@ -615,6 +620,7 @@ local function cpp(opts)
     w('static int twice(int v) { return v * 2; }')
     w('class GridBase {};')
     w('class GridFriend;')
+    w('template <typename T> class GridS;') -- (the primary the `spec` head specializes)
     w('')
 
     -- one method's text, plus its claim. Same shape as the java emitter: `want` is accumulated AS IT WRITES.

@@ -28,7 +28,7 @@ test('genmatrix: every cpp cell names its exact node and box; every head is mint
         heads[c.head] = (heads[c.head] or 0) + 1
         ok(c.node and c.box, c.m)
     end
-    for _, h in ipairs({ 'free', 'cls', 'ool', 'exp', 'expb', 'pre', 'preb', 'inner', 'ns' }) do
+    for _, h in ipairs({ 'free', 'cls', 'ool', 'exp', 'expb', 'pre', 'preb', 'tmpl', 'spec', 'inner', 'ns' }) do
         eq(441, heads[h], 'head ' .. h)
     end
     local src = g.files[g.file]
