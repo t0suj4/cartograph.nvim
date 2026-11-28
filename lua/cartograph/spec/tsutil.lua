@@ -1078,7 +1078,8 @@ end
 -- (CART-2226) which of `A X name(` is the macro? `void IMGcall f` (A a keyword type: X is it) reads the other way from
 -- `SCM_API SCM f` / `SCM_API int f`, where tree-sitter takes the leading macro as the TYPE and puts the real type in the
 -- ERROR. A real type also stands in unambiguous type positions of the same file (a parameter's type, a typedef name,
--- a struct / union / enum name, the type of a declaration that parses); a decoration macro never does.
+-- a struct / union / enum / class name, a `using` alias, a template type parameter, the type of a declaration that
+-- parses); a decoration macro never does.
 local TYPE_HOLDERS = { parameter_declaration = true, field_declaration = true, declaration = true }
 local function known_types(root, src)
     local k = {}
@@ -1091,8 +1092,14 @@ local function known_types(root, src)
             for _, d in ipairs(n:field('declarator')) do
                 if d:type() == 'type_identifier' then k[M.node_text(d, src)] = true end
             end
-        elseif (t == 'struct_specifier' or t == 'union_specifier' or t == 'enum_specifier') then
+        elseif (t == 'struct_specifier' or t == 'union_specifier' or t == 'enum_specifier' or t == 'class_specifier'
+                or t == 'alias_declaration') then -- (C++: a class, and `using Allocator = …;`, CART-2360)
             local nm = n:field('name')[1]
+            if nm then k[M.node_text(nm, src)] = true end
+        elseif t == 'type_parameter_declaration' or t == 'optional_type_parameter_declaration'
+            or t == 'variadic_type_parameter_declaration' then -- (`template <class Derived>`: a real type, CART-2360)
+            local nm = n:field('name')[1]
+            if not nm then for _, c in M.inext, n, -1 do if c:type() == 'type_identifier' then nm = c end end end
             if nm then k[M.node_text(nm, src)] = true end
         end
         for _, c in M.inext, n, -1 do if c:named() then walk(c) end end
@@ -1110,13 +1117,41 @@ local function type_keyword(name) -- (a builtin type the grammar knows: `int`, `
     end
     return v
 end
-function M.decl_macro_repair(root, src)
+-- ★ A KEYWORD IS NEVER A MACRO (CART-2360): the language's reserved words, derived from its GRAMMAR — the anonymous word
+-- tokens tree-sitter itself lexes as keywords (cpp: 116, `friend` `class` `virtual` `typedef` …), never a hand list.
+-- Inside a class body still wrecked when the repair runs, `friend class X;` reads as a declaration whose TYPE is
+-- `friend` with `class` in an ERROR — the decoration shape, on two keywords — and blanking one made it a forward
+-- declaration (v8 src/objects: 245 `friend` blanked). Per language: `friend` is an ordinary name in C.
+local KEYWORDS = {}
+function M.keywords(lang)
+    local k = KEYWORDS[lang]
+    if k == nil then
+        k = {}
+        local ok, info = pcall(vim.treesitter.language.inspect, lang)
+        for name, named in pairs(ok and info.symbols or {}) do
+            local w = not named and type(name) == 'string' and name:match('^"([%a_][%w_]*)"$')
+            if w then k[w] = true end
+        end
+        KEYWORDS[lang] = k
+    end
+    return k
+end
+-- `lang`: whose keywords may never be blanked (default c).
+-- ★ WHICH TOKEN IS THE MACRO, DECIDED PER FILE (CART-2360). `A X name(` — the misread TYPE A, the ERROR's one token X:
+--   * X a keyword (`V8_INLINE_STATEMENT return`), a keyword type (`SCM_API int f`) or a QUALIFIED name (`V8_EXPORT_PRIVATE std::ostream& operator<<`: a macro is
+--     a plain identifier, never `ns::T`) -> X is the type, A the macro. That also PROVES A a decoration in this file;
+--   * else A proven so elsewhere in the file (`V8_EXPORT_PRIVATE static void SmiPrint` beside `V8_EXPORT_PRIVATE static
+--     Address LexicographicCompare` in v8's smi.h, where `Address` is declared in another header) -> A;
+--   * else the file's known types decide (`SCM_API SCM f`), and with no evidence X (`void IMGcall f`).
+function M.decl_macro_repair(root, src, lang)
     if not (root and root:has_error()) then return nil end
+    local kw = M.keywords(lang or 'c')
     local hits, known
     local function blank(node)
         local _, _, sb = node:start(); local _, _, eb = node:end_()
         hits = hits or {}; hits[#hits + 1] = { sb, eb }
     end
+    local cand, proven = {}, {}
     local function walk(n)
         if not n:has_error() then return end
         if DECL_HOLDERS[n:type()] then
@@ -1128,12 +1163,14 @@ function M.decl_macro_repair(root, src)
                         local x = c:named_child(0)
                         local xt = x and M.node_text(x, src)
                         local lead = ty and ty:type() == 'type_identifier' and M.node_text(ty, src)
-                        if xt and lead and type_keyword(xt) then
-                            blank(ty) -- (`SCM_API int f`: a keyword is never the decoration, the misread TYPE is)
-                        elseif xt and plain_ident(xt) then -- (the probe also refuses a non-name: `3`)
-                            known = known or known_types(root, src)
-                            if lead and known[xt] and not known[lead] then blank(ty) -- (`SCM_API SCM f`)
-                            else blank(c) end -- (`void IMGcall f`)
+                        if lead and kw[lead] then lead = nil end -- (a keyword read as the TYPE is no macro)
+                        if xt then
+                            -- (nor is a keyword in the ERROR: there the LEAD is the macro — `V8_INLINE_STATEMENT return …`
+                            -- — and with both keywords, `friend class X;`, nothing is. type_keyword already reads every
+                            -- keyword so, a keyword never parsing as a plain identifier: no second test — measured equal)
+                            local typed = type_keyword(xt) or xt:find('::', 1, true) ~= nil
+                            if typed and lead then proven[lead] = true end
+                            cand[#cand + 1] = { ty = ty, c = c, xt = xt, lead = lead, typed = typed }
                         end
                     end
                 end
@@ -1142,6 +1179,18 @@ function M.decl_macro_repair(root, src)
         for _, c in M.inext, n, -1 do walk(c) end
     end
     walk(root)
+    for _, e in ipairs(cand) do
+        if e.typed then
+            if e.lead then blank(e.ty) end -- (`SCM_API int f`: a keyword or qualified type is never the decoration)
+        elseif plain_ident(e.xt) then -- (the probe also refuses a non-name: `3`)
+            if e.lead and proven[e.lead] then blank(e.ty) -- (the file already showed the lead is the macro)
+            else
+                known = known or known_types(root, src)
+                if e.lead and known[e.xt] and not known[e.lead] then blank(e.ty) -- (`SCM_API SCM f`)
+                else blank(e.c) end -- (`void IMGcall f`)
+            end
+        end
+    end
     if not hits then return nil end
     table.sort(hits, function (a, b) return a[1] > b[1] end)
     for _, h in ipairs(hits) do src = src:sub(1, h[1]) .. (' '):rep(h[2] - h[1]) .. src:sub(h[2] + 1) end
@@ -1151,8 +1200,8 @@ end
 -- ★★ A REPAIR MUST NOT MAKE THE PARSE GLOBALLY WORSE (CART-2357). Error recovery is not local: in v8's string.h,
 -- repairing all 13 macro-headed classes in one round turned the whole include guard into ONE ERROR (1,441 lines),
 -- though leaving out any one of the last ten blanks parsed — a cost cliff, not a bad blank (a 33-line reproducer
--- needs the classes, a macro-call member and the `} V8_OBJECT_END;` trailers together). So a round is measured: the bytes under OUTERMOST ERROR nodes
--- in the view the extractor parses. A round that does not grow them is taken whole (the common case: one extra parse,
+-- needs the classes, a macro-call member and the `} V8_OBJECT_END;` trailers together). So a round is measured: the
+-- bytes under OUTERMOST ERROR nodes in the view the extractor parses. A round that does not grow them is taken whole (the common case: one extra parse,
 -- and only for a file a repair already fired on). One that does is taken SPAN BY SPAN in position order — a repair is
 -- a set of length-preserving blanks — keeping each span that does not grow them; nil when none survives.
 local function err_bytes(root)

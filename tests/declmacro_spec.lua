@@ -63,3 +63,80 @@ test('c++: the decoration repair touches only a lone ordinary identifier before 
     -- a clean parse is never touched
     eq(nil, repair('void f(int);\n'))
 end)
+
+-- ── CART-2360: asked on src_repair's OUTPUT BYTES. A keyword is never the macro (the grammar's own keyword set); a
+-- qualified name or a keyword in the ERROR is the type, so the lead is the macro; a lead proven a decoration elsewhere
+-- in the file is the macro; a class, `using` alias or template type parameter the file declares is a real type.
+-- Fixtures cut from v8 src/objects.
+-- (the extractor's fixpoint: 4 rounds of the spec's src_repair over its parse view)
+local function repaired(text)
+    local view = require('cartograph.parseview').view
+    for _ = 1, 4 do
+        local root = vim.treesitter.get_string_parser(view(text, 'cpp'), 'cpp'):parse()[1]:root()
+        local f = ts.spec.cpp.src_repair(root, text)
+        if not f then break end
+        text = f
+    end
+    return text
+end
+local function has(out, s) return out:find(s, 1, true) ~= nil end
+
+test('decl macro: the keyword set is the grammar\'s, per language (CART-2360)', function ()
+    if not parser_available('cpp') then skip 'no cpp parser' end
+    local k = tsutil.keywords('cpp')
+    ok(k.friend and k.class and k.virtual and k.typedef and k['return'], 'cpp keywords')
+    eq(nil, k.V8_INLINE, 'a macro is no keyword')
+    if parser_available('c') then eq(nil, tsutil.keywords('c').friend, '`friend` is an ordinary name in C') end
+end)
+
+test('decl macro: `friend class X;` in a still-wrecked class body stays (CART-2360)', function ()
+    if not parser_available('cpp') then skip 'no cpp parser' end
+    -- (v8 ordered-hash-table.h: a macro before `template`, a shape no repair claims, leaves the body wrecked; the friend
+    -- lines read as declarations whose TYPE is `friend` with `class` in an ERROR — two keywords, no macro)
+    local out = repaired(table.concat({
+        'V8_OBJECT template <class Derived>',
+        'class SmallOrderedHashTableImpl : public SmallOrderedHashTable {',
+        ' public:',
+        '  static Handle<Derived> Allocate(Isolate* isolate, int capacity);',
+        '',
+        ' private:',
+        '  friend class OrderedHashMapHandler;',
+        '  friend class CodeStubAssembler;',
+        '};', '' }, '\n'))
+    ok(has(out, '  friend class OrderedHashMapHandler;') and has(out, '  friend class CodeStubAssembler;'), out)
+end)
+
+test('decl macro: a qualified type, or a keyword, in the ERROR makes the LEAD the macro (CART-2360)', function ()
+    if not parser_available('cpp') then skip 'no cpp parser' end
+    local out = repaired('V8_EXPORT_PRIVATE std::ostream& operator<<(std::ostream& os, int k);\n')
+    ok(has(out, 'std::ostream& operator<<') and not has(out, 'V8_EXPORT_PRIVATE'), out)
+    out = repaired('int f(int x) {\n  V8_INLINE_STATEMENT return g(x);\n}\n')
+    ok(has(out, ' return g(x);') and not has(out, 'V8_INLINE_STATEMENT'), out)
+end)
+
+test('decl macro: a lead proven a decoration in the file, or a type the file declares, decides (CART-2360)', function ()
+    if not parser_available('cpp') then skip 'no cpp parser' end
+    -- (v8 smi.h: `Address` is declared in another header; `void` beside the same lead proves V8_EXPORT_PRIVATE a macro)
+    local out = repaired(table.concat({
+        'class Smi : public AllStatic {',
+        ' public:',
+        '  V8_EXPORT_PRIVATE static Address LexicographicCompare(Isolate* isolate, int x);',
+        '  V8_EXPORT_PRIVATE static void SmiPrint(int smi);',
+        '};', '' }, '\n'))
+    ok(has(out, 'static Address LexicographicCompare') and not has(out, 'V8_EXPORT_PRIVATE'), out)
+    -- (a template type parameter — v8 fixed-array.h — and a `using` alias — string-forwarding-table-inl.h — are types)
+    out = repaired('template <class Derived>\nclass B {\n  V8_INLINE const Derived* d() const { return 0; }\n};\n')
+    ok(has(out, 'const Derived* d()') and not has(out, 'V8_INLINE'), out)
+    out = repaired(table.concat({
+        'class BlockVector {',
+        ' public:',
+        '  using Block = int;',
+        '  using Allocator = std::allocator<Block*>;',
+        '  size_t size() const { return size_; }',
+        '',
+        ' private:',
+        '  V8_NO_UNIQUE_ADDRESS Allocator allocator_;',
+        '  size_t size_;',
+        '};', '' }, '\n'))
+    ok(has(out, 'Allocator allocator_;') and not has(out, 'V8_NO_UNIQUE_ADDRESS'), out)
+end)

@@ -12,7 +12,7 @@ return {
     -- the parse already having an error; cpp's class-macro repair is C++ only)
     src_repair = function (root, src)
         return tsutil.preproc_brace_repair(root, src) or tsutil.preproc_init_repair(root, src)
-            or tsutil.decl_macro_repair(root, src) or tsutil.trailing_decor_repair(root, src)
+            or tsutil.decl_macro_repair(root, src, 'c') or tsutil.trailing_decor_repair(root, src)
     end,
     var_extern = tsutil.c_var_extern, -- an `extern` declaration's var is the definition's own name (CART-2224)
     clink = tsutil.c_linkage, -- extern "C" evidence for the C/C++ join bridge (CART-1079)

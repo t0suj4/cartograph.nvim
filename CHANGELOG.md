@@ -2,6 +2,20 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-28 — the decoration-macro repair blanks macros only (CART-2360)
+
+- The C / C++ repair for a decoration macro in a declaration's head (CART-2225) picks which of `A X name(` is the macro.
+  It now never blanks a keyword — the set is the grammar's own (`tsutil.keywords(lang)`: tree-sitter's keyword tokens,
+  116 for cpp; `friend` is an ordinary name in C) — so `friend class X;` in a still-wrecked class body stays instead
+  of becoming a forward declaration. cpp's class-macro repair uses the same derived set in place of its hand list.
+- A qualified name or a keyword in the ERROR is the type, so the lead is the macro (`V8_EXPORT_PRIVATE std::ostream&
+  operator<<`, `V8_INLINE_STATEMENT return`); a lead proven a decoration elsewhere in the file is the macro
+  (`V8_EXPORT_PRIVATE static Address f` beside `V8_EXPORT_PRIVATE static void g`); and a class, a `using` alias or a
+  template type parameter the file declares is a real type.
+- v8 src/objects blank census: `friend` 16 -> 0, `std::ostream` 13 -> 0, `Address` 1 -> 0; real types no longer
+  blanked: CppType 8, Tagged 6, T 3, HeapObject 3, Derived 2, RawData 1, Allocator 1; the macros blanked instead
+  (V8_INLINE +23, V8_EXPORT_PRIVATE +14, V8_NO_UNIQUE_ADDRESS +1). cpp / cppmodern matrix rows unchanged. Cache v425.
+
 ## 2026-11-28 — a C++ lambda is a function node (CART-2358)
 
 - A lambda bound to a name (`auto f = [&]{ … };`) or passed as an argument (`for_each(…, [&](int x){ … })`, named

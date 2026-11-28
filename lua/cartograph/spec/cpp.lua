@@ -286,9 +286,8 @@ local function cpp_macro_repair(root, src)
     -- ★ THE TYPE MUST BE A MACRO, AND A MACRO IS NEVER A KEYWORD. Inside a body still wrecked this round,
     -- `friend class X;` reads as a declaration whose TYPE is `friend` — and blanking it made v8's string.h lose 40
     -- friend declarations (measured, CART-2357). A specifier keyword read as a type is the same misread, never a macro.
-    local NOT_MACRO = { friend = true, typedef = true, using = true, extern = true, static = true, inline = true,
-        virtual = true, explicit = true, mutable = true, constexpr = true, consteval = true, constinit = true,
-        thread_local = true, register = true, export = true, template = true, typename = true }
+    -- (the grammar's own keyword set, tsutil.keywords — derived, not listed: CART-2360)
+    local NOT_MACRO = tsutil.keywords('cpp')
     local function kw_after_type(n, ty)
         local _, _, tb = ty:end_()
         local verdict
@@ -540,7 +539,7 @@ return {
     src_repair = (function ()
         local G = {}
         for i, r in ipairs({ cpp_macro_repair, tsutil.preproc_brace_repair, tsutil.preproc_init_repair,
-                tsutil.decl_macro_repair, -- (a decoration macro in a declaration's head, CART-2225)
+                function (r, s) return tsutil.decl_macro_repair(r, s, 'cpp') end, -- (a decoration macro in a declaration's head, CART-2225)
                 tsutil.trailing_decor_repair }) do -- (a decoration macro after it, CART-2226)
             G[i] = tsutil.guard_repair(r, 'cpp')
         end
