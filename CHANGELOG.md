@@ -2,6 +2,17 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-28 — a C++ member prototype is no free function (CART-2364)
+
+- A member declared but not defined in a class body is a field_declaration and mints nothing — except where tree-sitter
+  parses it as a `declaration`: constructors and destructors (`Mem(); ~Mem();`), template-headed members (`template
+  <class T> static int Add(T x);`) and members split by a decoration macro (`V8_EXPORT_PRIVATE static
+  MaybeHandle<C> Put(…);`, no ERROR). The interface query minted those as bare free functions (`function Mem`, decl).
+  `spec.skip_def` now also vetoes a prototype, and cpp vetoes a declaration directly in a class body (or under a
+  template header there). A `friend` function prototype and free prototypes are kept.
+- 7kaa nodes 9576 -> 9310, colobot 6261 -> 5907, v8 src/objects -1072 — every removed node a `decl` prototype, none
+  added, refs unchanged (prototypes never index). Counts and struct re-pinned. Cache v429.
+
 ## 2026-11-28 — the repair guard counts classes before bytes (CART-2363)
 
 - The C / C++ source-repair guard (CART-2357) took a round only if the bytes under ERROR did not grow. That refused a

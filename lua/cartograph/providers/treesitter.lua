@@ -11051,6 +11051,8 @@ local MATCH_OPTS = { match_limit = 65536 }
         -- function-like macro IS a call target and indexes. namen here is
         -- the CATEGORY capture node; cat its capture name.
         local function handle_iface(defn, namen, cat)
+            -- (the per-def veto asks a PROTOTYPE too: a C++ member declared in a class body is no free function, CART-2364)
+            if cat == 'proto' and defn and spec.skip_def and spec.skip_def(defn, namen, src) then return end
             if defn and namen then
                 local name = name_text(namen, src)
                 local sp = pos_of(defn)

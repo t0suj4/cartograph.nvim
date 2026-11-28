@@ -744,6 +744,19 @@ return {
         -- callee or this vetoes its position — only the binding's own name, `auto NAME = …`; passing the lambda on, storing
         -- it, returning it all stay mentions, and an escaped lambda keeps its cross-file edges)
         escape_nonvalue = { init_declarator = 0 },
+        -- ★ A MEMBER PROTOTYPE IS NO FREE FUNCTION (CART-2364). A plain one in a class body is a field_declaration and
+        -- mints nothing; two shapes parse as a `declaration` there instead, and the interface query minted them as BARE
+        -- free functions: template-headed (`template <class T> static int Add(T x);` — template_declaration >
+        -- declaration) and behind a decoration macro, which tree-sitter splits in two with no ERROR
+        -- (`V8_EXPORT_PRIVATE static MaybeHandle<C>` a field_declaration, `Put(Isolate* i, int v);` a declaration).
+        -- v8 ordered-hash-table.h: 15 such phantoms. A `friend void f();` sits under friend_declaration and declares a
+        -- real free function: kept.
+        skip_def = function (defn)
+            if defn:type() ~= 'declaration' then return false end
+            local p = defn:parent()
+            if p and p:type() == 'template_declaration' then p = p:parent() end
+            return p ~= nil and p:type() == 'field_declaration_list'
+        end,
         -- ★ A LAMBDA BOUND IN A FUNCTION IS NO OTHER FILE'S NAME (CART-2358, js's CART-2311 rule): `auto helper = [&]{…};`
         -- is block-scoped, so another file reaches it by value or not at all. Without this a bare `helper(2)` in another
         -- file bound to it — or turned ambiguous beside the real `helper` it named. -> its scope { start, end byte } (the

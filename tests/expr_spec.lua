@@ -1989,6 +1989,7 @@ test('expr: a body-less member of a macro-headed C++ class gets no rows, not the
         ' public:',
         '  explicit Foo(int s);',
         '  void m(int a) { g(a); }',
+        '  friend void Pal(int a);',
         '  friend class Bar;',
         '  using T = int;',
         ' private:',
@@ -2010,13 +2011,18 @@ test('expr: a body-less member of a macro-headed C++ class gets no rows, not the
         require('cartograph.parsecache').put(view, 'cpp', tr, tr:root())
     end
     expr.parse_release()
-    local w = expr.of(store, by['Foo'].id)
+    -- (the body-less member: a FRIEND prototype, which declares a real free function and stays a node. The
+    -- constructor prototype served until CART-2364 stopped minting member prototypes as free functions)
+    local w = expr.of(store, by['Pal'].id)
     eq(0, w and #w.fl.stmts or 0, 'warm: the shared tree is the wreck, and it is not served')
     -- COLD, as the census meets a file
     require('cartograph.parsecache').clear(); expr.parse_release()
     ok(by['Foo::m'], 'extraction repaired the class: Foo::m is a method')
-    ok(by['Foo'] and by['Foo'].kind == 'function', 'the constructor declaration is a node')
-    local e = expr.of(store, by['Foo'].id)
+    local ctor = false
+    for _, n in ipairs(store.data.nodes) do if n.name == 'Foo' and n.kind == 'function' then ctor = true end end
+    eq(false, ctor, 'the constructor prototype is no free function (CART-2364)')
+    ok(by['Pal'] and by['Pal'].decl, 'the friend prototype is a node')
+    local e = expr.of(store, by['Pal'].id)
     local rows = {}
     for _, st in ipairs(e and e.fl.stmts or {}) do rows[#rows + 1] = tostring(st.t) end
     eq(0, #rows, 'a declaration has no body: no rows — the unrepaired re-parse gave it the CLASS BODY: '
