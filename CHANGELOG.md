@@ -2,6 +2,24 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-28 — the repair guard counts classes before bytes (CART-2363)
+
+- The C / C++ source-repair guard (CART-2357) took a round only if the bytes under ERROR did not grow. That refused a
+  correct repair: v8 instruction-stream.h's `V8_OBJECT class InstructionStream` stayed a function body because, as a
+  class, its X-macro members parse worse (356 bytes against the wreck's 138) — and since CART-2360 its `friend class
+  Factory;` read as 138 binder:declaration rows. A round is now scored by its TOP-LEVEL CLASSES first (with a body,
+  not inside a class body, a function body or an ERROR), then by bytes: a repaired class is one more; the string.h
+  cliff is a collapse of them, and a class left unclosed swallowing the next ones is a drop too.
+- Measured against the alternatives in the ticket: an untorn-definition count re-tore ordered-hash-table.h's classes
+  and could not see a swallow; discounting errors inside class bodies took a swallow (string.h lost FlatStringReader);
+  accepting any span that adds a class reopened the string.h cliff.
+- v8 src/objects: torn functions 970 -> 738, untorn methods +3, untorn types +5; exprcensus 1044 -> 359
+  (binder:declaration 138 -> 12, missing:preproc_function_def 669 -> 248, missing:declaration 42 -> 17,
+  extra:preproc_function_def 113 -> 0; no class rose). Lost: two `#define`s inside code.h's class body (an `#if`
+  there no longer parses as macro definitions) and a `V8_OBJECT_END` phantom var now torn. The 12 rows left are
+  trusted-pointer.h, a base clause inside `#ifndef` in a class head (CART-2365). cpp / cppmodern / gridgate unchanged.
+  Cache v428.
+
 ## 2026-11-28 — two more class-head macro shapes repaired (CART-2362)
 
 - cpp's class-macro repair also blanks a macro before `template` (`V8_OBJECT template <class Derived>` then `class

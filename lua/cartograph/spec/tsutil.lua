@@ -1200,10 +1200,21 @@ end
 -- ★★ A REPAIR MUST NOT MAKE THE PARSE GLOBALLY WORSE (CART-2357). Error recovery is not local: in v8's string.h,
 -- repairing all 13 macro-headed classes in one round turned the whole include guard into ONE ERROR (1,441 lines),
 -- though leaving out any one of the last ten blanks parsed — a cost cliff, not a bad blank (a 33-line reproducer
--- needs the classes, a macro-call member and the `} V8_OBJECT_END;` trailers together). So a round is measured: the
--- bytes under OUTERMOST ERROR nodes in the view the extractor parses. A round that does not grow them is taken whole (the common case: one extra parse,
--- and only for a file a repair already fired on). One that does is taken SPAN BY SPAN in position order — a repair is
--- a set of length-preserving blanks — keeping each span that does not grow them; nil when none survives.
+-- needs the classes, a macro-call member and the `} V8_OBJECT_END;` trailers together). So a round is SCORED in the
+-- view the extractor parses, and taken whole when its score does not drop (the common case: one extra parse, and only
+-- for a file a repair already fired on); otherwise SPAN BY SPAN in position order — a repair is a set of
+-- length-preserving blanks — keeping each span that does not drop it; nil when none survives.
+-- ★★ THE SCORE, LEXICOGRAPHIC (CART-2363): first the TOP-LEVEL CLASSES (with a body, not inside a class body,
+-- a function body or an ERROR), then minus the bytes under outermost ERROR nodes. Bytes alone refused a CORRECT
+-- repair: v8 instruction-stream.h's `V8_OBJECT class InstructionStream` wreck held 138 bytes under ERROR, the
+-- repaired class 356 — its body's X-macro block (`DEFINE_FIELD_OFFSET_CONSTANTS(…, ISTREAM_FIELDS)`) parses worse
+-- as members than as the wreck's statements — so the class stayed a function body and, once CART-2360 stopped blanking
+-- its `friend`, `friend class Factory;` read as 138 binder:declaration rows. A repaired class is one more top-level
+-- class; the cliff above is a collapse of them (all into one ERROR), and a class left unclosed SWALLOWS the ones
+-- after it into its body (measured: discounting errors inside class bodies instead took exactly that parse in
+-- string.h, losing FlatStringReader). Measured on v8 src/objects against bytes alone: torn functions 970 -> 738,
+-- and against an untorn-definition count, which re-tore ordered-hash-table.h's classes and could not see a swallow
+-- (a def nested in the wrong class is still named with a class).
 local function err_bytes(root)
     local total = 0
     local function walk(n)
@@ -1219,6 +1230,25 @@ local function err_bytes(root)
     return total
 end
 M._err_bytes = err_bytes
+local CLASSLIKE = { class_specifier = true, struct_specifier = true, union_specifier = true }
+local NESTS = { field_declaration_list = true, compound_statement = true, ERROR = true }
+local function top_classes(root)
+    local top = 0
+    local function walk(n, nested)
+        local t = n:type()
+        if not nested and CLASSLIKE[t] and n:field('body')[1] then top = top + 1 end
+        local nn = nested or NESTS[t] == true
+        for _, c in M.inext, n, -1 do walk(c, nn) end
+    end
+    walk(root, false)
+    return top
+end
+M._top_classes = top_classes
+local function score(root) return { top_classes(root), -err_bytes(root) } end
+local function ge(a, b) -- lexicographic a >= b
+    if a[1] ~= b[1] then return a[1] > b[1] end
+    return a[2] >= b[2]
+end
 function M.guard_repair(rep, lang)
     return function (root, src)
         local fixed = rep(root, src)
@@ -1227,10 +1257,11 @@ function M.guard_repair(rep, lang)
         local function measure(text)
             local ok, p = pcall(vim.treesitter.get_string_parser, view(text, lang), lang)
             local t = ok and p:parse()[1]
-            return t and err_bytes(t:root()) or math.huge
+            return t and score(t:root()) or nil
         end
-        local base = err_bytes(root)
-        if measure(fixed) <= base then return fixed end
+        local base = score(root)
+        local f = measure(fixed)
+        if f and ge(f, base) then return fixed end
         -- the spans the round blanked (length-preserving, so byte runs where the two texts differ)
         local spans, i, n = {}, 1, #src
         while i <= n do
@@ -1247,7 +1278,7 @@ function M.guard_repair(rep, lang)
         for _, sp in ipairs(spans) do
             local try = cur:sub(1, sp[1] - 1) .. fixed:sub(sp[1], sp[2]) .. cur:sub(sp[2] + 1)
             local c = measure(try)
-            if c <= cost then cur, cost, took = try, c, true end
+            if c and ge(c, cost) then cur, cost, took = try, c, true end
         end
         return took and cur or nil
     end

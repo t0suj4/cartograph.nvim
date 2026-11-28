@@ -2313,3 +2313,147 @@ test('cpp: a genuine `template` after punctuation, and a clean specialization, a
         '' }, '\n')
     eq(src, (repaired(src)), 'nothing blanked')
 end)
+
+-- (CART-2363: v8 instruction-stream.h, minimised to 12 lines. The repaired class holds MORE bytes under ERROR than the
+-- wreck — its X-macro members parse worse as members than as the wreck's statements — so a bytes-only guard refused a
+-- correct repair. The guard scores top-level classes first: a repaired class is one more, the CART-2357 cliff a collapse)
+test('cpp: the repair guard takes a class repair whose body\'s own errors grow (CART-2363)', function ()
+    if not ready('cpp') then skip 'no cpp parser' end
+    local src = table.concat({
+        'namespace v8 {',
+        'namespace internal {',
+        'V8_OBJECT class InstructionStream : public TrustedObject {',
+        '  static constexpr int TrailingPaddingSizeFor(uint32_t body_size) {',
+        '  }',
+        '  V(kHeaderSize, 0)',
+        '  DEFINE_FIELD_OFFSET_CONSTANTS(sizeof(TrustedObject), ISTREAM_FIELDS)',
+        '  WriteBarrierPromise RelocateFromDesc(WritableJitAllocation& jit_allocation,',
+        '                                     const DisallowGarbageCollection& no_gc);',
+        '} V8_OBJECT_END;',
+        '}  // namespace internal',
+        '}  // namespace v8',
+        '' }, '\n')
+    local out = repaired(src)
+    ok(out:find('\n          class InstructionStream', 1, true), 'the macro is blanked: ' .. out)
+    local tsu = require('cartograph.spec.tsutil')
+    local function root(t) return vim.treesitter.get_string_parser(t, 'cpp'):parse()[1]:root() end
+    local held = out:gsub('\n          class InstructionStream', '\nV8_OBJECT class InstructionStream', 1)
+    ok(tsu._err_bytes(root(out)) > tsu._err_bytes(root(held)), 'bytes alone would have refused it')
+    eq(tsu._top_classes(root(held)) + 1, tsu._top_classes(root(out)), 'it is one more top-level class')
+    local dir = vim.fn.tempname(); vim.fn.mkdir(dir, 'p')
+    local fd = assert(io.open(dir .. '/i.hpp', 'w')); fd:write(src); fd:close()
+    local d = ts.extract(dir)
+    vim.fn.delete(dir, 'rf')
+    local m
+    for _, n in ipairs(d.nodes) do if n.name == 'InstructionStream::TrailingPaddingSizeFor' then m = n end end
+    ok(m and m.kind == 'method' and not m.torn, 'its member is an untorn method')
+end)
+
+-- (CART-2363: and a class left unclosed SWALLOWS the classes after it into its body. v8 string.h minimised to 41 lines:
+-- a round that repairs one class here can leave another unclosed, and its errors then sit INSIDE a class body —
+-- discounting those took exactly that parse (FlatStringReader lost). A swallowed class is no longer top-level)
+test('cpp: the repair guard refuses a round that swallows top-level classes into another class body (CART-2363)', function ()
+    if not ready('cpp') then skip 'no cpp parser' end
+    local src = table.concat({
+        "namespace v8::internal {",
+        "namespace maglev {",
+        "  V8_OBJECT_INNER_CLASS class FlatContent {",
+        "  } V8_OBJECT_INNER_CLASS_END;",
+        "};",
+        "class SeqString : public String {",
+        "  struct DataAndPaddingSizes {",
+        "    bool operator==(const DataAndPaddingSizes& other) const {",
+        "    }",
+        "  };",
+        "  EXPORT_DECL_VERIFIER(SeqString)",
+        "};",
+        "// Each character in the OneByteString is an one-byte character.",
+        "V8_OBJECT class SeqOneByteString : public SeqString {",
+        " public:",
+        "  static const bool kHasOneByteEncoding = true;",
+        "  using Char = uint8_t;",
+        "  friend class TorqueGeneratedExternalStringAsserts;",
+        " protected:",
+        "  ExternalPointerMember<kExternalStringResourceDataTag> resource_data_;",
+        "} V8_OBJECT_END;",
+        "template <>",
+        "struct ObjectTraits<ExternalString> {",
+        "  using BodyDescriptor = ExternalString::BodyDescriptor;",
+        "  static_assert(offsetof(ExternalString, resource_) ==",
+        "                Internals::kStringResourceOffset);",
+        "};",
+        "// one-byte string.",
+        "V8_OBJECT class ExternalOneByteString : public ExternalString {",
+        "  inline const uint16_t* GetChars() const;",
+        "  inline uint16_t Get(",
+        "      uint32_t index,",
+        "      const SharedStringAccessGuardIfNeeded& access_guard) const;",
+        "  // For regexp code.",
+        "  inline const uint16_t* ExternalTwoByteStringGetData(uint32_t start);",
+        "} V8_OBJECT_END;",
+        "static_assert(sizeof(ExternalTwoByteString) == sizeof(ExternalString));",
+        "// A flat string reader provides random access to the contents of a",
+        "// string independent of the character width of the string. The handle",
+        "// must be valid as long as the reader is being used.",
+        "}  // namespace v8::internal",
+        '' }, '\n')
+    local out = repaired(src)
+    local where = {}
+    local function walk(n, inbody)
+        local t = n:type()
+        if (t == 'class_specifier' or t == 'struct_specifier') and n:field('name')[1] and n:field('body')[1] then
+            where[vim.treesitter.get_node_text(n:field('name')[1], out)] = inbody and 'nested' or 'top'
+        end
+        local nb = inbody or t == 'field_declaration_list' or t == 'compound_statement' or t == 'ERROR'
+        for c in n:iter_children() do walk(c, nb) end
+    end
+    walk(vim.treesitter.get_string_parser(out, 'cpp'):parse()[1]:root(), false)
+    eq('top', where['SeqString'])
+    eq('top', where['ObjectTraits<ExternalString>'], vim.inspect(where))
+    eq('top', where['ExternalOneByteString'], vim.inspect(where))
+    eq('nested', where['DataAndPaddingSizes'], 'a genuinely nested struct stays nested')
+end)
+
+-- (CART-2363, the score's other two parts. v8 map.h minimised: the wreck's FUNCTION BODY holds the class's nested structs,
+-- and counted as top-level there they would make repairing Map a net zero that its growing errors then refuse — a
+-- function body nests. v8 code.h minimised: Code's repair adds no top-level class and only grows the errors (an X-macro
+-- continuation in its body), so the bytes tie-break holds it back while GcSafeCode's goes through)
+test('cpp: the guard counts a wreck body\'s classes as nested, and breaks a tie on bytes (CART-2363)', function ()
+    if not ready('cpp') then skip 'no cpp parser' end
+    local map = repaired(table.concat({
+        'namespace v8::internal {',
+        'V8_OBJECT class Map : public HeapObject {',
+        '  struct Bits1 {',
+        '  };',
+        '  struct Bits3 {',
+        '  };',
+        '  static_assert(Bits3::NumberOfOwnDescriptorsBits::kSize ==',
+        '                kDescriptorIndexBitCount);',
+        '  V8_EXPORT_PRIVATE Tagged<Map> FindElementsKindTransitionedMap(',
+        '      InstanceType type) {',
+        '    switch (type) {',
+        '    }',
+        '  }',
+        '  V8_EXPORT_PRIVATE void VerifyDescriptorInObjectBits(',
+        '                                             ConcurrencyMode cmode) const;',
+        '  static Handle<Map> CopyReplaceDescriptors(',
+        '                                    PropertyNormalizationMode mode);',
+        '} V8_OBJECT_END;',
+        '}  // namespace v8::internal',
+        '' }, '\n'))
+    ok(map:find('\n          class Map : public HeapObject {', 1, true), 'Map is repaired: ' .. map)
+    local code = repaired(table.concat({
+        'namespace v8 {',
+        'namespace internal {',
+        'V8_OBJECT class Code : public ExposedTrustedObject {',
+        '  V(kStartOfStrongFieldsOffset, 0)                                             \\',
+        '  V(kEndOfStrongFieldsWithMainCageBaseOffset, 0)                               \\',
+        '} V8_OBJECT_END;',
+        'V8_OBJECT class GcSafeCode : public HeapObject {',
+        '} V8_OBJECT_END;',
+        '}  // namespace internal',
+        '}  // namespace v8',
+        '' }, '\n'))
+    ok(code:find('\n          class GcSafeCode', 1, true), 'GcSafeCode is repaired: ' .. code)
+    ok(code:find('\nV8_OBJECT class Code', 1, true), 'Code, whose repair only grows the errors, is held back')
+end)
