@@ -77,7 +77,8 @@ local function cpp_enclosing_class(n, src)
                 return node_text(sc, src)
             end
             local p = n:parent()
-            while p and p:type() ~= 'class_specifier' and p:type() ~= 'struct_specifier' do
+            while p and p:type() ~= 'class_specifier' and p:type() ~= 'struct_specifier'
+                and p:type() ~= 'union_specifier' do
                 if p:type() == 'function_definition' or p:type() == 'translation_unit' then return nil end
                 p = p:parent()
             end
@@ -99,7 +100,8 @@ local function cpp_in_member(n)
             if nm and nm:type() == 'qualified_identifier' then return true end
             local p = n:parent()
             while p do
-                if p:type() == 'class_specifier' or p:type() == 'struct_specifier' then return true end
+                local pt = p:type()
+                if pt == 'class_specifier' or pt == 'struct_specifier' or pt == 'union_specifier' then return true end
                 if p:type() == 'translation_unit' then return false end
                 p = p:parent()
             end
@@ -135,7 +137,7 @@ local function cpp_scan_fields(tsroot, src)
     while #stack > 0 do
         local n = table.remove(stack)
         local t = n:type()
-        if t == 'class_specifier' or t == 'struct_specifier' then
+        if t == 'class_specifier' or t == 'struct_specifier' or t == 'union_specifier' then
             local nm, body = n:field('name')[1], n:field('body')[1]
             if nm and nm:type() == 'type_identifier' and body then
                 local cls = node_text(nm, src)
@@ -653,7 +655,8 @@ return {
             local p = defn:parent()
             while p do
                 local t = p:type()
-                if t == 'class_specifier' or t == 'struct_specifier' then
+                -- (a union is a class too: its member functions are U::f, CART-2359)
+                if t == 'class_specifier' or t == 'struct_specifier' or t == 'union_specifier' then
                     local cn = p:field('name')[1]
                     -- (the class's CANONICAL spelling, the one its own node carries: comments cut, whitespace squeezed —
                     -- `ArgArray<N, true/*IsPacked*/>` and `ArgArray<N,true>` are one class, CART-2223)
@@ -734,7 +737,7 @@ return {
             local p = def:parent()
             while p do
                 local t = p:type()
-                if t == 'class_specifier' or t == 'struct_specifier' then return true end
+                if t == 'class_specifier' or t == 'struct_specifier' or t == 'union_specifier' then return true end
                 p = p:parent()
             end
             return false
@@ -742,7 +745,7 @@ return {
         entry_names = { main = true },
         -- namespaces/classes wrap real content; they are not "loose statements"
         block_skip = { namespace_definition = true, class_specifier = true,
-            struct_specifier = true, template_declaration = true,
+            struct_specifier = true, union_specifier = true, template_declaration = true,
             enum_specifier = true, linkage_specification = true },
         -- STL vocabulary: a project method named `size` must not absorb
         -- every container .size() in the codebase

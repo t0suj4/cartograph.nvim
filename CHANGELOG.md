@@ -2,6 +2,15 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-11-28 — a C++ union is a class (CART-2359)
+
+- cpp's enclosure walks named class_specifier and struct_specifier only, so a member function defined inside a union
+  was a free function under its bare name. A union is now a class to all of them: its members are methods `U::f`
+  (inline and out of line; an unnamed union's keep the bare name), a bare call inside one names the union's own
+  member, its fields type a receiver (`p->step()` with `Foo *p` a union field), a specialization's member never reads
+  its field as a same-named global, and a file-scope union is no loose-statement region. v8's backing-store.h
+  `union TypeSpecificData`: its constructor and destructor are methods now. cpp / cppmodern unchanged. Cache v426.
+
 ## 2026-11-28 — the decoration-macro repair blanks macros only (CART-2360)
 
 - The C / C++ repair for a decoration macro in a declaration's head (CART-2225) picks which of `A X name(` is the macro.
