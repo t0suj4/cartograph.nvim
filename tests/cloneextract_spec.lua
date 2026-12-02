@@ -1315,8 +1315,12 @@ test('extract-helper: a cross-file refusal names every file-local it reads, sort
         '  local w = enc(z, ' .. lo .. ')', "  local v = wrap(w, '" .. tag .. "')", '  return v', 'end', 'return M', '' }, '\n') end
     -- (the fixture's precondition, checked on the REAL reads table, not assumed: a name pair that the body's own
     -- `expr.free(...).reads` visits in the order OTHER than sorted — the order the old gate reported first)
-    local cands = { { 'optext_is', 'unparen' }, { 'alpha', 'zeta' }, { 'bb', 'yy' }, { 'abc', 'qux' }, { 'k1', 'm2' },
-        { 'aa1', 'zz9' }, { 'cat', 'dog' }, { 'emu', 'fox' } }
+    -- ⚠ LUAJIT SEEDS ITS STRING HASH PER PROCESS (CART-2373): the order differs run to run, so each candidate qualifies
+    -- by chance. Eight candidates all came out sorted in one run and the test FAILED; 32 (the original pair first) make
+    -- that vanishingly rare, and if it still happens the test SKIPS — it could not exercise the defect, which is no
+    -- evidence the gate is wrong
+    local cands = { { 'optext_is', 'unparen' } }
+    for i = 1, 31 do cands[#cands + 1] = { ('k%02da'):format(i), ('k%02db'):format(i) } end
     for _, c in ipairs(cands) do
         local lo, hi = c[1], c[2]
         local root = proj { ['a.lua'] = file('fa', 'json', lo, hi), ['b.lua'] = file('fb', 'yaml', lo, hi) }
@@ -1339,7 +1343,8 @@ test('extract-helper: a cross-file refusal names every file-local it reads, sort
         end
         vim.fn.delete(root, 'rf')
     end
-    ok(false, 'no candidate pair whose reads iterate out of sorted order: the fixture cannot exercise the defect')
+    skip(('none of %d candidate pairs iterates out of sorted order in this process (a per-process hash seed): the'
+        .. ' fixture cannot exercise the defect this run'):format(#cands))
 end)
 
 -- (CART-2372: javascript's mint asks the EXACT tier first — the algebra's scope graph, CART-2371 — and the FLOW tier only
