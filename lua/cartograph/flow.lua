@@ -1127,6 +1127,73 @@ function M.classes(cfg)
     }
 end
 
+-- ★ A PLAIN COPY (CART-0066): a statement whose whole effect is `D = U`, both bare names — `local f = helper`,
+-- `const f = helper`, `f := helper`, `int (*f)(int) = helper;`. The row's du already says it defines ONE name and
+-- reads ONE; this asks the TREE whether that is the whole statement — a call (`helper(1)`), a field (`helper.x`), an
+-- index, an operator or a field TARGET (`x.y = helper`) all read and define the same names and are no copy. The
+-- value side is `right` / `value`, or lua's variable_list + expression_list pair; a wrapper (lexical_declaration,
+-- expression_statement, a C declaration) is descended while it holds exactly one binding; a lone-element list and a
+-- C declarator chain (`(*f)(int)`) are unwrapped to the name. -> the copied name U, or nil.
+local LISTS = { expression_list = true, variable_list = true }
+local function value_side(n)
+    local v = n:field('right')[1] or n:field('value')[1]
+    if v then return v, (n:field('left')[1] or n:field('name')[1] or n:field('declarator')[1]) end
+    local vl, el
+    for _, c in tsutil.inamed, n, -1 do
+        local ct = c:type()
+        if ct == 'variable_list' then vl = c elseif ct == 'expression_list' then el = c end
+    end
+    if vl and el then return el, vl end
+end
+local function leaf_name(x, src, decl)
+    for _ = 1, 8 do
+        if not x then return nil end
+        if LISTS[x:type()] then
+            if x:named_child_count() ~= 1 then return nil end
+            x = x:named_child(0)
+        elseif x:named_child_count() == 0 then
+            return vim.treesitter.get_node_text(x, src)
+        elseif decl then -- (a C declarator chain: the name sits under `declarator` / a lone pointer / paren wrapper)
+            local nx = x:field('declarator')[1]
+            if not nx and x:named_child_count() == 1 then nx = x:named_child(0) end
+            x = nx
+        else
+            return nil
+        end
+    end
+end
+function M.copy_of(node, src, dname, uname)
+    local n = node
+    for _ = 1, 4 do
+        local v, t = value_side(n)
+        if v then
+            if leaf_name(v, src, false) ~= uname then return nil end
+            if leaf_name(t, src, true) ~= dname then return nil end
+            return uname
+        end
+        local one
+        for _, c in tsutil.inamed, n, -1 do
+            if not COMMENT[c:type()] and value_side(c) then
+                if one then return nil end
+                one = c
+            end
+        end
+        if not one then
+            -- (one level deeper: lua's local_declaration -> variable_declaration -> assignment_statement)
+            local only
+            for _, c in tsutil.inamed, n, -1 do
+                if not COMMENT[c:type()] then
+                    if only then return nil end
+                    only = c
+                end
+            end
+            one = only
+        end
+        if not one then return nil end
+        n = one
+    end
+end
+
 -- cfg (the per-language seam — the config flow should CONSUME rather than
 -- hardcode, [[cartograph-df-strangler]]): { pfield=<params field>,
 -- regime=<scope-regime table/fn>, ... }. Absent → best-effort defaults.
@@ -1300,6 +1367,8 @@ function M.build(fnnode, src, cfg)
         end
         stmts[idx] = { l = line(node), c = startcol(node), kind = CTRL_[t] and t or 'stmt',
             parent = parent, pol = pol, def = d, use = u,
+            -- (a plain copy `D = U`, CART-0066: what a call through D runs)
+            cp = (not CTRL_[t] and #d == 1 and #u == 1) and M.copy_of(node, src, d[1], u[1]) or nil,
             regime = regimetab[t] or 'function', t = t, -- t = raw node type (CFG terminators)
             suspend = sus or nil, -- yield/await = a Tier-1 continuation point (fused from du)
             rmw = (rmw and rmw[1]) and rmw or nil, -- read-modify-write reads (sparse)
@@ -1923,7 +1992,11 @@ function M.coarse(flow)
     end
     local out = {}
     for _, i in ipairs(order) do
-        out[#out + 1] = { l = stmts[i].l, def = def[i], use = use[i], dep = {} }
+        -- (a plain copy survives the projection only where the coarse statement IS the copy: one def, one use, the
+        -- same names — CART-0066)
+        local cp = stmts[i].cp
+        if cp and not (#def[i] == 1 and #use[i] == 1 and use[i][1] == cp and stmts[i].def[1] == def[i][1]) then cp = nil end
+        out[#out + 1] = { l = stmts[i].l, def = def[i], use = use[i], dep = {}, cp = cp }
     end
     -- dep + free inputs: df's flat FIRST-def-wins reaching scan over the coarse
     -- statements (params seed defined=0; a use is a dep on the FIRST stmt that
@@ -2469,7 +2542,8 @@ local function row_view(col, g)
         kind = d.kind, pol = d.pol, t = d.t,
         regime = d.regime, const = d.const, suspend = d.suspend,
         label = col.labels[g], -- sparse (control-transfer): nil for the vast majority
-        rmw = col.rmw and col.rmw[g] or nil } -- sparse (read-modify-write reads)
+        rmw = col.rmw and col.rmw[g] or nil, -- sparse (read-modify-write reads)
+        cp = col.cps and col.cps[g] or nil } -- sparse (a plain copy's source, CART-0066)
     local b, e = rd(col.d0, g), rd(col.u0, g)
     for j = 1, e - b do s.def[j] = nms[rd(col.nm, b + j)] end
     b, e = e, rd(col.d0, g + 1)
@@ -2577,6 +2651,7 @@ function M.accumulator()
         -- merge-friendly sparse (row,name-id) packing is a later refinement).
         rmw = {}, -- SPARSE (global-row → {name,…}): read-modify-write reads dropped
         -- from `use` by the df contract; consumed by reaching_cfg. Rare → plain map.
+        cps = {}, -- SPARSE (global-row → name): a plain copy's source `D = U` (CART-0066). Rare → plain map.
     }
     local nid = {} -- var-name -> interned id (build-time only); 0 = nil
     local function id(nm)
@@ -2616,6 +2691,7 @@ function M.accumulator()
                     col.c[ns] = s.c
                     if s.label then col.labels[ns] = s.label end
                     if s.rmw then col.rmw[ns] = s.rmw end
+                    if s.cp then col.cps[ns] = s.cp end
                     col.parent[ns] = s.parent
                     if s.parent > maxp then maxp = s.parent end
                     if s.c > maxc then maxc = s.c end
@@ -2659,6 +2735,7 @@ function M.accumulator()
             shapes = col.shapes,
             labels = col.labels, -- sparse map (global-row → label), passed through
             rmw = col.rmw, -- sparse map (global-row → {name,…}), passed through
+            cps = col.cps, -- sparse map (global-row → name), passed through
         }
         for _, node in ipairs(folded) do node._flow = packed end
         return packed, ns

@@ -68,6 +68,8 @@ function M.stmts(n)
             local d0, p0 = d1, p1
             d1, p1 = rd(col.d0, g + 1), rd(col.p0, g + 1)
             local st = { l = rd(col.l, g), def = {}, use = {}, dep = {} }
+            local cpi = col.cp and rd(col.cp, g) or 0
+            if cpi > 0 then st.cp = nms[cpi] end
             local u0 = rd(col.u0, g)
             for j = 1, u0 - d0 do st.def[j] = nms[rd(col.nm, d0 + j)] end
             for j = 1, d1 - u0 do st.use[j] = nms[rd(col.nm, u0 + j)] end
@@ -112,6 +114,7 @@ function M.accumulator()
     local col = {
         l = {}, d0 = {}, u0 = {}, p0 = {},
         nm = {}, depf = {}, depv = {}, inm = {},
+        cp = {}, -- (a plain copy's source name id, 0 = none: CART-0066)
         names = {},
     }
     local nid = {} -- name -> interned id (build-time only)
@@ -135,6 +138,7 @@ function M.accumulator()
                 for _, st in ipairs(df.stmts) do
                     ns = ns + 1
                     col.l[ns] = st.l
+                    col.cp[ns] = st.cp and id(st.cp) or 0
                     col.d0[ns] = nn
                     for _, d in ipairs(st.def) do nn = nn + 1; col.nm[nn] = id(d) end
                     col.u0[ns] = nn
@@ -169,6 +173,7 @@ function M.accumulator()
             depf = packcol(col.depf, np),
             depv = packcol(col.depv, np),
             inm = packcol(col.inm, ni),
+            cp = packcol(col.cp, ns),
             names = col.names,
         }
         for _, node in ipairs(folded) do node._df = packed end

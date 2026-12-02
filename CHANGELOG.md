@@ -2,6 +2,21 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-02 — a call through a plain-copy local resolves (CART-0066)
+
+- `local f = helper; f(1)` (and `const f = helper`, `f = helper`, `f := helper`) was refused `fn-value`: only a local
+  whose NAME matched a same-file function resolved. flow now records a statement whose whole effect is `D = U`, both
+  bare names (row `cp`, carried by the coarse df as `st.cp` and by the df fold's `cp` column), decided from the tree:
+  a call, a field, an index, an operator or a field target is no copy.
+- The resolver follows the copy to the unique same-file function / method `U` names (inferred, as the local-name
+  resolution is), and through a copy of a copy. It refuses as before when `D` has a second defining statement, the
+  copy sits on or below the call's line, a function nested in the owner writes `D`, or `U` is a parameter.
+- `callee_binding` returns the owner for a JavaScript `localdecl` too (its callers read only the regime).
+- Measured, HEAD vs this change, the same trees: our `lua/` (75,175 calls), django-oscar (11,823), jquery/src (1,960):
+  0 calls changed — none of their `fn-value` refusals is a plain copy of a same-file function (jquery's 32 read by
+  hand: table lookups, ternaries, calls, function expressions). C's `int (*f)(int) = helper;` is not reached: flow
+  defines nothing there (CART-2375). Cache v432.
+
 ## 2026-12-02 — a C aggregate with a macro in its head is minted (CART-0443)
 
 - `struct __ec_align4 name { … };` and `struct DECLSPEC_ALIGN(8) name { … };` — a macro between `struct` / `union` /

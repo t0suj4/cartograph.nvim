@@ -5247,7 +5247,7 @@ local function callee_binding(callee, fn, parent_fn)
     while f do
         local pi = hasp(f)
         if pi then return 'higher-order', f, pi end
-        if hasdecl(f) then return 'localdecl' end
+        if hasdecl(f) then return 'localdecl', f end -- (the owner too: a plain copy is read off its df, CART-0066)
         if hasdf(f) then return 'local', f end
         f = parent_fn and parent_fn[f.id]
     end
@@ -5529,6 +5529,77 @@ local function returned_closure(ccallee, owner, cv, node_index, data, cache)
     return ret
 end
 
+-- ★ A CALL THROUGH A PLAIN COPY IS A CALL TO WHAT WAS COPIED (CART-0066). `local f = helper; f(1)` refused fn-value:
+-- the local's NAME matches no def, and nothing read its VALUE. flow records a statement whose whole effect is `D = U`
+-- (row.cp, kept by the coarse df as st.cp — the tree decided it, not the text), so the call follows D to U when:
+--   * D has exactly ONE defining statement in its owner, and it is that copy (a second assignment — `if c then h =
+--     other end` — is a set of values, and stays refused);
+--   * the copy sits on a line BEFORE the call (the binding is position-blind; a call above the copy is no call to it);
+--   * no function NESTED in the owner writes D (a closure's `f = other` is invisible to the owner's df);
+--   * U then resolves the way a local's own name does: the unique same-file function / method of that name, or, when
+--     U is itself a local of the owner's chain, through ITS copy (bounded).
+-- -> the target node | nil
+M._copyres = { nest = setmetatable({}, { __mode = 'k' }) }
+function M._copy_target(name, owner, cline, parent_fn, data, exact, file, cache, depth)
+    if not (owner and data) or (depth or 0) > 4 then return nil end
+    -- (the owner's df decoded ONCE, however many calls ask — the SAME name -> defining-statements map returned_closure
+    -- keeps in the pass cache, so the two share one decode: CART-1440)
+    cache = cache or {}
+    cache.defs = cache.defs or {}
+    local bydef = cache.defs[owner]
+    if not bydef then
+        bydef = {}
+        for _, s in ipairs(dfmod.stmts(owner)) do
+            for _, d in ipairs(s.def or {}) do local l = bydef[d]; if not l then l = {}; bydef[d] = l end; l[#l + 1] = s end
+        end
+        cache.defs[owner] = bydef
+    end
+    local defs = bydef[name] or {}
+    local st = defs[1]
+    if #defs ~= 1 or not st.cp or #st.def ~= 1 or st.cp == name then return nil end
+    if cline and st.l and st.l > cline then return nil end -- (st.l is 1-based, cline 0-based: the copy's line < the call's)
+    -- (the names every function nested in `owner` defines, built once per owner's file)
+    local nest = M._copyres.nest[owner]
+    if nest == nil then
+        for _, nd in ipairs(data.nodes or {}) do
+            if nd.file == owner.file and (nd.kind == 'function' or nd.kind == 'method') then M._copyres.nest[nd] = {} end
+        end
+        for _, nd in ipairs(data.nodes or {}) do
+            if nd.file == owner.file and (nd.kind == 'function' or nd.kind == 'method') then
+                local s = dfdef_set(nd)
+                local up = parent_fn[nd.id]
+                while s and up do
+                    local acc = M._copyres.nest[up]
+                    if acc then for k in pairs(s) do acc[k] = true end end
+                    up = parent_fn[up.id]
+                end
+            end
+        end
+        nest = M._copyres.nest[owner] or {}
+    end
+    if nest[name] then return nil end
+    local u = st.cp
+    local hit, dup
+    for _, d in ipairs(exact[u] or {}) do
+        if d.file == file and (d.kind == 'function' or d.kind == 'method') then
+            if hit then dup = true; break end
+            hit = d
+        end
+    end
+    if hit and not dup then
+        -- (U must not be a PARAMETER of the owner's chain: a parameter's value is the caller's, whatever its name)
+        local r = callee_binding(u, owner, parent_fn)
+        if r == 'higher-order' then return nil end
+        return hit
+    end
+    if dup then return nil end
+    local r, o2 = callee_binding(u, owner, parent_fn)
+    if (r == 'local' or r == 'localdecl') and o2 then
+        return M._copy_target(u, o2, st.l and (st.l - 1) or cline, parent_fn, data, exact, file, cache, (depth or 0) + 1)
+    end
+    return nil
+end
+
 local function resolve_local_callable(cv, node_index, exact, addref, parent_fn, data)
     local cget, cset = cv.get, cv.set
     local n = 0
@@ -5553,6 +5624,7 @@ local function resolve_local_callable(cv, node_index, exact, addref, parent_fn, 
             if fn then
                 local regime, owner, pidx = callee_binding(ccallee, fn, parent_fn)
                 local bowner = regime == 'local' and owner or nil
+                local cowner = (regime == 'local' or regime == 'localdecl') and owner or nil -- (CART-0066)
                 if regime == 'higher-order' then
                     -- (whose parameter, which one: a call to the owner says what runs here — CART-1495)
                     cset(i, 'refused', { rule = 'higher-order', owner = owner and owner.id, param = pidx })
@@ -5575,6 +5647,10 @@ local function resolve_local_callable(cv, node_index, exact, addref, parent_fn, 
                     if not (hit and not dup) and bowner then
                         local ret = returned_closure(ccallee, bowner, cv, node_index, data, rcache)
                         if ret then hit, dup = ret, nil end
+                    end
+                    if not (hit or dup) and cowner then
+                        local via = M._copy_target(ccallee, cowner, cget(i, 'line'), parent_fn, data, exact, cfile, rcache)
+                        if via then hit = via end
                     end
                     if hit and not dup then
                         cset(i, 'to', hit.id)
