@@ -217,7 +217,7 @@ test('boundat: a caller demands a tier, and a scope-only query refuses a flow ha
     if not parser_available('javascript') then skip 'no javascript parser' end
     local root = extract_dir({ ['f.js'] = JS })
     local h, why = B.for_fn(store, fid('f'))
-    eq(nil, h, 'the default demand is the scope tier, and javascript has none')
+    eq(nil, h, 'the default demand is the scope tier, and without the source javascript gets no scope graph')
     ok(why and why:find('demands scope', 1, true), tostring(why))
     h = B.for_fn(store, fid('f'), { accept = 'flow' })
     eq('flow', h and h.tier, 'a caller that accepts flow gets it')
@@ -243,5 +243,76 @@ test('boundat: for_fn hands a lua function the scope tier when it has the source
     local h = B.for_fn(store, fid('contains'), { src = SRC })
     eq('scope', h and h.tier, 'lua with its source: the scope graph')
     ok(B.binds_in(h, 3, 'hp1'), 'and it answers by path containment')
+    vim.fn.delete(root, 'rf')
+end)
+
+-- ── CART-2371: JAVASCRIPT'S SCOPE TIER — the template table, with HOISTING ──────────────────────────────────────
+-- (the CART-1002 experiment's fixture: 9 declarations, 11 references. On Lua's four regions 9 resolved; the two
+-- misses were hoisting — `helper` called before its function declaration, `var w` used after the block it is in)
+local JS11 = table.concat({
+    'function outer(a, b, c, p) {',
+    '  const q = a + b + c + p;',
+    '  helper();',
+    '  function helper() {}',
+    '  if (q) {',
+    '    var v = q;',
+    '    var w = v;',
+    '    v;',
+    '  }',
+    '  return w;',
+    '}',
+    'outer();',
+    '' }, '\n')
+local function js_census(src)
+    local A = require('cartograph.algebra').load()
+    local t = assert(require('cartograph.algebraread').read(src, 'javascript'))
+    local G = A.scope_graph_from_templates(t, A.SCOPE_TEMPLATES.javascript, nil, { file = 'f' })
+    local nd, by = 0, {}
+    for _ in pairs(G.decls) do nd = nd + 1 end
+    local n, resolved = 0, 0
+    for id, r in pairs(G.refs) do
+        if r.kind ~= 'probe' then
+            n = n + 1
+            local cls = A.resolution_class(G, A.resolve_through(G, id))
+            if cls ~= 'unresolved' then resolved = resolved + 1 end
+            by[r.name] = by[r.name] or {}
+            table.insert(by[r.name], cls)
+        end
+    end
+    return nd, n, resolved, by
+end
+
+test('boundat: javascript\'s scope mapping resolves all 11 references, hoisting included (CART-2371)', function ()
+    if not parser_available('javascript') then skip 'no javascript parser' end
+    local nd, n, resolved, by = js_census(JS11)
+    eq(9, nd, 'declarations')
+    eq(11, n, 'references')
+    eq(11, resolved, 'every reference resolves: ' .. vim.inspect(by))
+    eq({ 'lexical' }, by.helper, 'a function declaration is visible before its statement')
+    eq({ 'lexical' }, by.w, 'a var escapes the block it is written in')
+end)
+
+test('boundat: hoisting stops where javascript stops it (CART-2371)', function ()
+    if not parser_available('javascript') then skip 'no javascript parser' end
+    local _, _, _, by = js_census('x;\nlet x = 1;\n')
+    eq({ 'unresolved' }, by.x, 'a let is NOT hoisted: read before its declaration it is not that binding')
+    _, _, _, by = js_census('function f() {\n  var z = 1;\n}\nz;\n')
+    eq({ 'unresolved' }, by.z, 'a var hoists to its FUNCTION, not past it')
+    _, _, _, by = js_census('{\n  function g() {}\n}\ng();\n')
+    eq({ 'unresolved' }, by.g, 'a function declaration hoists to its BLOCK')
+end)
+
+test('boundat: a javascript file gets the scope tier from its source (CART-2371)', function ()
+    if not parser_available('javascript') then skip 'no javascript parser' end
+    local h, why = B.of(JS11, 'f.js', 'javascript')
+    ok(h, tostring(why))
+    eq('scope', h.tier)
+    ok(B.binds_in(h, 1, 'w'), 'w is bound inside outer — hoisted from its block')
+    ok(B.binds_in(h, 1, 'helper'), 'and helper, hoisted from below')
+    local b, how = B.binds_in(h, 1, 'zzz')
+    ok(not b and how == 'unbound', 'and the scope tier may say UNBOUND, which the flow tier never does')
+    local root = extract_dir({ ['f.js'] = JS11 })
+    local sh = B.for_fn(store, fid('outer'), { src = JS11 })
+    eq('scope', sh and sh.tier, 'for_fn hands javascript the scope tier when it has the source')
     vim.fn.delete(root, 'rf')
 end)

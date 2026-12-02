@@ -539,13 +539,15 @@ M.PREREQS = {
     { name = 'reader grammar',  where = 'cartograph.algebraread (the donor algebra)',
       test = 'algebraread.read(src, lang) returns a term',
       unlocks = 'transplant, hoau/templates, every operator over terms',
-      filled = { lua = true } },
-    { name = 'scope mapping',   where = 'the algebra, A.<lang>_scope_graph',
-      test = 'A.lua_scope_graph has a counterpart for this language',
+      -- (javascript: `read(src, 'javascript')` returns a term and `cst_print` reproduces the source byte for byte —
+      -- checked by CART-1002's experiment and used by boundat's javascript scope tier, CART-2371)
+      filled = { lua = true, javascript = true } },
+    { name = 'scope mapping',   where = 'the algebra, A.lua_scope_graph or a template table A.SCOPE_TEMPLATES.<lang>',
+      test = 'A.lua_scope_graph has a counterpart for this language (javascript: the templates + the `hoisted` region, CART-2371)',
       -- (without it boundat still answers a fresh-name question through its FLOW tier — bound-in-this-function from the
       -- flow layer, coarse, no shadowing — and a write gate that demands the scope tier refuses, CART-1002)
       unlocks = "boundat's scope tier, rename, the alias relation, shadow analysis",
-      filled = { lua = true } },
+      filled = { lua = true, javascript = true } },
 }
 
 --- THE FIELD-LEVEL WORK LIST. `matrix_report` is GROUP-granular -- javascript shows a

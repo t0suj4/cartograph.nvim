@@ -2,6 +2,22 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-02 — JavaScript gets boundat's scope tier, hoisting included (CART-2371)
+
+- The algebra's scope graph had one language mapping, Lua. JavaScript now has a template table
+  (`A.SCOPE_TEMPLATES.javascript`): `const` / `let` as the sequential let, parameters, 18 scope node kinds, and a fifth
+  REGION in the builder, `hoisted`, with a target — a `var` declares into its nearest function scope, a function
+  declaration into its nearest block. Lua's four regions could only declare into the current scope or a fresh child;
+  hoisting declares into an ancestor.
+- The CART-1002 experiment's fixture (9 declarations, 11 references): 9 resolved on the four regions — `helper`, called
+  before its function declaration, and `var w`, used after its block, missed — and 11 of 11 now. A `let` read before
+  its declaration, a `var` outside its function and a block's function declaration outside its block stay unresolved.
+- `boundat.of(src, file, 'javascript')` builds the scope tier for a JavaScript file and `boundat.for_fn` hands it over
+  when given the source; contract.lua's reader-grammar and scope-mapping prerequisites now read PRESENT for
+  javascript. Mapped: one declarator per statement, identifier parameters, plain `function name() {}`; not catch
+  parameters, `for … of` variables, class names, imports. No caller switched tier: cloneextract's mint stays on the
+  flow tier for JavaScript.
+
 ## 2026-12-02 — a cross-file refusal names every file-local, sorted (CART-2370)
 
 - extract-helper's cross-file refusal ("reads file-local `X` — cannot move it to another module", and the family's

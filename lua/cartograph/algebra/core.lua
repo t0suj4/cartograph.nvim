@@ -3772,6 +3772,60 @@ M.SCOPE_TEMPLATES = { lua = {
     },
     library = M.SCOPE_RULES.lua.library,
 } }
+-- ── JavaScript (CART-2371, the CART-1002 experiment made real) ────────────────────────────────
+-- The second language mapped. The September experiment built this table on Lua's four regions and got 9 of 11
+-- references; both misses were HOISTING, the two forms of it — a `var` escaping the block it is written in, and a
+-- function declaration visible before its own statement. Every region of the four declares into the current scope or
+-- a fresh child; NONE declares into an ANCESTOR, which is what hoisting is. So a fifth region, `hoisted`, with a
+-- TARGET: `function` (a var: the nearest enclosing function scope, or the chunk) or `block` (a function declaration:
+-- the nearest enclosing block — any scope that is not a sequential let's). Resolution is a query on the finished
+-- graph, so a name declared into an ancestor is seen by references made BEFORE it in the walk — the hoist itself.
+-- ⚠ WHAT THIS TABLE MAPS, AND NOT: one declarator per `var` / `let` / `const` statement (a second declarator in the
+-- same statement is not declared), identifier parameters (a default, a rest or a destructured one is not),
+-- `function name(…) {…}` with ordinary spacing (not `async function`, not a generator). No catch parameter, no
+-- `for … of` variable, no class name, no imports. The library is empty: a global reads `unresolved`, never a binding.
+local JS_FN = { 'function_expression', 'function', 'arrow_function', 'method_definition', 'generator_function',
+    'generator_function_declaration' }
+local js_function_scopes = { ['function'] = true }
+for _, k in ipairs(JS_FN) do js_function_scopes[k] = true end
+local function js_decl(kind_node, kw, region, extra)
+    local d = { region = region, kind = 'lexical', names = 'name', values = 'values' }
+    for k, v in pairs(extra or {}) do d[k] = v end
+    local declarator = M.node('variable_declarator', M.node('identifier', M.hole 'name'), M.hole('values', true))
+    return d, kind_node, kw, declarator
+end
+local function js_decls(kind_node, kw, region, extra)
+    local d1, k1, kw1, dec1 = js_decl(kind_node, kw, region, extra)
+    local d2 = {}
+    for k, v in pairs(d1) do d2[k] = v end
+    d1.rule = kind_node .. ':' .. (kw and tostring(kw.v) or '?') .. ';'
+    d1.template = tpl(M.node(k1, kw1, M.hole('ws', true), dec1, M.lit ';'))
+    d2.rule = kind_node .. ':' .. (kw and tostring(kw.v) or '?')
+    d2.template = tpl(M.node(k1, kw1, M.hole('ws', true), M.node('variable_declarator', M.node('identifier', M.hole 'name'),
+        M.hole('values', true))))
+    return d1, d2
+end
+local jl1, jl2 = js_decls('lexical_declaration', M.hole 'kw', 'rest')
+local jv1, jv2 = js_decls('variable_declaration', M.lit 'var', 'hoisted', { target = 'function' })
+M.SCOPE_TEMPLATES.javascript = {
+    scopes = { program = true, statement_block = true, function_declaration = true, function_expression = true,
+        ['function'] = true, arrow_function = true, method_definition = true, generator_function = true,
+        generator_function_declaration = true, class_declaration = true, class_body = true, for_statement = true,
+        for_in_statement = true, while_statement = true, do_statement = true, switch_statement = true,
+        catch_clause = true, finally_clause = true },
+    function_scopes = js_function_scopes,
+    declarations = {
+        jl1, jl2, -- const / let: the sequential let (`rest`)
+        jv1, jv2, -- var: HOISTED to the function (`hoisted`, target function)
+        { rule = 'function_declaration', region = 'hoisted', target = 'block', kind = 'function', names = 'name',
+          template = tpl(M.node('function_declaration', M.lit 'function', M.lit ' ', M.node('identifier', M.hole 'name'),
+              M.hole('rest', true))) },
+        { rule = 'parameters', region = 'construct', kind = 'parameter', names = 'ps',
+          template = tpl(M.node('formal_parameters', M.lit '(', M.hole('ps', true), M.lit ')')) },
+    },
+    non_references = { { parent = 'member_expression', from_kid = 2 } },
+    library = {},
+}
 --- where a hole sits in a declaration template, the same place in the matched node: the node
 --- there and its TRUE path (the algebra's own sites, so both mappings site a name identically)
 local function hole_node(d, h, x, path)
@@ -3875,6 +3929,34 @@ function M.scope_graph_from_templates(t, RULES, G, opts)
                 local S2 = M.sg_scope(G, S, d.rule)
                 for _, nm in ipairs(d.implicit or {}) do M.sg_decl(G, S2, nm, { file = file, kind = d.kind }) end
                 kids(x, S2, path)
+                return S
+            end
+            if d.region == 'hoisted' then
+                -- ★ HOISTING (CART-2371): the names go UP — to the nearest FUNCTION scope (a `var`) or the nearest
+                -- BLOCK (a function declaration) — and the walk goes on in the scope it was in. References made earlier
+                -- in the walk see them, because resolution is a query on the finished graph.
+                local fns = RULES.function_scopes or {}
+                local T, cur = nil, S
+                while cur and not T do
+                    local lab = tostring(G.scopes[cur].label)
+                    local is_fn = fns[lab] or lab:sub(1, 6) == 'chunk:'
+                    if is_fn or (d.target == 'block' and RULES.scopes[lab]) then T = cur end
+                    cur = G.scopes[cur].parent
+                end
+                T = T or S
+                if d.target == 'block' then
+                    -- a function declaration: its name hoisted, its parameters and body in a fresh function scope
+                    local F = M.sg_scope(G, S, 'function')
+                    for _, nm in ipairs(declared_names(d, d.names, x, path)) do
+                        M.sg_decl(G, T, nm.name, { site = nm.site, file = file, kind = d.kind, fn_scope = F })
+                    end
+                    for i, c in ipairs(x.kids) do if type(c) == 'table' and c.k ~= 'lit' and c.k ~= 'identifier' then walk(c, F, child(path, i)) end end
+                else
+                    values_in(S)
+                    for _, nm in ipairs(declared_names(d, d.names, x, path)) do
+                        M.sg_decl(G, T, nm.name, { site = nm.site, file = file, kind = d.kind })
+                    end
+                end
                 return S
             end
             if d.region == 'rest' then

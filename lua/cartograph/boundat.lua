@@ -41,8 +41,8 @@ local M = {}
 -- ── ★★★ TWO TIERS, ONE SEAM (CART-1002) ─────────────────────────────────────────
 -- USER: "We need to come up with how to resolve the lua limitation, ask cartograph." The answer was not a
 -- second scope mapping but a second EVIDENCE SOURCE behind the same seam, and every handle says which:
---   tier `scope`  (`M.of`, lua)   the algebra's scope graph + term-path containment. Exact: shadowing, classes,
---                                 the sequential let.
+--   tier `scope`  (`M.of`, lua and javascript)   the algebra's scope graph + term-path containment. Exact:
+--                                 shadowing, classes, the sequential let; javascript's hoisting (CART-2371).
 --   tier `flow`   (`M.flow_of`)   the flow layer's bindings for any language with a spec — the function's
 --                                 parameters, its rows' `def`s, the spec's loop `binders`, unioned over every
 --                                 function node nested inside it (a JS arrow mints its own node, a Lua closure is
@@ -58,6 +58,9 @@ local M = {}
 -- scope-only query refuses one BY NAME.
 -- (This is not `tier.lua`'s ladder — that ranks the TRUST of a resolved edge — nor a verb's `tier_basis`. It is
 -- which evidence source answered a binding question, the same "the answer carries what spoke" rule.)
+
+--- the languages the SCOPE tier answers: those with a scope mapping in the algebra
+M.SCOPE_LANGS = { lua = true, javascript = true }
 
 local function scope_only(h, what)
     if h and h.tier == 'flow' then
@@ -113,8 +116,8 @@ function M.for_fn(store, fnid, opts)
     local nd = store and store.node and store.node(fnid)
     local lang = nd and nd.file and require('cartograph.providers.treesitter').lang_of(nd.file) or nil
     local swhy
-    if opts.src and (lang == nil or lang == 'lua') then
-        local h, why = M.of(opts.src, nd and nd.file)
+    if opts.src and (lang == nil or M.SCOPE_LANGS[lang]) then
+        local h, why = M.of(opts.src, nd and nd.file, lang)
         if h then return h end
         swhy = why
     end
@@ -128,16 +131,22 @@ end
 --- @return table|nil handle { G, chunk, lines = sorted {offset-line, scope} }, string|nil why
 --- @param src string  the file's text
 --- @param file string|nil  for the graph's own records
-function M.of(src, file)
+--- @param lang string|nil  'lua' (default) or 'javascript' — a language with a scope mapping in the algebra (CART-2371:
+---   javascript's is the template table `A.SCOPE_TEMPLATES.javascript`, with the `hoisted` region)
+function M.of(src, file, lang)
     if type(src) ~= 'string' then return nil, 'not source text' end
+    lang = lang or 'lua'
+    if not M.SCOPE_LANGS[lang] then return nil, ('no scope mapping for %s'):format(tostring(lang)) end
     local alg = require 'cartograph.algebra'
     local A, why = alg.load()
     if not A then return nil, ('the algebra is unavailable: %s'):format(tostring(why)) end
     local R = require 'cartograph.algebraread'
-    local t, rwhy = R.read(src)
+    local t, rwhy = R.read(src, lang)
     if not t then return nil, ('cannot read the source: %s'):format(tostring(rwhy)) end
     local G = A.scope_graph()
-    local okg, gwhy = pcall(A.lua_scope_graph, t, G, { file = file or '?' })
+    local okg, gwhy
+    if lang == 'lua' then okg, gwhy = pcall(A.lua_scope_graph, t, G, { file = file or '?' })
+    else okg, gwhy = pcall(A.scope_graph_from_templates, t, A.SCOPE_TEMPLATES[lang], G, { file = file or '?' }) end
     if not okg then return nil, ('scope graph: %s'):format(tostring(gwhy)) end
     pcall(A.sg_link, G)
 
