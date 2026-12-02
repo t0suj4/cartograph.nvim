@@ -2,6 +2,19 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-02 — boundat answers every language, and says which tier did (CART-1002)
+
+- `boundat` — "what is bound here" — was Lua-only (the algebra's scope graph). It now has a second evidence source,
+  the FLOW tier: a function's parameters, its rows' defs and its spec's loop binders, unioned over every function node
+  nested inside it, for any language with a flow spec. Every handle carries `tier = 'scope' | 'flow'`; a flow answer
+  is `bound` or `not seen`, never `unbound` (measured blind spots: JS destructured parameters, `catch (e)`,
+  declaration names, Python's `with … as`). `boundat.for_fn(store, fn_id, opts)` picks the tier and REFUSES when the
+  caller demands `scope` (the default) and only `flow` answers; every scope-only query refuses a flow handle by name.
+- cloneextract's name mint takes the flow tier outside Lua, ADDED to the donor's parameter list: a JavaScript donor's
+  body local `hp1` no longer becomes the helper's hole parameter too. On jquery and mootools no JavaScript clone pair
+  plans at all (18 refused by other gates, before and after), so the measured payoff there is zero; ghost's
+  measurement exceeded the 3 GB cap and was not run.
+
 ## 2026-11-28 — a class head split by a conditional group (CART-2365)
 
 - v8 trusted-pointer.h writes `class TrustedPointerMember` / `#ifndef V8_ENABLE_SANDBOX` / `: public TaggedMember<T>` /

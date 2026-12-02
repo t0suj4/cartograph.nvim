@@ -38,6 +38,88 @@
 
 local M = {}
 
+-- ── ★★★ TWO TIERS, ONE SEAM (CART-1002) ─────────────────────────────────────────
+-- USER: "We need to come up with how to resolve the lua limitation, ask cartograph." The answer was not a
+-- second scope mapping but a second EVIDENCE SOURCE behind the same seam, and every handle says which:
+--   tier `scope`  (`M.of`, lua)   the algebra's scope graph + term-path containment. Exact: shadowing, classes,
+--                                 the sequential let.
+--   tier `flow`   (`M.flow_of`)   the flow layer's bindings for any language with a spec — the function's
+--                                 parameters, its rows' `def`s, the spec's loop `binders`, unioned over every
+--                                 function node nested inside it (a JS arrow mints its own node, a Lua closure is
+--                                 inside the path). Coarse: no shadowing, no position, no class.
+-- ⚠ THE FLOW TIER SAYS `bound` OR `not seen`, NEVER `unbound`. Measured 2026-12-02 on one function per language:
+-- flow misses Lua's and Python's `for` variables, Python's `with … as`, JS destructured parameters, `catch (e)`,
+-- and function / class declaration names. So it is ADDED evidence — a caller unions it with what it already has
+-- (cloneextract keeps the exact parameter list) and may only ever freshen MORE than before.
+-- ⚠ AND A CALLER DEMANDS A TIER. `M.for_fn` refuses a `scope`-only caller when only `flow` answers, rather than
+-- degrading silently: a WRITE gate (hoistclosure's capture check) needs shadowing and must not get a coarse yes;
+-- a name MINT is safe on a coarse answer because a wrong `bound` only picks the next name. `M.of` stays the
+-- scope tier alone, so invert / rebind / tblshape — write paths — can never be handed a flow handle; every
+-- scope-only query refuses one BY NAME.
+-- (This is not `tier.lua`'s ladder — that ranks the TRUST of a resolved edge — nor a verb's `tier_basis`. It is
+-- which evidence source answered a binding question, the same "the answer carries what spoke" rule.)
+
+local function scope_only(h, what)
+    if h and h.tier == 'flow' then
+        return ('`%s` needs the scope tier; this is a flow-tier handle (%s)'):format(what, tostring(h.lang))
+    end
+end
+
+--- ★ THE FLOW TIER for one function: the names it binds, as the flow layer sees them.
+--- @return table|nil handle { tier = 'flow', names = { [name] = true }, fn, lang }, string|nil why
+function M.flow_of(store, fnid)
+    local expr = require 'cartograph.expr'
+    local nd = store and store.node and store.node(fnid)
+    if not (nd and nd.file and nd.range) then return nil, 'no such function node' end
+    local at = require 'cartograph.at'
+    local sl, el = at.sl(nd.range), at.el(nd.range)
+    local names, lang, seen = {}, nil, 0
+    local function take(id)
+        local eo = expr.of(store, id)
+        if not eo then return end
+        seen = seen + 1
+        lang = lang or eo.lang
+        for _, p in ipairs(eo.fl.params or {}) do names[p] = true end
+        for _, st in ipairs(eo.fl.stmts or {}) do
+            for _, d in ipairs(st.def or {}) do names[d] = true end
+        end
+        for k in pairs(eo.bound or {}) do names[k] = true end
+    end
+    take(nd.id)
+    if seen == 0 then return nil, ('no flow record for `%s`'):format(tostring(nd.name)) end
+    -- (every function node nested inside: its bindings are bindings INSIDE this function, and a name minted here
+    -- must not collide with them — a JS arrow's locals are in its own record, not this one)
+    for _, n in ipairs(store.data.nodes or {}) do
+        if n.id ~= nd.id and n.file == nd.file and n.range and (n.kind == 'function' or n.kind == 'method')
+            and at.sl(n.range) >= sl and at.el(n.range) <= el then
+            take(n.id)
+        end
+    end
+    return { tier = 'flow', names = names, fn = nd.id, lang = lang }
+end
+
+--- ★ THE TIERED CONSTRUCTOR: the best handle for function `fnid`, honouring the caller's demand.
+--- `opts.accept`: the coarsest tier the caller accepts — `'scope'` (default: a write gate) or `'flow'`.
+--- `opts.src`: the file's text, for the scope tier (lua only).
+--- @return table|nil handle, string|nil why
+function M.for_fn(store, fnid, opts)
+    opts = opts or {}
+    local accept = opts.accept or 'scope'
+    local nd = store and store.node and store.node(fnid)
+    local lang = nd and nd.file and require('cartograph.providers.treesitter').lang_of(nd.file) or nil
+    local swhy
+    if opts.src and (lang == nil or lang == 'lua') then
+        local h, why = M.of(opts.src, nd and nd.file)
+        if h then return h end
+        swhy = why
+    end
+    if accept ~= 'flow' then
+        return nil, ('only the flow tier could answer here and the caller demands scope%s'):format(
+            swhy and (': ' .. swhy) or '')
+    end
+    return M.flow_of(store, fnid)
+end
+
 --- @return table|nil handle { G, chunk, lines = sorted {offset-line, scope} }, string|nil why
 --- @param src string  the file's text
 --- @param file string|nil  for the graph's own records
@@ -148,7 +230,7 @@ function M.of(src, file)
     for id, d in pairs(G.decls or {}) do
         if d.site and (d.file == nil or d.file == (file or '?')) then decl_off[id] = pos_at[table.concat(d.site, ',')] end
     end
-    return { G = G, A = A, chunk = chunk or G.root, points = pts, nrefs = #pts,
+    return { tier = 'scope', G = G, A = A, chunk = chunk or G.root, points = pts, nrefs = #pts,
         ref_off = ref_off, decl_off = decl_off,
         decls = decls, ndecls = #decls }
 end
@@ -175,6 +257,7 @@ end
 --- @return table|nil path, string|nil why
 function M.fn_path(h, line0)
     if not h then return nil, 'no scope graph for this file' end
+    local so = scope_only(h, 'fn_path'); if so then return nil, so end
     local best
     for _, d in ipairs(h.decls) do
         if d.fn_scope and d.line <= line0 and (best == nil or d.line > best.line) then best = d end
@@ -222,6 +305,7 @@ end
 --- @return table uses  { { off, line, site } } ascending by offset
 function M.uses(h, path, name)
     local out = {}
+    local so = scope_only(h, 'uses'); if so then return out, so end
     if not (h and h.points) then return out end
     local short = tostring(name):match('[%w_]+$') or name
     for _, p in ipairs(h.points) do
@@ -243,6 +327,12 @@ end
 
 --- @return boolean bound, string how
 function M.binds_in(h, line0, name)
+    -- (the flow tier: bound anywhere in the function — no position, no shadowing; `not seen` is no `unbound`)
+    if h and h.tier == 'flow' then
+        local short = tostring(name):match('[%w_]+$') or name
+        if h.names[short] then return true, 'flow' end
+        return false, 'not seen'
+    end
     local path, why = M.fn_path(h, line0)
     if not path then return false, why or 'no function' end
     local short = tostring(name):match('[%w_]+$') or name
@@ -255,8 +345,10 @@ end
 --- A name free everywhere inside the function containing `line0`.
 function M.fresh_by_path(h, line0, base, taken)
     if not h then return nil, 'no scope graph for this file' end
-    local path, why = M.fn_path(h, line0)
-    if not path then return nil, why end
+    if h.tier ~= 'flow' then
+        local path, why = M.fn_path(h, line0)
+        if not path then return nil, why end
+    end
     taken = taken or {}
     for i = 1, 64 do
         local cand = (i == 1) and base or (base .. i)
@@ -282,6 +374,7 @@ end
 --- @return any|nil scope, string|nil why
 function M.fn_scope(h, name)
     if not h then return nil, 'no scope graph for this file' end
+    local so = scope_only(h, 'fn_scope'); if so then return nil, so end
     local short = tostring(name):match('[%w_]+$') or name
     for _, d in pairs(h.G.decls or {}) do
         if d.fn_scope and d.name == short then return d.fn_scope end
@@ -304,6 +397,7 @@ end
 --- A name free inside the function `fn`: `base`, `base2`, … (see `M.fresh`).
 function M.fresh_in(h, fn, base, taken)
     if not h then return nil, 'no scope graph for this file' end
+    local so = scope_only(h, 'fresh_in'); if so then return nil, so end
     local S, why = M.fn_scope(h, fn)
     if not S then return nil, why end
     taken = taken or {}
@@ -323,6 +417,7 @@ end
 --- The scope in effect at a 0-based line.
 --- @return any scope id
 function M.scope_at(h, line0)
+    if scope_only(h, 'scope_at') then return nil end
     if not (h and h.points) then return nil end
     local best = h.chunk
     for _, p in ipairs(h.points) do
@@ -343,6 +438,7 @@ end
 --- @return boolean bound, string class
 function M.is_bound(h, line0, name, line1)
     if not h then return false, 'no graph' end
+    local so = scope_only(h, 'is_bound'); if so then return false, so end
     if line1 and line1 > line0 then
         local worst = 'unresolved'
         for l = line0, line1 do
@@ -374,6 +470,7 @@ end
 --- @return string|nil name, string|nil why
 function M.fresh(h, line0, base, taken, line1)
     if not h then return nil, 'no scope graph for this file' end
+    local so = scope_only(h, 'fresh'); if so then return nil, so end
     taken = taken or {}
     for i = 1, 64 do
         local cand = (i == 1) and base or (base .. i)

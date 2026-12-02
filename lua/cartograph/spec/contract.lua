@@ -542,7 +542,9 @@ M.PREREQS = {
       filled = { lua = true } },
     { name = 'scope mapping',   where = 'the algebra, A.<lang>_scope_graph',
       test = 'A.lua_scope_graph has a counterpart for this language',
-      unlocks = 'boundat, rename, the alias relation, shadow analysis',
+      -- (without it boundat still answers a fresh-name question through its FLOW tier — bound-in-this-function from the
+      -- flow layer, coarse, no shadowing — and a write gate that demands the scope tier refuses, CART-1002)
+      unlocks = "boundat's scope tier, rename, the alias relation, shadow analysis",
       filled = { lua = true } },
 }
 

@@ -671,6 +671,12 @@ function M.plan(store, pair, opts)
     -- diagnosis is a guard nobody can later evaluate — third time today that asking
     -- "what input reaches this line?" changed the answer.
     local bh = (lang == 'lua') and ba.of(table.concat(lines_a, '\n'), a.file) or nil
+    -- ★ AND EVERY OTHER LANGUAGE GETS THE FLOW TIER (CART-1002): the names the flow layer sees bound in the donor and
+    -- in every function inside it. A MINT accepts it — a coarse `bound` only moves to the next name — and it is ADDED
+    -- to the exact parameter list below, never instead of it, so this can freshen more than before and never less.
+    -- Before it, a JavaScript donor's body locals were invisible here: `const hp1 = …` in the body and the helper's
+    -- parameter `hp1` shadowed it.
+    if not bh then bh = ba.for_fn(store, a.id, { accept = 'flow' }) end
     local minted = {}
     local function mint(base)
         -- ★★★ THE PARAMETER LIST IS EXACT AND STAYS IN THE CHECK. `boundat` is ADDED

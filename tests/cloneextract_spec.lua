@@ -1177,3 +1177,26 @@ test('extract-helper: an IMPURE hole is reported for review, naming the hole', f
     ok((b.why or ''):find('not movable', 1, true), 'the reason says so: ' .. tostring(b.why))
     vim.fn.delete(root, 'rf')
 end)
+
+-- (CART-1002: outside Lua the mint saw only the donor's PARAMETERS. A body local `hp1` in a JavaScript donor collided
+-- with the helper's first hole parameter `hp1` — `function h(x, hp1) { … const hp1 = wrap(w); … }` is a redeclaration.
+-- The flow tier of boundat sees the body's bindings and the mint moves on)
+test('extract-helper: a JavaScript donor\'s body local is no free name for a hole parameter (CART-1002)', function ()
+    if not ready('javascript') then skip 'no javascript parser' end
+    local A = 'function fmtA(x) {\n  const y = prep(x);\n  const z = norm(y);\n'
+        .. '  const w = encode(z, \'json\');\n  const hp1 = wrap(w);\n  return hp1;\n}\n'
+    local root = proj { ['m.js'] = A .. '\n' .. JS_B }
+    local plan, why = cx.plan(store, xpair('fmtA'))
+    ok(plan, 'the pair plans: ' .. tostring(why))
+    if plan then
+        local _, after = cx.preview(store, plan)
+        local text = after[plan.a.file]
+        -- (the seam's names are `base`, `base2`, … with `base` already `hp1`: the next free one is `hp12`)
+        local hp = text:match('function ' .. plan.helper:gsub('%p', '%%%0') .. '%(x, ([%w_]+)%) {')
+        ok(hp and hp ~= 'hp1', 'the hole parameter skips the body local: ' .. text)
+        ok(not text:find('const ' .. tostring(hp) .. ' =', 1, true), 'and is bound nowhere in the body')
+        local pr = vim.treesitter.get_string_parser(text, 'javascript'):parse()[1]:root()
+        ok(not pr:has_error(), 'the synthesized JS parses clean')
+    end
+    vim.fn.delete(root, 'rf')
+end)

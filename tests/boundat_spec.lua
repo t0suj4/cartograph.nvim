@@ -165,3 +165,83 @@ test('fresh_by_path steps past a body local, not just a parameter', function ()
     eq('hp12', B.fresh_by_path(h, 3, 'hp1'))
     eq('hp1',  B.fresh_by_path(h, 9, 'hp1'))
 end)
+
+-- ── CART-1002: THE FLOW TIER — one seam, two evidence sources, every answer says which ─────────────────────────
+local function extract_dir(files)
+    local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
+    for name, src in pairs(files) do
+        local fd = assert(io.open(root .. '/' .. name, 'w')); fd:write(src); fd:close()
+    end
+    store.ingest(ts.extract(root))
+    return root -- (kept until the test ends: expr re-reads the source from disk)
+end
+local function fid(name)
+    for _, n in ipairs(store.data.nodes) do
+        if n.name == name and (n.kind == 'function' or n.kind == 'method') then return n.id end
+    end
+end
+local JS = table.concat({
+    'function f(p) {',
+    '  const q = p + 1;',
+    '  for (const it of items) { use(it); }',
+    '  const arrow = (ap) => { const al = ap; return al; };',
+    '  return q;',
+    '}',
+    '' }, '\n')
+
+test('boundat: the flow tier sees a function\'s bindings in any language, nested functions included (CART-1002)', function ()
+    if not parser_available('javascript') then skip 'no javascript parser' end
+    local root = extract_dir({ ['f.js'] = JS })
+    local h, why = B.flow_of(store, fid('f'))
+    ok(h, tostring(why))
+    eq('flow', h.tier)
+    for _, n in ipairs({ 'p', 'q', 'it', 'arrow', 'ap', 'al' }) do
+        ok(h.names[n], n .. ' is seen bound: ' .. vim.inspect(vim.tbl_keys(h.names)))
+    end
+    local b, how = B.binds_in(h, 0, 'al')
+    ok(b and how == 'flow', 'a nested arrow\'s local is bound inside f')
+    b, how = B.binds_in(h, 0, 'zzz')
+    ok(not b and how == 'not seen', 'absence is NOT SEEN, never `unbound`')
+    eq('q2', B.fresh_by_path(h, 0, 'q'), 'a mint moves past a seen binding')
+    vim.fn.delete(root, 'rf')
+    -- (a loop variable the flow rows record as a USE, never a def — lua's `for` — comes from the spec's binders)
+    if ready() then
+        root = extract_dir({ ['g.lua'] = 'local function g(t)\n  for k, v in pairs(t) do print(k, v) end\n  for i = 1, 3 do end\nend\n' })
+        local lh = B.flow_of(store, fid('g'))
+        ok(lh and lh.names.k and lh.names.v and lh.names.i, 'lua loop variables: ' .. vim.inspect(lh and vim.tbl_keys(lh.names)))
+        vim.fn.delete(root, 'rf')
+    end
+end)
+
+test('boundat: a caller demands a tier, and a scope-only query refuses a flow handle by name (CART-1002)', function ()
+    if not parser_available('javascript') then skip 'no javascript parser' end
+    local root = extract_dir({ ['f.js'] = JS })
+    local h, why = B.for_fn(store, fid('f'))
+    eq(nil, h, 'the default demand is the scope tier, and javascript has none')
+    ok(why and why:find('demands scope', 1, true), tostring(why))
+    h = B.for_fn(store, fid('f'), { accept = 'flow' })
+    eq('flow', h and h.tier, 'a caller that accepts flow gets it')
+    for _, q in ipairs({
+        { 'fn_path', function () return B.fn_path(h, 0) end },
+        { 'fn_scope', function () return B.fn_scope(h, 'f') end },
+        { 'fresh_in', function () return B.fresh_in(h, 'f', 'x') end },
+        { 'fresh', function () return B.fresh(h, 0, 'x') end },
+        { 'is_bound', function () return B.is_bound(h, 0, 'q') end },
+    }) do
+        local r, w = q[2]()
+        ok(not r and tostring(w):find('`' .. q[1] .. '` needs the scope tier', 1, true), q[1] .. ': ' .. tostring(w))
+    end
+    local _, uw = B.uses(h, nil, 'q')
+    ok(uw and uw:find('`uses` needs the scope tier', 1, true), 'uses refuses too')
+    eq(nil, B.scope_at(h, 0), 'scope_at answers nothing on a flow handle')
+    vim.fn.delete(root, 'rf')
+end)
+
+test('boundat: for_fn hands a lua function the scope tier when it has the source (CART-1002)', function ()
+    if not ready() then skip 'no lua parser' end
+    local root = extract_dir({ ['m.lua'] = SRC })
+    local h = B.for_fn(store, fid('contains'), { src = SRC })
+    eq('scope', h and h.tier, 'lua with its source: the scope graph')
+    ok(B.binds_in(h, 3, 'hp1'), 'and it answers by path containment')
+    vim.fn.delete(root, 'rf')
+end)
