@@ -2,6 +2,18 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-02 — a C aggregate with a macro in its head is minted (CART-0443)
+
+- `struct __ec_align4 name { … };` and `struct DECLSPEC_ALIGN(8) name { … };` — a macro between `struct` / `union` /
+  `enum` and the name — parse in the C grammar as a function definition whose body is the fields, so the aggregate was
+  never minted. c.lua's `src_repair` now blanks the macro (and a function-like macro's argument list),
+  length-preserving, and the aggregate is minted like a plain one (a `var` node). The gate is structural: a function
+  definition whose declarator is a bare identifier, or a parenthesized declarator followed by a name and `{`; no valid
+  C has either, and a decorated return type (`struct M(8) *f(void) {`) is left alone.
+- Measured first, with extraction's `.h` rule: linux/include 43 sites in 6 files, wine 6; openfirmware, guile/libguile,
+  gforth, dav1d, kitty, neovim/src, swipl-devel/src and otp erts 0. After: 0 in all. The typedef form
+  (`typedef struct M S { … } T;`) had no C site and is not repaired. Cache v431.
+
 ## 2026-12-02 — analysis re-parses read the tree extraction repaired (CART-0441)
 
 - Extraction runs the effective spec's `src_repair` (the base spec composed over the graph's packs) before it builds a

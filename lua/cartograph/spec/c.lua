@@ -6,12 +6,72 @@
 
 local tsutil = require 'cartograph.spec.tsutil'
 
+-- ★ THE AGGREGATE-HEAD MACRO, C's HALF OF CART-0439 (CART-0443). `struct __ec_align4 ec_param_ec_codec { … };` — a
+-- macro between the keyword and the name — reads as a FUNCTION DEFINITION: the specifier is `struct __ec_align4` with no
+-- body, the declarator is the identifier `ec_param_ec_codec`, and the struct's fields are the function's statements.
+-- Its function-like form, `struct DECLSPEC_ALIGN(8) block { … }`, gives a parenthesized declarator — holding an ERROR,
+-- or none at all for an identifier argument (`DECLSPEC_ALIGN(BLOCK_ALIGN)`, 2 of wine's 6) — and so does a decorated
+-- return type, `struct M(8) *f(void) {`, which the text after the parens tells apart.
+-- Neither is valid C: a function definition's declarator is a function declarator, so the gate fabricates nothing,
+-- and a legitimate `struct S *f(void) {` (pointer / function declarator) is untouched. The macro (and its argument
+-- list) is blanked, length-preserving, newlines kept.
+-- MEASURED before porting, with extraction's `.h` rule (CART-0443, 2026-12-02): linux/include 43 sites in 6 files
+-- (cros_ec_commands.h's `__ec_align*`), wine 6 (DECLSPEC_ALIGN(…) in .c); openfirmware, guile/libguile, gforth, dav1d,
+-- kitty, neovim/src, swipl-devel/src and otp erts 0. The typedef form (`typedef struct M S {…} T;`) had no C site.
+-- The shape-A wreck has NO error node, so the walk cannot be gated on one: it visits the top-level containers, and
+-- descends anywhere else only where the parse already failed.
+local AGG = { struct_specifier = true, union_specifier = true, enum_specifier = true }
+local TOP = { translation_unit = true, preproc_if = true, preproc_ifdef = true, preproc_else = true,
+    preproc_elif = true, preproc_elifdef = true, linkage_specification = true, declaration_list = true }
+local function aggregate_macro_repair(root, src)
+    -- (a plain-text superset first: the keyword, a word, then a word or a `(`)
+    if not (src:find('%f[%w_]struct%s+[%a_][%w_]*%s*[%a_(]') or src:find('%f[%w_]union%s+[%a_][%w_]*%s*[%a_(]')
+            or src:find('%f[%w_]enum%s+[%a_][%w_]*%s*[%a_(]')) then
+        return nil
+    end
+    local hits
+    local stack = { root }
+    while #stack > 0 do
+        local n = table.remove(stack)
+        if n:type() == 'function_definition' then
+            local ty, d = n:field('type')[1], n:field('declarator')[1]
+            local nm = ty and AGG[ty:type()] and ty:field('name')[1]
+            if nm and d then
+                local _, _, sb = nm:start()
+                local _, _, eb = nm:end_()
+                if d:type() == 'identifier' then
+                    hits = hits or {}
+                    hits[#hits + 1] = { sb, eb }
+                elseif d:type() == 'parenthesized_declarator' then
+                    -- (`M(args) name {`: the macro's argument list goes too, and a name and the brace must follow it —
+                    -- the check that keeps a decorated RETURN type, `struct M(8) *f(void) {`, from losing its tag)
+                    local _, pe = src:find('^%s*%b()', eb + 1)
+                    if pe and src:find('^%s*[%a_][%w_]*%s*{', pe + 1) then
+                        hits = hits or {}
+                        hits[#hits + 1] = { sb, pe }
+                    end
+                end
+            end
+        end
+        if TOP[n:type()] or n:has_error() then
+            for _, c in tsutil.inamed, n, -1 do stack[#stack + 1] = c end
+        end
+    end
+    if not hits then return nil end
+    table.sort(hits, function (a, b) return a[1] > b[1] end) -- (back to front: earlier offsets stay valid)
+    for _, h in ipairs(hits) do
+        src = src:sub(1, h[1]) .. src:sub(h[1] + 1, h[2]):gsub('[^\n]', ' ') .. src:sub(h[2] + 1)
+    end
+    return src
+end
+
 return {
     -- (the C++ spec's generic text repairs, CART-2226: a brace two #if groups share, alternatives each an incomplete
     -- piece of one statement, a decoration macro in a declaration's head — every one length-preserving and gated on
-    -- the parse already having an error; cpp's class-macro repair is C++ only)
+    -- the parse already having an error — and, first, the aggregate-head macro above, CART-0443)
     src_repair = function (root, src)
-        return tsutil.preproc_brace_repair(root, src) or tsutil.preproc_init_repair(root, src)
+        return aggregate_macro_repair(root, src)
+            or tsutil.preproc_brace_repair(root, src) or tsutil.preproc_init_repair(root, src)
             or tsutil.decl_macro_repair(root, src, 'c') or tsutil.trailing_decor_repair(root, src)
     end,
     var_extern = tsutil.c_var_extern, -- an `extern` declaration's var is the definition's own name (CART-2224)
