@@ -84,6 +84,16 @@ return {
     decl_type = tsutil.c_binder_type, -- a binder's declared type as written (CART-0696)
     decl_class = tsutil.c_binder_class, -- a module var's class + pointer depth (CART-2119)
     macro_text = { preproc_arg = true }, -- (a macro body's identifiers read their vars, CART-1578)
+    -- ★ A FUNCTION TYPE'S PARAMETER LIST READS NOTHING (CART-2376): a local prototype `int g(int y);` and a function
+    -- pointer `int (*f)(int x) = h;` name parameters of a TYPE — `y` / `x` are no variables of the enclosing function, and
+    -- they read as uses of it (kitty test_xor64: `void (*func)(const uint8_t key[64], …) = xor_data64;` used key, data,
+    -- data_sz). Both df builders and the mention walk's var link ask this table (CART-0403); the mentions themselves stay
+    -- (a parameter's TYPE name is still a reference). A function DEFINITION's own parameters are its params, read
+    -- elsewhere (params_field) — a body never holds its function's declarator.
+    -- The NAME only (a parameter's `declarator` field), not the whole list: a C++ default argument `int n = kMax` and a
+    -- parameter's array bound read real variables, and stay reads.
+    nonread_fields = { parameter_declaration = 'declarator', optional_parameter_declaration = 'declarator',
+        variadic_parameter_declaration = 'declarator' },
     -- the PREFILTER: every immediate parent type a write mention can have here.
     -- Without it the classifier is never invoked (v147 shipped that mistake).
     write_gate = { assignment_expression = true, update_expression = true,

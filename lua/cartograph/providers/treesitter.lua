@@ -8357,7 +8357,8 @@ local function collect_mentions(buf, tsroot, src, spec, dfreg, dfrec, esc)
                     if not l then l = {}; buf.voc = l end
                     l[#l + 1] = nm
                 end
-                if nrk and c:id() == nrk then -- (CART-2164: bare ordinals, as buf.rdw)
+                -- (and anything BELOW one, CART-2376: a C parameter list's names sit two levels down — `int (*f)(int x)`)
+                if (nrk and c:id() == nrk) or (buf.nrdepth or 0) > 0 then -- (CART-2164: bare ordinals, as buf.rdw)
                     local l = buf.nrd
                     if not l then l = {}; buf.nrd = l end
                     l[#l + 1] = nm
@@ -8473,6 +8474,10 @@ local function collect_mentions(buf, tsroot, src, spec, dfreg, dfrec, esc)
                 end
             end
             if c:child_count() > 0 then -- (a count: child(0) materialized a node to test for a leaf)
+                -- (a NON-READ child's whole subtree is no variable read: its mentions keep, their var links do not —
+                -- CART-2376; a depth on the per-file buffer, so a deep-tree segment below sees it too)
+                local nrin = nrk and c:id() == nrk
+                if nrin then buf.nrdepth = (buf.nrdepth or 0) + 1 end
                 if wdepth < WALK_SEG then
                     wdepth = wdepth + 1; cdepth = cdepth + 1; walk(c, cdefpos, cdfon); wdepth = wdepth - 1; cdepth = cdepth - 1
                 else
@@ -8486,6 +8491,7 @@ local function collect_mentions(buf, tsroot, src, spec, dfreg, dfrec, esc)
                     -- a yield inside the segment would stop HERE and leave the walk half done: refuse
                     if coroutine.status(co) ~= 'dead' then error('collect_mentions: a deep-tree segment yielded (CART-1082)', 0) end
                 end
+                if nrin then buf.nrdepth = buf.nrdepth - 1 end
             end
             i = i + 1
             c = n:named_child(i)

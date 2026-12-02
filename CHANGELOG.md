@@ -2,6 +2,21 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-02 — a C / C++ parameter name reads no variable (CART-2376)
+
+- A parameter NAME inside a function type read as a variable: `int (*f)(int x) = h;` and a local prototype
+  `int g(int y);` used `x` / `y`, and a header prototype's parameter linked a `use` edge to any file variable of the
+  same name. c.lua / cpp.lua now declare a parameter's `declarator` field a non-read field (`spec.nonread_fields`,
+  CART-0403) for `parameter_declaration`, `optional_parameter_declaration` and `variadic_parameter_declaration`; both df
+  builders skip it, and the mention walk drops the var link for everything under it (`int *x`, `key[64]`), not only the
+  field's own node. A C++ default argument (`int y = kmax`) stays a read.
+- Measured on kitty, HEAD vs this: 10 `use` edges removed and 74 use sites gone, every one a false link — e.g.
+  gl-wrapper.h's prototypes linked `type` to linux_desktop_settings.c's `var:type` 36 times; data-types.c's `module`
+  parameters its file `var:module` 14 times. 9 df rows lose names: type-parameter names (simd-string.c's `key`, `data`,
+  `data_sz`, `sz`) and struct field names inside macro misparses (`REMOVER(global_state.os_windows, …)` read as a
+  declaration). A misparse that puts a real read in a parameter-name position (`FOO(x) bar(a * b);`) would lose it.
+  Cache v434.
+
 ## 2026-12-02 — a C / C++ function pointer's name is defined (CART-2375)
 
 - `int (*f)(int) = helper;` defined nothing in the dataflow (def `{}`, use `{f, helper}`): def position stopped at the
