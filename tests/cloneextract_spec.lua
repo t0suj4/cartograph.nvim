@@ -1305,3 +1305,39 @@ end
     ok(fam and not plan2 and tostring(why2):find('must be inserted above `MARK`', 1, true),
         ('a local below: fam=%s plan=%s why=%s'):format(tostring(fam ~= nil), tostring(plan2 ~= nil), tostring(why2)))
 end)
+
+-- (CART-2370: a cross-file move refused for reading file-locals named the FIRST one a pairs() walk met, so the same
+-- refusal printed `optext_is` on one run and `unparen` on another. It names every one, sorted)
+test('extract-helper: a cross-file refusal names every file-local it reads, sorted, whatever the hash order (CART-2370)', function ()
+    local function file(fname, tag, lo, hi) return table.concat({
+        'local ' .. lo .. ' = {}', 'local ' .. hi .. ' = {}', 'local M = {}',
+        'function M.' .. fname .. '(x)', '  local y = prep(x)', '  local z = norm(y, ' .. hi .. ')',
+        '  local w = enc(z, ' .. lo .. ')', "  local v = wrap(w, '" .. tag .. "')", '  return v', 'end', 'return M', '' }, '\n') end
+    -- (the fixture's precondition, checked on the REAL reads table, not assumed: a name pair that the body's own
+    -- `expr.free(...).reads` visits in the order OTHER than sorted — the order the old gate reported first)
+    local cands = { { 'optext_is', 'unparen' }, { 'alpha', 'zeta' }, { 'bb', 'yy' }, { 'abc', 'qux' }, { 'k1', 'm2' },
+        { 'aa1', 'zz9' }, { 'cat', 'dog' }, { 'emu', 'fox' } }
+    for _, c in ipairs(cands) do
+        local lo, hi = c[1], c[2]
+        local root = proj { ['a.lua'] = file('fa', 'json', lo, hi), ['b.lua'] = file('fb', 'yaml', lo, hi) }
+        local id
+        for _, n in ipairs(store.data.nodes) do if n.name == 'M.fa' then id = n.id end end
+        local first
+        for r in pairs((require('cartograph.expr').free(store, id) or {}).reads or {}) do
+            if r == lo or r == hi then first = first or r end
+        end
+        if first == hi then
+            local pair = xpair('M.fa')
+            ok(pair, 'the cross-file pair')
+            local plan, why
+            if pair then plan, why = cx.plan(store, pair, { dest = 'shared.lua' }) end
+            vim.fn.delete(root, 'rf')
+            ok(not plan, 'it refuses')
+            ok(tostring(why):find(('reads file-locals `%s`, `%s` — cannot move it'):format(lo, hi), 1, true),
+                'both names, sorted, though pairs() meets `' .. hi .. '` first: ' .. tostring(why))
+            return
+        end
+        vim.fn.delete(root, 'rf')
+    end
+    ok(false, 'no candidate pair whose reads iterate out of sorted order: the fixture cannot exercise the defect')
+end)

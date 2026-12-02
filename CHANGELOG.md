@@ -2,6 +2,13 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-02 — a cross-file refusal names every file-local, sorted (CART-2370)
+
+- extract-helper's cross-file refusal ("reads file-local `X` — cannot move it to another module", and the family's
+  "— it cannot move to a shared module") named the first file-local a pairs() walk met, so the same refusal read
+  `optext_is` on one run and `unparen` on another (lua/, go_nil_operand) and a diffed fold report moved with nothing
+  moving. It now names every one, sorted: one name keeps the wording, several read "reads file-locals `a`, `b`".
+
 ## 2026-12-02 — two more callers on boundat's tiers (CART-2369)
 
 - `clones.bound_by_enclosing` (is a divergence an `upvalue` or `no-local`?) asks boundat's flow tier for each enclosing

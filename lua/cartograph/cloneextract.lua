@@ -230,6 +230,23 @@ local function reads_below(store, ids, file, ins0, skip, sh)
     end
 end
 
+--- ★ EVERY file-local a moved body reads, SORTED (CART-2370). The gates below used to return on the FIRST one a
+--- pairs() walk met, so one refusal named `optext_is` on one run and `unparen` on another (lua/, go_nil_operand) and a
+--- report diffed run against run moved with no behaviour moving. -> sorted list | nil when none
+local function file_local_reads(reads, loc)
+    local out = {}
+    for r in pairs(reads or {}) do if loc[r] then out[#out + 1] = r end end
+    if #out == 0 then return nil end
+    table.sort(out)
+    return out
+end
+-- `name` reads file-local `a` / reads file-locals `a`, `b`
+local function file_local_phrase(names)
+    local q = {}
+    for i, n in ipairs(names) do q[i] = '`' .. n .. '`' end
+    return (#names == 1 and 'file-local ' or 'file-locals ') .. table.concat(q, ', ')
+end
+
 local function file_locals(store, file)
     local s = {}
     for _, n in ipairs(store.data.nodes) do
@@ -632,12 +649,10 @@ function M.plan(store, pair, opts)
         if txn.read_file(root, dest) then return nil, dest .. ' already exists — pick a new module path', 'ill-posed' end
         -- FREE-READ gate: a moved body must read only globals, not source-file locals
         for _, side in ipairs({ { v = va, f = a.file, n = a.name }, { v = vb, f = b.file, n = b.name } }) do
-            local loc = file_locals(store, side.f)
-            for r in pairs(side.v.reads or {}) do
-                if loc[r] then
-                    return nil, ('%s reads file-local `%s` — cannot move it to another module')
-                        :format(side.n, r), 'unbuilt'
-                end
+            local bad = file_local_reads(side.v.reads, file_locals(store, side.f))
+            if bad then
+                return nil, ('%s reads %s — cannot move it to another module')
+                    :format(side.n, file_local_phrase(bad)), 'unbuilt'
             end
         end
         -- PHASE gate (Factorio): the shared home loads in the UNION of the two files'
@@ -1230,12 +1245,10 @@ function M.plan_family(store, fam, opts)
                     reads = r2
                 end
             end
-            local loc = file_locals(store, m.file)
-            for r in pairs(reads or {}) do
-                if loc[r] then
-                    return nil, ('%s reads file-local `%s` — it cannot move to a'
-                        .. ' shared module'):format(m.name or '?', r), 'unbuilt'
-                end
+            local bad = file_local_reads(reads, file_locals(store, m.file))
+            if bad then
+                return nil, ('%s reads %s — it cannot move to a'
+                    .. ' shared module'):format(m.name or '?', file_local_phrase(bad)), 'unbuilt'
             end
         end
 
