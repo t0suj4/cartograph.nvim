@@ -1200,3 +1200,108 @@ test('extract-helper: a JavaScript donor\'s body local is no free name for a hol
     end
     vim.fn.delete(root, 'rf')
 end)
+
+-- (CART-2369: in Lua the helper's outrun check asks the SCOPE tier. Only a LOCAL declared at or below the insertion line,
+-- and not above it, is invisible to a function written above; a GLOBAL assigned below is resolved when the helper runs,
+-- and a forward-declared local above is in scope wherever it is assigned. The node list refused both)
+test('extract-helper: a helper may read a global or a forward-declared local defined below it, not a local declared below (CART-2369)', function ()
+    local function body(name) return table.concat({
+        'M.' .. name .. ' = function (x)', '  local y = prep(x)', '  local z = norm(y)', '  local q = SALT + 1',
+        "  local w = enc(z, '" .. name .. "')", '  return w', 'end' }, '\n') end
+    local function plan_for(prefix, middle)
+        local root = proj { ['m.lua'] = 'local M = {}\n' .. prefix .. body('alpha') .. '\n' .. middle .. '\n'
+            .. body('beta') .. '\nreturn M\n' }
+        local id
+        for _, nd in ipairs(store.data.nodes) do if nd.name == 'M.alpha' then id = nd.id end end
+        local pair = id and clones.near_of(store, id, { max_dist = 3, min_rows = 3, min_shared = 2 })[1]
+        local plan, why
+        if pair then plan, why = cx.plan(store, pair, {}) end
+        vim.fn.delete(root, 'rf')
+        return pair, plan, why
+    end
+    local pair, plan, why = plan_for('', 'local SALT = 7')
+    ok(pair and not plan and tostring(why):find('must be inserted above `SALT`', 1, true), 'a local below: ' .. tostring(why))
+    pair, plan, why = plan_for('', 'SALT = 7')
+    ok(pair and plan, 'a GLOBAL assigned below is resolved when the helper runs: ' .. tostring(why))
+    pair, plan, why = plan_for('local SALT\n', 'SALT = 7')
+    ok(pair and plan, 'a local forward-declared ABOVE is in scope: ' .. tostring(why))
+    pair, plan, why = plan_for('', 'local SALT\nSALT = 7')
+    ok(pair and not plan and tostring(why):find('must be inserted above `SALT`', 1, true),
+        'a forward declaration BELOW the insertion line: ' .. tostring(why))
+    pair, plan, why = plan_for('local SALT = 1\n', 'local SALT = 7')
+    ok(pair and not plan and tostring(why):find('must be inserted above `SALT`', 1, true),
+        'a REDECLARATION below: the helper would read the upper SALT where beta meant the lower: ' .. tostring(why))
+end)
+
+-- (CART-2369: only declarations in the HELPER'S scope count. A copy's own nested `local function rec` moves into the
+-- helper with the body — the node list refused sinkflow's `collect` on it — while copies nested inside a function put
+-- the helper there too, and a local that function declares below the insertion line IS outrun)
+test('extract-helper: a copy\'s own nested function moves with it; an enclosing function\'s later local is outrun (CART-2369)', function ()
+    local function plan_of(src, name)
+        local root = proj { ['m.lua'] = src }
+        local id
+        for _, nd in ipairs(store.data.nodes) do if nd.name == name then id = nd.id end end
+        local pair = id and clones.near_of(store, id, { max_dist = 3, min_rows = 3, min_shared = 2 })[1]
+        local plan, why
+        if pair then plan, why = cx.plan(store, pair, {}) end
+        vim.fn.delete(root, 'rf')
+        return pair, plan, why
+    end
+    local own = table.concat({
+        'local M = {}',
+        'local function collect(node)', '  local acc = {}', '  local function rec(n)', '    acc[#acc + 1] = n',
+        '    for _, c in ipairs(n) do rec(c) end', '  end', '  rec(node)', "  acc.kind = 'a'", '  return acc', 'end',
+        'local function collect_scoped(node)', '  local acc = {}', '  local function rec(n)', '    acc[#acc + 1] = n',
+        '    for _, c in ipairs(n) do rec(c) end', '  end', '  rec(node)', "  acc.kind = 'b'", '  return acc', 'end',
+        'M.collect, M.collect_scoped = collect, collect_scoped', 'return M', '' }, '\n')
+    local pair, plan, why = plan_of(own, 'collect')
+    ok(pair and plan, 'the copies\' own nested `rec` is no outrun file local: ' .. tostring(why))
+    local nested = table.concat({
+        'local M = {}', 'function M.outer(t)',
+        '  local alpha = function (x)', '    local y = prep(x)', '    local z = norm(y)', '    local q = later(1)',
+        "    local w = enc(z, 'json')", '    return w', '  end',
+        '  local function later(n) return n + 1 end',
+        '  local beta = function (a)', '    local b = prep(a)', '    local c = norm(b)', '    local q = later(1)',
+        "    local d = enc(c, 'yaml')", '    return d', '  end',
+        '  return alpha, beta', 'end', 'return M', '' }, '\n')
+    pair, plan, why = plan_of(nested, 'alpha')
+    ok(pair and not plan and tostring(why):find('must be inserted above `later`', 1, true),
+        'a local the ENCLOSING function declares below the insertion line: ' .. tostring(why))
+end)
+
+-- (CART-2369: the family path asks the same scope-tier question as the pair path)
+test('extract-family: a helper may read a global assigned below it, never a local declared below (CART-2369)', function ()
+    if not ready('lua') then return skip 'no lua parser' end
+    need_algebra()
+    local function src(between)
+        local function body(n)
+            return ([[
+local function pick%s(node)
+  if not node then return nil end
+  local acc = MARK
+  local seen = {}
+  if node.t == 'K%s' then return node end
+  for _, c in ipairs(node.kids) do
+    if c.t == 'K%s' then return c end
+  end
+  seen[acc] = true
+  return nil
+end
+]]):format(n, n, n)
+        end
+        return 'local M = {}\n\n' .. body(1) .. '\n' .. between .. '\n' .. body(2) .. '\n' .. body(3) .. '\nreturn M\n'
+    end
+    local root = proj { ['m.lua'] = src('MARK = 0') }
+    local fam = family_of_fixture()
+    if not fam then vim.fn.delete(root, 'rf'); skip 'fixture yielded no family' end
+    local plan, why = cx.plan_family(store, fam)
+    vim.fn.delete(root, 'rf')
+    ok(plan, 'a GLOBAL assigned below is resolved when the helper runs: ' .. tostring(why))
+    root = proj { ['m.lua'] = src('local MARK = 0') }
+    fam = family_of_fixture()
+    local plan2, why2
+    if fam then plan2, why2 = cx.plan_family(store, fam) end
+    vim.fn.delete(root, 'rf')
+    ok(fam and not plan2 and tostring(why2):find('must be inserted above `MARK`', 1, true),
+        ('a local below: fam=%s plan=%s why=%s'):format(tostring(fam ~= nil), tostring(plan2 ~= nil), tostring(why2)))
+end)

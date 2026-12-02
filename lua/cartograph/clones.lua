@@ -1190,29 +1190,35 @@ local function is_local(n, locals) return locals and locals[n] or false end
 --- terminates on the module boundary rather than on a depth guess.
 --- ⚠ AND WITHOUT A STORE IT CANNOT ANSWER, so it says so instead of guessing: the
 --- caller keeps the older, caveated `no-local`.
+--- ★ THROUGH boundat's FLOW TIER (CART-2369), each enclosing level's OWN bindings (`nested = false`): its parameters,
+--- its rows' defs and its spec's loop binders. Before, this read `eo.stmts` — `expr.of` keeps the rows at
+--- `eo.fl.stmts` — so an enclosing function's ASSIGNMENTS were never seen, only its parameters, and a local the
+--- enclosing function declared read as `no-local`. The flow tier is coarse (no position: a binding AFTER the closure
+--- counts too, as it did here before) and answers the same in every language.
+--- ⚠ NOT THE SCOPE TIER, even in Lua: path containment answers "bound anywhere under this function", nested siblings
+--- included, which is not "bound by this enclosing definition".
 local function bound_by_enclosing(node, store, fn_id, seen)
     if not (node and store and store.enclosing) then return nil end
     local free = {}
     expr.walk(node, function (n) if n.k == 'name' and n.n then free[n.n] = true end end)
     if not next(free) then return nil end
+    local names = {}
+    for k in pairs(free) do names[#names + 1] = k end
+    table.sort(names) -- (the first bound name, deterministically)
+    local ba = require 'cartograph.boundat'
     local e = store.enclosing(fn_id)
     local depth = 0
     while e and depth < 16 do
         depth = depth + 1
-        local eo = seen[e.id]
-        if eo == nil then
-            local ok, r = pcall(function () return expr.of(store, e.id) end)
-            eo = (ok and r) or false
-            seen[e.id] = eo
+        local h = seen[e.id]
+        if h == nil then
+            local ok, r = pcall(ba.flow_of, store, e.id, { nested = false })
+            h = (ok and r) or false
+            seen[e.id] = h
         end
-        if eo then
-            for _, prm in ipairs((eo.fl or {}).params or {}) do
-                if free[prm] then return prm, e end
-            end
-            for _, st in ipairs(eo.stmts or {}) do
-                for _, dfn in ipairs(st.def or {}) do
-                    if free[dfn] then return dfn, e end
-                end
+        if h then
+            for _, nm in ipairs(names) do
+                if h.names[nm] then return nm, e end
             end
         end
         e = store.enclosing(e.id)

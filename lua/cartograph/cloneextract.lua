@@ -181,14 +181,50 @@ end
 --- helper is inserted ABOVE THE EARLIER COPY in every case, so a local bound BETWEEN THE
 --- TWO COPIES and read by the shared body was already being outrun, hoist or not.
 --- @return string|nil name
-local function reads_below(store, ids, file, ins0, skip)
-    local lines_of_local = file_local_lines(store, file)
+--- ★ `sh`: the file's SCOPE-tier boundat handle, when there is one (lua, CART-2369). The node list holds every
+--- function and var the file defines, GLOBALS included, and misses a bare forward declaration (`local to_term`, then
+--- `function to_term(n)` lines later: the node is the ASSIGNMENT's line). Under the scope tier the question is the
+--- language's: a name read by the helper is outrun when the file DECLARES it as a local at or below the insertion
+--- line — a global (no declaration) is resolved when the helper runs, and a local declared only above is in scope
+--- wherever it is assigned. A declaration BELOW refuses even with one above: a redeclaration there would leave the
+--- helper reading the upper binding where the lower copy meant the lower one (the node list let that through).
+--- Only declarations in the helper's own scope count: outside every function that does not enclose the insertion line.
+--- Without a scope handle (any other language — the flow tier has no positions) the node list answers alone.
+local function reads_below(store, ids, file, ins0, skip, sh)
+    local below_decl
+    if sh and sh.tier == 'scope' then
+        local fns = {}
+        for _, n in ipairs(store.data.nodes) do
+            if n.file == file and n.range and (n.kind == 'function' or n.kind == 'method') then
+                fns[#fns + 1] = { at.sl(n.range), at.el(n.range) }
+            end
+        end
+        -- (a declaration the HELPER'S scope holds: not inside any function that does not also enclose the insertion
+        -- line. A copy's own nested `local function rec` moves into the helper with the body — sinkflow's `collect`
+        -- was refused on it — while copies nested in a function F put the helper inside F, where a local F declares
+        -- below the insertion line IS outrun)
+        local function in_helper_scope(l)
+            for _, r in ipairs(fns) do
+                if l > r[1] and l <= r[2] and not (ins0 > r[1] and ins0 <= r[2]) then return false end
+            end
+            return true
+        end
+        below_decl = {}
+        for _, d in ipairs(sh.decls or {}) do
+            if d.line and d.line >= ins0 and in_helper_scope(d.line) then below_decl[d.name] = true end
+        end
+    end
+    local lines_of_local = not below_decl and file_local_lines(store, file) or nil
     for _, id in ipairs(ids) do
         local ef = require('cartograph.expr').free(store, id)
         for r in pairs((ef and ef.reads) or {}) do
             if not (skip and skip[r]) then
-                local l = lines_of_local[r]
-                if l and l >= ins0 then return r end
+                if below_decl then
+                    if below_decl[r] then return r end
+                else
+                    local l = lines_of_local[r]
+                    if l and l >= ins0 then return r end
+                end
             end
         end
     end
@@ -854,7 +890,7 @@ function M.plan(store, pair, opts)
                 :format(tostring(swhy)), 'unbuilt'
         end
         local below = reads_below(store, { a.id, b.id }, a.file, ins0,
-            { [a.name] = true, [b.name] = true })
+            { [a.name] = true, [b.name] = true }, bh)
         if below then
             -- ⚠ THE MESSAGE USED TO SAY "hoisting it out of the enclosing expression",
             -- which describes only the HOIST case. CART-0985 broadened the predicate to
@@ -1353,8 +1389,12 @@ function M.plan_family(store, fam, opts)
 
     if not xfile then
         -- the helper as a local above the first member in this file
+        -- ⚠ THE MEMBERS BEING FOLDED, NOT `plan.members` (CART-2369): that list is filled further down, after this
+        -- check, so it was EMPTY here and the outrun guard below never fired for a family — a helper above `pick1`
+        -- reading a `local MARK` declared below it planned, on HEAD too
         local mids = {}
-        for _, m in ipairs(plan.members) do
+        for _, i in ipairs(take) do
+            local m = fam.members[i]
             if m.file == file then mids[#mids + 1] = m.id end
         end
         -- CART-0985: a statement cannot go beside a member that is not one
@@ -1366,8 +1406,9 @@ function M.plan_family(store, fam, opts)
                 :format(tostring(swhy)), 'unbuilt'
         end
         local mnames = {}
-        for _, m in ipairs(plan.members) do if m.name then mnames[m.name] = true end end
-        local below = reads_below(store, mids, file, ins0, mnames)
+        for _, i in ipairs(take) do local m = fam.members[i]; if m.name then mnames[m.name] = true end end
+        local below = reads_below(store, mids, file, ins0, mnames,
+            lang == 'lua' and require('cartograph.boundat').of(table.concat(linesof[file], '\n'), file) or nil)
         if below then
             -- ⚠ THE MESSAGE USED TO SAY "hoisting it out of the enclosing expression",
             -- which describes only the HOIST case. CART-0985 broadened the predicate to

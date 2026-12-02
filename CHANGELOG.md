@@ -2,6 +2,21 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-02 — two more callers on boundat's tiers (CART-2369)
+
+- `clones.bound_by_enclosing` (is a divergence an `upvalue` or `no-local`?) asks boundat's flow tier for each enclosing
+  level's own bindings. It read `eo.stmts`, but `expr.of` keeps the rows at `eo.fl.stmts`, so only an enclosing
+  function's PARAMETERS were ever seen: a closure reading the encloser's `local op = …` was `no-local`. lua/: upvalue
+  2 -> 5 (cinterp's `vmap#cb`, reading `op`); cppmodern unchanged (0 / 177).
+- cloneextract's outrun check (`reads_below`: must the helper go above a binding it reads?) asks Lua's scope tier: only
+  a local DECLARED at or below the insertion line in the helper's own scope outruns it. A global assigned below is
+  resolved when the helper runs, a forward-declared local above is in scope, and a copy's own nested `local function`
+  moves with the body. lua/: sinkflow's `collect` / `collect_scoped` now plans (refused on its nested `rec`);
+  cppmodern unchanged. A redeclaration below still refuses.
+- `plan_family`'s outrun check NEVER FIRED: it read `plan.members`, which is filled after the check. A family helper
+  above `pick1` reading a `local MARK` declared below it planned. It now checks the members being folded.
+- hoistclosure stays where it is: a write gate would demand the scope tier, and outside Lua that only refuses.
+
 ## 2026-12-02 — boundat answers every language, and says which tier did (CART-1002)
 
 - `boundat` — "what is bound here" — was Lua-only (the algebra's scope graph). It now has a second evidence source,

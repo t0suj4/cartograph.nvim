@@ -5049,3 +5049,60 @@ test('clones: an OPERATOR divergence makes a pair structural — refused, never 
     ok(tostring(why):find('structural', 1, true), 'and the refusal says why: ' .. tostring(why))
     vim.fn.delete(root, 'rf')
 end)
+
+-- (CART-2369: an enclosing function's LOCAL is an upvalue. `bound_by_enclosing` read `eo.stmts` — expr.of keeps the
+-- rows at `eo.fl.stmts` — so only an enclosing function's PARAMETERS were seen, and a divergence reading `local op = …`
+-- of the enclosing function was `no-local`. Through boundat's flow tier, in any language)
+test('clones: a divergence reading an enclosing function\'s local is an upvalue, in lua and javascript (CART-2369)', function ()
+    local cases = {
+        { 'u.lua', 'lua', table.concat({
+            'local M = {}',
+            'function M.one(t)', '  local op = t.op', '  return map(t, function (x)',
+            '    local a = prep(x)', '    local b = norm(a)', '    local c = mix(b, op)', '    return wrap(c)', '  end)', 'end',
+            'function M.two(t)', '  local isand = t.isand', '  return map(t, function (x)',
+            '    local a = prep(x)', '    local b = norm(a)', '    local c = mix(b, not isand)', '    return wrap(c)', '  end)', 'end',
+            'return M', '' }, '\n') },
+        { 'u.js', 'javascript', table.concat({
+            'function one(t) {', '  const op = t.op;', '  return map(t, (x) => {',
+            '    const a = prep(x);', '    const b = norm(a);', '    const c = mix(b, op);', '    return wrap(c);', '  });', '}',
+            'function two(t) {', '  const isand = t.isand;', '  return map(t, (x) => {',
+            '    const a = prep(x);', '    const b = norm(a);', '    const c = mix(b, !isand);', '    return wrap(c);', '  });', '}',
+            '' }, '\n') },
+    }
+    for _, c in ipairs(cases) do
+        if c[2] == 'lua' or parser_available(c[2]) then
+            local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
+            local fd = assert(io.open(root .. '/' .. c[1], 'w')); fd:write(c[3]); fd:close()
+            store.ingest(ts.extract(root))
+            local scope, up
+            for _, p in ipairs(clones.near(store, { max_dist = 3, min_rows = 3, min_shared = 2 }) or {}) do
+                for _, h in ipairs((clones.analyze_pair(p, store) or {}).structs or {}) do
+                    if h.why == 'kind' then scope, up = h.scope, h.upvalue end
+                end
+            end
+            vim.fn.delete(root, 'rf')
+            eq('upvalue', scope, c[2] .. ': the divergence reads an enclosing local')
+            eq('op', up, c[2] .. ': named by the enclosing binder')
+        end
+    end
+    -- (a name only a SIBLING closure binds is no binding of the enclosing definition: still `no-local`)
+    local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
+    local fd = assert(io.open(root .. '/s.lua', 'w'))
+    fd:write(table.concat({
+        'local M = {}',
+        'function M.one(t)', '  local aside = function () local zz = 1; return zz end', '  return map(t, function (x)',
+        '    local a = prep(x)', '    local b = norm(a)', '    local c = mix(b, zz)', '    return wrap(c)', '  end)', 'end',
+        'function M.two(t)', '  return map(t, function (x)',
+        '    local a = prep(x)', '    local b = norm(a)', '    local c = mix(b, not ww)', '    return wrap(c)', '  end)', 'end',
+        'return M', '' }, '\n'))
+    fd:close()
+    store.ingest(ts.extract(root))
+    local scope
+    for _, p in ipairs(clones.near(store, { max_dist = 3, min_rows = 3, min_shared = 2 }) or {}) do
+        for _, h in ipairs((clones.analyze_pair(p, store) or {}).structs or {}) do
+            if h.why == 'kind' then scope = h.scope end
+        end
+    end
+    vim.fn.delete(root, 'rf')
+    eq('no-local', scope, 'a sibling closure\'s local binds nothing for its neighbour')
+end)

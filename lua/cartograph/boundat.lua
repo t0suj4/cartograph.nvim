@@ -66,8 +66,11 @@ local function scope_only(h, what)
 end
 
 --- ★ THE FLOW TIER for one function: the names it binds, as the flow layer sees them.
+--- `opts.nested = false`: this function's OWN bindings only — "what does this definition bind", which is what an
+--- upvalue question asks of each enclosing level (CART-2369); the default unions every function nested inside it,
+--- which is what a fresh-name question needs.
 --- @return table|nil handle { tier = 'flow', names = { [name] = true }, fn, lang }, string|nil why
-function M.flow_of(store, fnid)
+function M.flow_of(store, fnid, opts)
     local expr = require 'cartograph.expr'
     local nd = store and store.node and store.node(fnid)
     if not (nd and nd.file and nd.range) then return nil, 'no such function node' end
@@ -89,10 +92,12 @@ function M.flow_of(store, fnid)
     if seen == 0 then return nil, ('no flow record for `%s`'):format(tostring(nd.name)) end
     -- (every function node nested inside: its bindings are bindings INSIDE this function, and a name minted here
     -- must not collide with them — a JS arrow's locals are in its own record, not this one)
-    for _, n in ipairs(store.data.nodes or {}) do
-        if n.id ~= nd.id and n.file == nd.file and n.range and (n.kind == 'function' or n.kind == 'method')
-            and at.sl(n.range) >= sl and at.el(n.range) <= el then
-            take(n.id)
+    if not (opts and opts.nested == false) then
+        for _, n in ipairs(store.data.nodes or {}) do
+            if n.id ~= nd.id and n.file == nd.file and n.range and (n.kind == 'function' or n.kind == 'method')
+                and at.sl(n.range) >= sl and at.el(n.range) <= el then
+                take(n.id)
+            end
         end
     end
     return { tier = 'flow', names = names, fn = nd.id, lang = lang }

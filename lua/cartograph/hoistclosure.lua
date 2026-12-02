@@ -128,6 +128,11 @@ function M.captures(store, closure_id)
         local f = encl_facts(store, e)
         if f then
             for k in pairs(f.params) do encl_locals[k] = true end
+            -- ⚠ NOT ROUTED THROUGH boundat, AND THAT IS A DECISION (CART-2369). This is a WRITE gate: lifting a capture
+            -- out of its scope on a coarse "not bound" is unsound, so it would DEMAND boundat's scope tier
+            -- (`boundat.for_fn`'s default) — which only Lua has, and in Lua this gate already answers with
+            -- positions (`def_line`, below). boundat's flow tier has no positions and no shadowing, so outside Lua
+            -- it would refuse, not answer: routing this caller gains nothing in any language.
             -- ★★★ A LOCAL BOUND *AFTER* THIS CLOSURE IS NOT IN ITS SCOPE (CART-0979).
             -- Lua makes a local visible from its DECLARATION onward, so an enclosing
             -- `local e` twenty lines BELOW a nested closure cannot be read or written
