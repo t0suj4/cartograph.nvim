@@ -2,6 +2,17 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-02 — a C / C++ function pointer's name is defined (CART-2375)
+
+- `int (*f)(int) = helper;` defined nothing in the dataflow (def `{}`, use `{f, helper}`): def position stopped at the
+  function_declarator. It now continues through a parenthesized declarator to the name — `(*f)`, `(*fs[2])`, C++
+  `(&r)` — and never into the parameter list or a plain prototype's name (`int g(int y);` still defines nothing). The
+  extractor's oracle df says the same (dfparity agrees on the fixture).
+- With the def in place, a call through such a local reaches CART-0066's plain-copy resolution: `f(1)` -> `helper`.
+- Measured HEAD vs this on the same trees: kitty 8 of 71,205 df statements gain their def (`func` in simd-string.c's
+  tests, `table` in window_logo.c); kitty (99,823 calls) and gforth (5,507) change no call. A NAMED parameter of the
+  pointer type still reads as a use (`int (*f)(int x)` reads `x`): CART-2376. Cache v433.
+
 ## 2026-12-02 — a call through a plain-copy local resolves (CART-0066)
 
 - `local f = helper; f(1)` (and `const f = helper`, `f = helper`, `f := helper`) was refused `fn-value`: only a local

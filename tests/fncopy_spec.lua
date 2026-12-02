@@ -15,8 +15,8 @@ local function extract(files)
     return at, d
 end
 
-test('fncopy: a call through a plain-copy local resolves to the copied function, in four languages (CART-0066)', function ()
-    for _, l in ipairs({ 'lua', 'javascript', 'python', 'go' }) do
+test('fncopy: a call through a plain-copy local resolves to the copied function, in five languages (CART-0066)', function ()
+    for _, l in ipairs({ 'lua', 'javascript', 'python', 'go', 'c' }) do
         if not parser_available(l) then skip('no ' .. l .. ' parser') end
     end
     local at = extract({
@@ -31,16 +31,16 @@ test('fncopy: a call through a plain-copy local resolves to the copied function,
         ['b.js'] = 'function helper(x) { return x; }\nfunction run() {\n  const f = helper;\n  return f(1);\n}\n',
         ['c.py'] = 'def helper(x):\n    return x\n\ndef run():\n    f = helper\n    return f(1)\n',
         ['d.go'] = 'package p\n\nfunc helper(x int) int { return x }\n\nfunc run() int {\n\tf := helper\n\treturn f(1)\n}\n',
+        -- (a C function pointer: flow defines its name since CART-2375)
+        ['e.c'] = 'static int helper(int x) { return x; }\nint run(void) {\n  int (*f)(int) = helper;\n  return f(1);\n}\n',
     })
-    for _, k in ipairs({ 'a.lua:5:f', 'b.js:4:f', 'c.py:6:f', 'd.go:7:f' }) do
+    for _, k in ipairs({ 'a.lua:5:f', 'b.js:4:f', 'c.py:6:f', 'd.go:7:f', 'e.c:4:f' }) do
         local c = at[k]
         ok(c, 'a call at ' .. k)
         ok(c.to and c.to:find('::helper@', 1, true), k .. ' -> ' .. tostring(c.to) .. ' refused ' .. vim.inspect(c.refused))
         eq(true, c.inferred, k .. ': inferred, as the local-name resolution is')
     end
     -- (a copy of a copy: g = f = helper)
-    -- (not C: flow's du records `int (*f)(int) = helper;` as defining NOTHING — the function-pointer declarator's name
-    -- is no def, a separate gap, CART-2375)
     ok(at['a.lua:5:g'].to and at['a.lua:5:g'].to:find('::helper@', 1, true), vim.inspect(at['a.lua:5:g']))
 end)
 
@@ -113,4 +113,48 @@ test('fncopy: the copy survives the df fold (CART-0066)', function ()
     ok(run._df, 'folded')
     eq('helper', dfmod.stmts(run)[1].cp, 'folded')
     eq(nil, dfmod.stmts(run)[2].cp)
+end)
+
+-- CART-2375: a C / C++ FUNCTION POINTER's name is a def. `int (*f)(int) = helper;` defined nothing — def position stopped
+-- at the function_declarator — so `f` read as a free input of its function and a call through it never reached the
+-- plain-copy resolution above.
+test('flow: a function-pointer declarator defines its name; its parameters and a plain prototype define nothing (CART-2375)', function ()
+    local flow = require 'cartograph.flow'
+    local ts = require 'cartograph.providers.treesitter'
+    local function rows(lang, body)
+        if not parser_available(lang) then skip('no ' .. lang .. ' parser') end
+        local src = 'void run(void) {\n' .. body .. '\n}\n'
+        local fn = vim.treesitter.get_string_parser(src, lang):parse()[1]:root():named_child(0)
+        local spec = ts.spec[lang]
+        local fl = flow.build(fn, src, { pfield = spec.params_field, df_ids = spec.df_ids, regime = spec.regime })
+        local out = {}
+        for _, r in ipairs(fl.stmts) do out[#out + 1] = { def = r.def, use = r.use } end
+        return out
+    end
+    local r = rows('c', '  int (*f)(int) = helper;')
+    eq({ 'f' }, r[1].def, 'the pointer is defined')
+    eq({ 'helper' }, r[1].use, 'the value is read, the pointer is not')
+    -- (a NAMED parameter of the pointer's type, `int (*f)(int x)`, still reads `x` — as it did before, and as a local
+    -- prototype's does: CART-2376; the def is right either way)
+    eq({ 'f' }, rows('c', '  int (*f)(int x) = helper;')[1].def)
+    eq({ 'fs' }, rows('c', '  int (*fs[4])(int);')[1].def, 'an array of function pointers')
+    eq({}, rows('c', '  int g(int y);')[1].def, 'a local PROTOTYPE names a function, not a variable')
+    eq({ 'r' }, rows('cpp', '  int (&r)(int) = helper;')[1].def, 'a C++ function reference')
+end)
+
+-- (the extractor's independent oracle df says the same, or dfparity reads the fix as a mismatch — CART-2375 mirrors
+-- the declarator rule in collect_mentions' builder)
+test('dfparity: the oracle df and flow agree on function-pointer declarators (CART-2375)', function ()
+    if not (parser_available('c') and parser_available('cpp')) then skip 'no c / cpp parser' end
+    local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
+    local files = {
+        ['m.c'] = 'static int helper(int x) { return x; }\nint run(int a) {\n  int (*f)(int) = helper;\n  int (*fs[2])(int);\n  fs[0] = f;\n  return fs[0](a);\n}\n',
+        ['n.cpp'] = 'static int helper(int x) { return x; }\nint run(int a) {\n  int (&r)(int) = helper;\n  int (*p)(int) = &helper;\n  return r(a) + p(a);\n}\n',
+    }
+    for rel, text in pairs(files) do local fd = assert(io.open(root .. '/' .. rel, 'w')); fd:write(text); fd:close() end
+    local data = require('cartograph.providers.treesitter').extract(root, { legacy_df = true, cold = true })
+    local r = dofile('tools/dfparity.lua').check(data)
+    vim.fn.delete(root, 'rf')
+    ok(r.nfn >= 2, 'the fixture functions were compared: ' .. tostring(r.nfn))
+    eq({}, r.cats or {}, 'no divergence class')
 end)

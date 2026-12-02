@@ -37,7 +37,10 @@ test('mention: a function pointer initialised with the file\'s own static of a n
         '    h(1);',
         '}' }, '\n') .. '\n' end
     local d = extract({ ['a.cpp'] = src('a'), ['b.cpp'] = src('b') })
-    eq({ 'a.cpp::a_main@1>a.cpp::disp@0@2', 'b.cpp::b_main@1>b.cpp::disp@0@2' }, sites(d, '::disp@'),
+    -- (line 3 too since CART-2375: `h` is now DEFINED by its declarator, so the call `h(1)` follows the plain copy to
+    -- the same static — CART-0066 — and the call's site joins the mention's; still each file's own)
+    eq({ 'a.cpp::a_main@1>a.cpp::disp@0@2', 'a.cpp::a_main@1>a.cpp::disp@0@3',
+         'b.cpp::b_main@1>b.cpp::disp@0@2', 'b.cpp::b_main@1>b.cpp::disp@0@3' }, sites(d, '::disp@'),
         'each file\'s main reaches its own static, never the other file\'s')
 end)
 

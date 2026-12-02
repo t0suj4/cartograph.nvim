@@ -8071,7 +8071,13 @@ local function collect_mentions(buf, tsroot, src, spec, dfreg, dfrec, esc)
                 decld = n:field('declarator')[1] or n:field('name')[1]
                 dfk = 3
             elseif defpos and (nt == 'pointer_declarator'
-                or nt == 'array_declarator') then
+                or nt == 'array_declarator'
+                -- a FUNCTION POINTER's declarator, `(*f)(int)` (CART-2375, mirrored from flow's du): only through a
+                -- parenthesized declarator, never a plain prototype's name, never its parameter list
+                or (nt == 'function_declarator' and n:field('declarator')[1]
+                    -- @langs-ok `parenthesized_declarator` is a C/CPP-ONLY node type, reached only under a C/CPP
+                    -- function_declarator; the comparison is false in every other grammar BY DESIGN
+                    and n:field('declarator')[1]:type() == 'parenthesized_declarator')) then
                 -- C/C++ `Type *p`, `**pp`, `arr[N]`: def-position continues down
                 -- the `declarator` field to the inner name (NOT to array `size`
                 -- or pointer `type_qualifier`, which are uses/non-names).
@@ -8091,6 +8097,7 @@ local function collect_mentions(buf, tsroot, src, spec, dfreg, dfrec, esc)
                 -- its lone named child IS the inner declarator.
                 dfk = defpos and (nt == 'variable_list'
                     or nt == 'variable_name' or nt == 'reference_declarator'
+                    or nt == 'parenthesized_declarator' -- (CART-2375, as flow)
                     or nt == 'expression_list' -- go's target list (CART-1896): only ever reached in def position
                     -- php `list($p, $q) = …` / `[$p, $q] = …`: flow made it a def-position wrapper in CART-1667 and
                     -- this builder was never told, so dfparity read 4 mantisbt rows as BOTH over-collects (CART-2100)

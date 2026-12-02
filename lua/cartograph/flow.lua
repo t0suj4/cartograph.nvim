@@ -432,12 +432,15 @@ local PAT = 'pat'
 -- the grammars that also have the type (lua, python) put it only on a right-hand side, where nothing passes def-position.
 local WRAP = { variable_list = true, variable_name = true, expression_list = true,
     reference_declarator = true, exception_variable = true, -- ruby `rescue … => e`
+    parenthesized_declarator = true, -- C/C++ `(*f)` / `(&f)` of a function pointer / reference (CART-2375)
     list_literal = true } -- php `list($p, $q) = …` / `[$p, $q] = …`: each name a DEF (they read as uses: CART-1667)
 -- C/C++ declarator wrappers WITH a `declarator` field (a `*`/`[]` around the
 -- declared name): def-position continues down that field, NOT to siblings like
 -- an array `size` or pointer `type_qualifier` (which are uses/non-names). So
 -- `SMesh *mesh = f()` and `char **pp`, `int arr[4]` all DEF the inner name.
 local DECLWRAP = { pointer_declarator = true, array_declarator = true }
+-- (a function pointer's declarator: `(*f)` — the parenthesized wrapper passes def-position to the name inside, CART-2375)
+local FNPTR_INNER = { parenthesized_declarator = true }
 -- ★ A COLLECTION LOOP BINDS ITS LOOP VARIABLE, so that name is a DEF and not a use
 -- (CART-0363). Nothing here declares it the way a three-part `for` does: java's
 -- `for (String s : xs)` hangs a bare `name` FIELD, cpp's `for (auto &x : v)` a declarator
@@ -668,6 +671,13 @@ local function du(root, src, stop_body, lang, FN, stopset, ctrlset, clauseset)
             k = 6 -- bash `local/declare x`: a direct variable_name child is a DEF
         elseif defpos and DECLWRAP[t] then
             decld = node:field('declarator')[1]; k = 3 -- C/C++ *ptr / arr[]: continue to the inner name
+        elseif defpos and t == 'function_declarator' and FNPTR_INNER[(node:field('declarator')[1] or node):type()] then
+            -- ★ A FUNCTION POINTER (CART-2375): `int (*f)(int) = helper;` hangs the name under function_declarator ->
+            -- parenthesized_declarator -> pointer_declarator, and def-position stopped at the function_declarator: the
+            -- statement defined NOTHING (def={} use={f, helper}). Only the declarator field continues — the parameter
+            -- list declares no binding of this statement — and only through a PARENTHESIZED declarator: a plain
+            -- prototype `int g(int);` names a function, not a variable, and stays as it was.
+            decld = node:field('declarator')[1]; k = 3
         elseif t == 'var_spec' or t == 'const_spec' then
             -- go `var a, b = 1, 2` / `const c = 3`: every `name` field binds (CART-1896); the `type` and the `value`
             -- list are not names it declares. Was def={} use={a,b}: no go `var` ever defined its variable.
