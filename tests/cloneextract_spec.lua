@@ -1341,3 +1341,38 @@ test('extract-helper: a cross-file refusal names every file-local it reads, sort
     end
     ok(false, 'no candidate pair whose reads iterate out of sorted order: the fixture cannot exercise the defect')
 end)
+
+-- (CART-2372: javascript's mint asks the EXACT tier first — the algebra's scope graph, CART-2371 — and the FLOW tier only
+-- where the exact tier cannot place the donor. The clash the exact tier catches and the flow tier cannot: a function
+-- DECLARED in the donor's body, `function hp1() {}`, which no flow row records as a binding)
+local function js_hole_param(src, name)
+    local root = proj { ['m.js'] = src }
+    local plan, why = cx.plan(store, xpair(name))
+    local text
+    if plan then local _, after = cx.preview(store, plan); text = after[plan.a.file] end
+    vim.fn.delete(root, 'rf')
+    if not text then return nil, why end
+    return text:match('function [%w_]+%(x, ([%w_]+)%) {') or text:match('%(x, ([%w_]+)%) =>'), text
+end
+test('extract-helper: a JavaScript donor\'s nested function declaration is no free hole name — the exact tier (CART-2372)', function ()
+    if not ready('javascript') then skip 'no javascript parser' end
+    local function body(name, tag) return table.concat({
+        'function ' .. name .. '(x) {', '  function hp1(v) { return v; }', '  const y = prep(x);', '  const z = norm(y);',
+        "  const w = encode(z, '" .. tag .. "');", '  const o = wrap(w);', '  return o;', '}', '' }, '\n') end
+    -- (declared, not called: a call would make the body READ `hp1`, and javascript's outrun check — a node list,
+    -- untouched here — counts a nested function as a file-level binding below the helper and refuses first)
+    local hp, text = js_hole_param(body('fmtA', 'json') .. '\n' .. body('fmtB', 'yaml'), 'fmtA')
+    ok(hp and hp ~= 'hp1', 'the hole parameter skips the nested function `hp1`: ' .. tostring(text))
+end)
+test('extract-helper: a JavaScript donor the exact tier cannot place falls back to the flow tier (CART-2372)', function ()
+    if not ready('javascript') then skip 'no javascript parser' end
+    -- (an arrow bound to a const: no function DECLARATION names it, so the scope graph has no function path for it)
+    local function body(name, tag) return table.concat({
+        'const ' .. name .. ' = (x) => {', '  const y = prep(x);', '  const z = norm(y);',
+        "  const w = encode(z, '" .. tag .. "');", '  const hp1 = wrap(w);', '  return hp1;', '};', '' }, '\n') end
+    -- (and an UNRELATED function declared above it: the nearest declaration above the line is not the donor, so the
+    -- exact tier must be asked by name or it answers about the wrong body)
+    local hp, text = js_hole_param('function unrelated(q) {\n  return q;\n}\n' .. body('fmtA', 'json') .. '\n'
+        .. body('fmtB', 'yaml'), 'fmtA')
+    ok(hp and hp ~= 'hp1', 'the flow tier still sees the body local `hp1`: ' .. tostring(text))
+end)

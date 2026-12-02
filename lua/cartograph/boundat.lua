@@ -269,14 +269,22 @@ end
 --- and it is CHECKED rather than assumed: `M.fn_path` verifies the function's own
 --- parameters lie under the path it returns, and refuses when they do not.
 --- @return table|nil path, string|nil why
-function M.fn_path(h, line0)
+--- `fname` (optional, CART-2372): the function's NAME. Without it the nearest declaration at or before the line wins —
+--- for a function the graph does not declare (a javascript arrow bound to a const) that is SOME OTHER function above it,
+--- and the answer would be about the wrong body. With it, a declaration of that name or a refusal.
+function M.fn_path(h, line0, fname)
     if not h then return nil, 'no scope graph for this file' end
     local so = scope_only(h, 'fn_path'); if so then return nil, so end
+    local short = fname and (tostring(fname):match('[%w_$]+$') or fname) or nil
     local best
     for _, d in ipairs(h.decls) do
-        if d.fn_scope and d.line <= line0 and (best == nil or d.line > best.line) then best = d end
+        if d.fn_scope and d.line <= line0 and (not short or d.name == short)
+            and (best == nil or d.line > best.line) then best = d end
     end
-    if not best then return nil, ('no function declaration at or before line %d'):format(line0) end
+    if not best then
+        return nil, short and ('no function declaration of `%s` at or before line %d'):format(short, line0)
+            or ('no function declaration at or before line %d'):format(line0)
+    end
     if #best.site < 2 then return nil, 'the function declaration has no enclosing node' end
     local path = { unpack and unpack(best.site, 1, #best.site - 1)
         or table.unpack(best.site, 1, #best.site - 1) }
@@ -340,14 +348,14 @@ function M.under(path, site)
 end
 
 --- @return boolean bound, string how
-function M.binds_in(h, line0, name)
+function M.binds_in(h, line0, name, fname)
     -- (the flow tier: bound anywhere in the function — no position, no shadowing; `not seen` is no `unbound`)
     if h and h.tier == 'flow' then
         local short = tostring(name):match('[%w_]+$') or name
         if h.names[short] then return true, 'flow' end
         return false, 'not seen'
     end
-    local path, why = M.fn_path(h, line0)
+    local path, why = M.fn_path(h, line0, fname)
     if not path then return false, why or 'no function' end
     local short = tostring(name):match('[%w_]+$') or name
     for _, d in ipairs(h.decls) do
@@ -357,16 +365,16 @@ function M.binds_in(h, line0, name)
 end
 
 --- A name free everywhere inside the function containing `line0`.
-function M.fresh_by_path(h, line0, base, taken)
+function M.fresh_by_path(h, line0, base, taken, fname)
     if not h then return nil, 'no scope graph for this file' end
     if h.tier ~= 'flow' then
-        local path, why = M.fn_path(h, line0)
+        local path, why = M.fn_path(h, line0, fname)
         if not path then return nil, why end
     end
     taken = taken or {}
     for i = 1, 64 do
         local cand = (i == 1) and base or (base .. i)
-        if not taken[cand] and not (M.binds_in(h, line0, cand)) then return cand end
+        if not taken[cand] and not (M.binds_in(h, line0, cand, fname)) then return cand end
     end
     return nil, ('no free name from `%s` within 64 tries'):format(base)
 end

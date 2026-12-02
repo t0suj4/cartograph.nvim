@@ -2,6 +2,16 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-02 — JavaScript name minting asks the exact tier first (CART-2372)
+
+- cloneextract's fresh-name mint (the helper's hole parameters) takes boundat's SCOPE tier for a JavaScript donor
+  (CART-2371's mapping), asked by the donor's NAME, and falls back to the FLOW tier where the scope graph cannot place
+  the donor (an arrow bound to a const) — then the donor's parameter list, as before. The exact tier sees a function
+  DECLARED in the body (`function hp1() {}`), which no flow row records: that name is no longer handed to a parameter.
+- boundat's `fn_path` / `binds_in` / `fresh_by_path` take an optional function name: without one, the nearest
+  declaration above the line wins — for an undeclared donor, some other function. Lua's calls pass none and are
+  unchanged; JavaScript's outrun check (`reads_below`) is unchanged.
+
 ## 2026-12-02 — JavaScript gets boundat's scope tier, hoisting included (CART-2371)
 
 - The algebra's scope graph had one language mapping, Lua. JavaScript now has a template table

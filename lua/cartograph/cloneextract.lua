@@ -727,7 +727,15 @@ function M.plan(store, pair, opts)
     -- to the exact parameter list below, never instead of it, so this can freshen more than before and never less.
     -- Before it, a JavaScript donor's body locals were invisible here: `const hp1 = …` in the body and the helper's
     -- parameter `hp1` shadowed it.
-    if not bh then bh = ba.for_fn(store, a.id, { accept = 'flow' }) end
+    -- ★★ JAVASCRIPT TAKES THE EXACT TIER FIRST (CART-2372, USER: "Switch cloneextract's JS name minting to the exact
+    -- tier, with a name-clash test and the flow tier as fallback"). Since CART-2371 the algebra maps javascript, hoisting
+    -- included, and the scope tier sees what the flow tier cannot — a function DECLARED inside the donor
+    -- (`function hp1() {}`) is a binding the flow rows never record. Asked BY THE DONOR'S NAME: the nearest declaration
+    -- above the line would be some other function when the donor is one the graph does not declare (an arrow bound to
+    -- a const), and then the exact tier cannot place it and the FLOW tier answers instead.
+    local jsh = (lang == 'javascript') and ba.of(table.concat(lines_a, '\n'), a.file, 'javascript') or nil
+    local flowh -- (javascript's fallback, built only when the exact tier cannot answer)
+    if not bh and not jsh then bh = ba.for_fn(store, a.id, { accept = 'flow' }) end
     local minted = {}
     local function mint(base)
         -- ★★★ THE PARAMETER LIST IS EXACT AND STAYS IN THE CHECK. `boundat` is ADDED
@@ -751,7 +759,14 @@ function M.plan(store, pair, opts)
         local taken_here = {}
         for _, p in ipairs(va.params) do taken_here[p] = true end
         for k in pairs(minted) do taken_here[k] = true end
-        if bh then
+        if jsh then
+            local nm = ba.fresh_by_path(jsh, a_open, base, taken_here, a.name)
+            if not nm then
+                if flowh == nil then flowh = ba.for_fn(store, a.id, { accept = 'flow' }) or false end
+                if flowh then nm = ba.fresh_by_path(flowh, a_open, base, taken_here) end
+            end
+            if nm and not taken_here[nm] then minted[nm] = true; return nm end
+        elseif bh then
             -- ★ PATH CONTAINMENT FIRST: a name is bound inside this function exactly when
             -- some declaration's `site` lies under the function's term path. That is the
             -- construction `experiments/resolve_census.lua` uses, and the only one of the
@@ -905,7 +920,7 @@ function M.plan(store, pair, opts)
                 :format(tostring(swhy)), 'unbuilt'
         end
         local below = reads_below(store, { a.id, b.id }, a.file, ins0,
-            { [a.name] = true, [b.name] = true }, bh)
+            { [a.name] = true, [b.name] = true }, bh) -- (javascript's scope handle is `jsh`: its outrun check is unchanged)
         if below then
             -- ⚠ THE MESSAGE USED TO SAY "hoisting it out of the enclosing expression",
             -- which describes only the HOIST case. CART-0985 broadened the predicate to
