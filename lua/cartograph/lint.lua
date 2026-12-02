@@ -1142,8 +1142,9 @@ local function member_leak_findings(store)
             local lines = store.content({ file = n.file })
             if lines then
                 local src = table.concat(lines, '\n')
-                local okp, parser = pcall(vim.treesitter.get_string_parser, src, 'cpp')
-                if okp and parser then
+                -- (the tree extraction read: repaired under the graph's packs, CART-0441)
+                local parser = require('cartograph.providers.treesitter').repaired_parser(src, 'cpp', store.data and store.data.packs)
+                if parser then
                     local root = parser:parse()[1]:root()
                     local function txt(t) return vim.treesitter.get_node_text(t, src) end
                     local function walk(t)
@@ -1209,7 +1210,7 @@ local function null_deref_findings(store)
     for file in pairs(files) do
         local lines = store.content({ file = file })
         if lines then
-            for _, d in ipairs(nilflow.null_derefs(table.concat(lines, '\n'))) do
+            for _, d in ipairs(nilflow.null_derefs(table.concat(lines, '\n'), { packs = store.data and store.data.packs })) do
                 local k = file .. '\31' .. (d.fn or '') .. '\31' .. d.var -- one finding per (fn,var)
                 if not seen[k] then
                     seen[k] = true

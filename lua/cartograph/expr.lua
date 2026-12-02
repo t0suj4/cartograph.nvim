@@ -2541,8 +2541,9 @@ function M.parse_stats() return { hit = pc.hit, miss = pc.miss, concat = pc.conc
 
 --- The tree ROOT for `src`, reusing the cached tree when the bytes are identical.
 --- `lines` is optional and only ever a FAST PATH — the string compare is the truth.
-local function parse_root(src, lang, lines)
-    if pc.root and pc.lang == lang and (
+local function parse_root(src, lang, lines, packs)
+    local pkey = packs and table.concat(packs, ',') or ''
+    if pc.root and pc.lang == lang and pc.packs == pkey and (
             (lines ~= nil and rawequal(pc.lines, lines)) or pc.src == src) then
         pc.hit = pc.hit + 1
         return pc.root
@@ -2564,10 +2565,13 @@ local function parse_root(src, lang, lines)
     end
     -- release BEFORE parsing: two trees alive at once is the peak we are cutting
     M.parse_release()
-    local rep = spec[lang] and spec[lang].src_repair -- (CART-0404, below: a shared tree the repair would change is no hit)
+    -- (CART-0404, below: a shared tree the repair would change is no hit) — and the repair is the one EXTRACTION ran:
+    -- the base spec composed over the graph's packs (CART-0441), not the base alone, which misses a pack's macros
+    local eff = require('cartograph.providers.treesitter').effective_spec(lang, packs)
+    local rep = eff and eff.src_repair
     if shared and not (rep and rep(shared, view)) then -- (held here as the current entry; parsecache owns the tree, so there is no parser to keep)
         pc.shared = pc.shared + 1
-        pc.lines, pc.src, pc.lang, pc.root, pc.parser = lines, src, lang, shared, false
+        pc.lines, pc.src, pc.lang, pc.root, pc.parser, pc.packs = lines, src, lang, shared, false, pkey
         return shared
     end
     local ok, parser = pcall(vim.treesitter.get_string_parser, view, lang)
@@ -2593,7 +2597,7 @@ local function parse_root(src, lang, lines)
     end
     -- the PARSER is kept alive alongside the root: a TSNode is only valid while its
     -- tree is, and the tree's owner is the parser
-    pc.lines, pc.src, pc.lang, pc.root, pc.parser = lines, src, lang, root, parser
+    pc.lines, pc.src, pc.lang, pc.root, pc.parser, pc.packs = lines, src, lang, root, parser, pkey
     return root
 end
 
@@ -2707,7 +2711,7 @@ function M.of(store, fn_id)
     -- "no statements"; here the refusal already falls out, so nothing changes.
     local src, lines = file_src(store, node)
     src = src or ''
-    local root = parse_root(src, lang, lines)
+    local root = parse_root(src, lang, lines, store.data and store.data.packs)
     local fn = fn_node(node, root, lang)
     if not fn and s.merge_equations then
         -- ★ A MERGED EQUATION HAS NO ONE NODE (CART-0957): stitch its clauses as arms of one record
@@ -2754,7 +2758,7 @@ function M.body_frame(store, fn_id)
     local lang = lang_of_file(node.file)
     if not lang then return nil, "no tree for this file's language: the body's last line cannot be read" end
     local src, lines = file_src(store, node)
-    local fn = fn_node(node, parse_root(src or '', lang, lines), lang)
+    local fn = fn_node(node, parse_root(src or '', lang, lines, store.data and store.data.packs), lang)
     if not fn then return nil, "the function is not in its file's tree" end
     local body = require('cartograph.flow').body_node(fn, spec[lang].body_of)
     local n = body and body:named_child_count() or 0
@@ -2871,7 +2875,7 @@ function M.of_module(store, mod_id)
     -- which is the absence-as-silence class this codebase keeps paying for.
     local src, lines = file_src(store, node)
     if not src then return nil end
-    local root = parse_root(src, lang, lines)
+    local root = parse_root(src, lang, lines, store.data and store.data.packs)
     if not root then return nil end
     local cfg = { seq = true, df_ids = s.df_ids, regime = s.regime,
         ctrl = s.ctrl, preloop = s.preloop, body = s.body, clause = s.clause, -- CART-0363

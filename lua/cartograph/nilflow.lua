@@ -96,10 +96,11 @@ local function callee_of(call, txt)
 end
 
 --- Null-deref candidates in C++ source `src`. Returns { {fn, line, var, src_line}, … }.
---- `opts.nullable` extends the nullable-return heuristic. Requires the cpp parser.
+--- `opts.nullable` extends the nullable-return heuristic; `opts.packs` the graph's packs, so the tree is the one
+--- extraction repaired (CART-0441). Requires the cpp parser.
 function M.null_derefs(src, opts)
-    local ok, parser = pcall(vim.treesitter.get_string_parser, src, 'cpp')
-    if not ok or not parser then return {} end
+    local parser = require('cartograph.providers.treesitter').repaired_parser(src, 'cpp', opts and opts.packs)
+    if not parser then return {} end
     local root = parser:parse()[1]:root()
     local function txt(n) return n and vim.treesitter.get_node_text(n, src) or '' end
     local function line1(n) return (select(1, n:range())) + 1 end

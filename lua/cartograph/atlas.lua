@@ -321,9 +321,9 @@ function M.fields(store, id, cache)
                     if fd then
                         local src = fd:read('*a')
                         fd:close()
-                        local okp, parser =
-                            pcall(vim.treesitter.get_string_parser, require('cartograph.parseview').view(src, lang), lang)
-                        if okp and parser then
+                        -- (repaired as extraction repaired it, CART-0441)
+                        local parser = require('cartograph.providers.treesitter').repaired_parser(src, lang, store.data and store.data.packs)
+                        if parser then
                             local okt, tree = pcall(function ()
                                 return parser:parse()[1]
                             end)

@@ -2360,6 +2360,70 @@ function M.parse_view(lang, src)
     return require('cartograph.parseview').view(src, lang)
 end
 
+-- ★★ THE SOURCE AN ANALYSIS PARSE SHOULD SEE: REPAIRED THE WAY EXTRACTION REPAIRED IT (CART-0441). Extraction runs the
+-- effective spec's `src_repair` (the base spec composed over the active PACKS, CART-2227) to a fixpoint before it
+-- builds a single node; every other parse seam read the RAW bytes. Measured on guile/libguile, packs {guile} (CART-0441,
+-- 2026-12-02): 1,209 of 2,892 untorn C functions had NO function_definition at their row in a raw re-parse, 0 through
+-- this helper — the graph and the analyses looked at two different trees. Every repair is LENGTH-PRESERVING, so offsets, lines and columns agree; only
+-- the tree's shape differs. Write paths never take this: an edit applies to the user's bytes.
+-- `packs`: the pack names the graph was extracted with (`store.data.packs`), nil for none. Memoized per (lang, packs,
+-- source) — a seam asks once per function, and a repair is several parses.
+-- Returns (text, parser): the parser is the one the fixpoint already built for `parse_view(text)` — handed back so a
+-- seam does not parse the same bytes twice — and nil on a memo hit, a non-converging repair, or no repair at all.
+-- (its memo rides on M: this chunk is at Lua's 200-local limit)
+M._repaired = { memo = {}, n = 0, eff = {} }
+--- The spec extraction ran `lang` with: the base composed over `packs` (nil when `lang` has none), and its memo key.
+function M.effective_spec(lang, packs)
+    local R = M._repaired
+    local base = lang and M.spec[lang]
+    if not base then return nil end
+    local key = lang .. '\0' .. table.concat(packs or {}, ',')
+    local eff = R.eff[key]
+    if eff == nil then
+        eff = base
+        if packs and #packs > 0 then
+            local plist = {}
+            for _, pn in ipairs(packs) do if M.packs[pn] then plist[#plist + 1] = M.packs[pn] end end
+            if #plist > 0 then eff = M.compose_spec(lang, base, plist) end
+        end
+        R.eff[key] = eff
+    end
+    return eff, key
+end
+function M.repaired_source(src, lang, packs)
+    local R = M._repaired
+    local eff, key = M.effective_spec(lang, packs)
+    if not (eff and eff.src_repair and type(src) == 'string') then return src end
+    local m = R.memo[key]
+    if m and m[src] then return m[src] end
+    local cur, last = src, nil
+    for _ = 1, 4 do -- (extraction's bound: a repair that does not converge must not spin)
+        local ok, p = pcall(vim.treesitter.get_string_parser, M.parse_view(lang, cur), lang)
+        local t = ok and p and p:parse()[1]
+        if not t then break end
+        local fixed = eff.src_repair(t:root(), cur)
+        if not fixed then last = p; break end
+        cur = fixed
+    end
+    if R.n > 256 then R.memo, R.n = {}, 0 end
+    R.memo[key] = R.memo[key] or {}
+    R.memo[key][src] = cur
+    R.n = R.n + 1
+    return cur, last
+end
+--- The parser an ANALYSIS reads `src` with: extraction's view of extraction's repaired bytes (above). Returns
+--- (parser, text) or nil when the grammar is missing. Node offsets are the caller's own `src`'s (every repair and every
+--- view is length-preserving), so text keeps coming from `src` — the user's bytes, not the blanked ones.
+function M.repaired_parser(src, lang, packs)
+    local text, p = M.repaired_source(src, lang, packs)
+    if not p then
+        local ok
+        ok, p = pcall(vim.treesitter.get_string_parser, M.parse_view(lang, text), lang)
+        if not ok then return nil end
+    end
+    return p, text
+end
+
 -- ★★ THE QUESTION SPLITS IN TWO, AND CONFLATING THEM WAS A BUG (CART-0412).
 -- "which spec claims this EXTENSION" depends on nothing but the extension and is
 -- worth caching. "does this spec DISCLAIM this particular FILE" depends on the whole

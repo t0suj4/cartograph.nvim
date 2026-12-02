@@ -134,12 +134,13 @@ end
 --- ★ A MEMBER ALREADY AT STATEMENT LEVEL GETS ITS OWN LINE BACK, unchanged: the walk
 --- stops immediately when the node's parent is already a statement container.
 --- @return integer|nil line0, string|nil why
-local function stmt_line(lines, lang, syn, line0)
+local function stmt_line(lines, lang, syn, line0, packs)
     local parents = syn and syn.stmt_parents
     if not parents then return line0 end -- no claim for this language: behave as before
     local src = table.concat(lines, '\n')
-    local okp, parser = pcall(vim.treesitter.get_string_parser, require('cartograph.parseview').view(src, syn.parse), syn.parse)
-    if not okp or not parser then return line0 end
+    -- (the tree extraction read: repaired under the graph's packs, CART-0441)
+    local parser = require('cartograph.providers.treesitter').repaired_parser(src, syn.parse, packs)
+    if not parser then return line0 end
     local okt, tree = pcall(function () return parser:parse()[1] end)
     if not okt or not tree then return line0 end
     local text = lines[line0 + 1] or ''
@@ -913,7 +914,7 @@ function M.plan(store, pair, opts)
         -- helper as a local before the earlier copy; both bodies → return helper(…)
         -- CART-0985: a statement cannot go beside a member that is not one
         local member0 = math.min(a_sig, b_sig)
-        local ins0, swhy = stmt_line(lines_a, lang, syn, member0)
+        local ins0, swhy = stmt_line(lines_a, lang, syn, member0, store.data and store.data.packs)
         if not ins0 then
             return nil, ('the copies are not defined at a statement position (%s), and the'
                 .. ' helper is a statement — there is nowhere in this file to put it')
@@ -1427,7 +1428,7 @@ function M.plan_family(store, fam, opts)
         end
         -- CART-0985: a statement cannot go beside a member that is not one
         local member0 = earliest[file]
-        local ins0, swhy = stmt_line(linesof[file], lang, syn, member0)
+        local ins0, swhy = stmt_line(linesof[file], lang, syn, member0, store.data and store.data.packs)
         if not ins0 then
             return nil, ('the copies are not defined at a statement position (%s), and the'
                 .. ' helper is a statement — there is nowhere in this file to put it')

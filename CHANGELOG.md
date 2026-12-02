@@ -2,6 +2,21 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-02 — analysis re-parses read the tree extraction repaired (CART-0441)
+
+- Extraction runs the effective spec's `src_repair` (the base spec composed over the graph's packs) before it builds a
+  node; the analysis seams re-parsed the raw bytes. On guile/libguile (packs `guile`), 1,209 of 2,892 untorn C
+  functions had no `function_definition` at their row in a raw re-parse; through the new helper, 0.
+- `ts.repaired_source(src, lang, packs)` / `ts.repaired_parser(src, lang, packs)` / `ts.effective_spec(lang, packs)`:
+  the bytes, parser and spec extraction used. Repairs are length-preserving, so node offsets still index the caller's
+  own source.
+- Routed: expr (its private repair loop now uses the pack-composed spec, and its one-entry cache keys on packs), lens,
+  nilflow (`null_derefs` takes `opts.packs`), lint's member-leak and null-deref rules, atlas's write-site scan,
+  cloneextract's statement-line walk, versionfloor (`scan` takes `packs`). Seams that parsed raw bytes (nilflow, lint's
+  member-leak) now also read parseview's view, as extraction does. Write paths (optapply, txn) are unchanged.
+- Visible change: a function inside a macro-headed C++ class, or a guile primitive, is now found by these analyses
+  (nilflow names the method instead of `?`; lens and expr answer instead of refusing).
+
 ## 2026-12-02 — JavaScript name minting asks the exact tier first (CART-2372)
 
 - cloneextract's fresh-name mint (the helper's hole parameters) takes boundat's SCOPE tier for a JavaScript donor

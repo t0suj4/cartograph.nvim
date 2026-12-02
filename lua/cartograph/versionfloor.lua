@@ -521,7 +521,8 @@ M.ERROR_TEARS = { lua = true }
 
 --- Every version-gated feature use in `src`. Returns a list of
 --- { id, v, desc, line } (line is 0-based), or nil + why when it cannot look.
-function M.scan(lang, src)
+--- `packs`: the graph's packs, so the tree is the one extraction repaired (CART-0441); nil for none.
+function M.scan(lang, src, packs)
     local feats = M.FEATURES[lang]
     if not feats then return nil, 'no version-floor table for ' .. lang end
     local bynode = {}
@@ -534,8 +535,8 @@ function M.scan(lang, src)
         bynode[f.node] = bynode[f.node] or {}
         table.insert(bynode[f.node], f)
     end
-    local ok, parser = pcall(vim.treesitter.get_string_parser, require('cartograph.parseview').view(src, lang), lang)
-    if not ok then return nil, 'no ' .. lang .. ' parser' end
+    local parser = require('cartograph.providers.treesitter').repaired_parser(src, lang, packs) -- (CART-0441)
+    if not parser then return nil, 'no ' .. lang .. ' parser' end
     local ok2, trees = pcall(function () return parser:parse() end)
     local root = ok2 and trees and trees[1] and trees[1]:root()
     if not root then return nil, 'unparsed' end
@@ -585,7 +586,7 @@ function M.facts(store)
         stats.langs[lang] = true
         local lines = store.content(pernode[file])
         local got, why = nil, nil
-        if lines then got, why = M.scan(lang, table.concat(lines, '\n')) end
+        if lines then got, why = M.scan(lang, table.concat(lines, '\n'), store.data and store.data.packs) end
         if got then
             stats.files = stats.files + 1
             for _, f in ipairs(got) do
@@ -910,11 +911,9 @@ function M.syntax_facts(store, which, prefix)
         local lang = ext2lang[file:match('%.([%w]+)$'):lower()]
         local lines = store.content(pernode[file])
         local src = lines and table.concat(lines, '\n')
-        -- NOT `local ok, parser = src and pcall(...)`: an `and` expression is
-        -- adjusted to ONE value, so parser would always be nil
-        local ok, parser = false, nil
-        if src then ok, parser = pcall(vim.treesitter.get_string_parser, require('cartograph.parseview').view(src, lang), lang) end
-        local trees = ok and parser and parser:parse()
+        local parser = nil
+        if src then parser = require('cartograph.providers.treesitter').repaired_parser(src, lang, store.data and store.data.packs) end -- (CART-0441)
+        local trees = parser and parser:parse()
         local root = trees and trees[1] and trees[1]:root()
         if root then
             local bynode = {}
