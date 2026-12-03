@@ -1,7 +1,21 @@
 #!/usr/bin/env bash
 # Run the cartograph test suite headlessly. Exits non-zero on any failure.
+#   tests/run.sh                          the whole suite (parallel workers by default)
+#   SPEC=foo_spec,bar_spec tests/run.sh   only those spec files (basenames, comma-separated)
+#   JOBS=N tests/run.sh                   N workers (JOBS=1: the serial runner)
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+# ★ A POSITIONAL ARGUMENT IS REFUSED, NOT IGNORED (CART-0980). `tests/run.sh foo` used to drop the word and run the
+# WHOLE suite, indistinguishable from a filtered run unless the test count was read — measured: ~5 full runs lost in one
+# revert-and-rerun sweep, and again on 2026-12-02. The filter is the SPEC variable; an accepted-and-ignored argument is
+# worse than one that errors.
+if [ "$#" -gt 0 ]; then
+    want="${1%.lua}"
+    case "$want" in *_spec) ;; *) want="${want}_spec" ;; esac
+    echo "tests/run.sh takes no arguments (got: $*) — select spec files with SPEC, e.g.: SPEC=${want##*/} tests/run.sh" >&2
+    exit 2
+fi
 
 # ── GIT ISOLATION (CART-1530) ───────────────────────────────────────────────
 # `git commit <paths>` runs the pre-commit hook with GIT_INDEX_FILE at a TEMPORARY index of this repo; a spec that

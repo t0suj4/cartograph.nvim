@@ -2,6 +2,12 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-03 — tests/run.sh refuses a positional argument (CART-0980)
+
+- `tests/run.sh foo` silently dropped the word and ran the whole suite. It now exits 2 naming the filter that works
+  (`SPEC=foo_spec tests/run.sh`; a path or `.lua` is reduced to the basename), and its header lists the SPEC / JOBS
+  usage. No caller in the tree passed an argument.
+
 ## 2026-12-02 — a C / C++ parameter name reads no variable (CART-2376)
 
 - A parameter NAME inside a function type read as a variable: `int (*f)(int x) = h;` and a local prototype
