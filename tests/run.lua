@@ -10,13 +10,23 @@
 -- that no longer exist.
 --
 -- tests/run.sh points XDG_STATE_HOME at a throwaway. Running this file directly is
--- legitimate — and it leaks, ~17 directories a run. SAY SO rather than let it be
--- invisible, which is the whole reason it went unnoticed for 1949 runs.
+-- legitimate — and it LEAKED, ~17 directories a run: a warning was printed and the
+-- writes went ahead (57 fixture journals in the real state dir from two days of direct
+-- runs, 2026-11-24/25, CART-0585). So a direct run ISOLATES ITSELF, the same four
+-- redirections run.sh makes, under nvim's own per-process temp dir (removed when nvim
+-- exits). stdpath() reads XDG_STATE_HOME at call time, and nothing of cartograph is
+-- loaded yet, so every store below sees the throwaway. prun's workers carry the marker.
 local st = vim.fn.stdpath('state')
 if not st:match('cartograph%-test%-state') then
-    io.stderr:write(('\n⚠ NOT STATE-ISOLATED: writes will land in %s\n'
-        .. '  Use tests/run.sh — it points XDG_STATE_HOME at a throwaway dir.\n\n')
-        :format(st))
+    local home = vim.fn.tempname() .. '-cartograph-test-state'
+    vim.fn.mkdir(home, 'p')
+    vim.env.XDG_STATE_HOME = home
+    for k, sub in pairs({ CARTOGRAPH_STAMPCACHE_DIR = 'stamped', CARTOGRAPH_PROFILE_ONDEMAND = 'profile-ondemand',
+        CARTOGRAPH_GRAPH_CACHE_DIR = 'graphs' }) do
+        if (vim.env[k] or '') == '' then vim.env[k] = home .. '/' .. sub end
+    end
+    io.stderr:write(('\n(a direct run: state isolated to %s instead of %s — tests/run.sh does this itself)\n\n')
+        :format(home, st))
 end
 
 -- ★ NO SPEC MOVES OR WRITES A FILE THE VALIDITY KEYS READ, NOT EVEN FOR A MOMENT (CART-2300). The cache's validity

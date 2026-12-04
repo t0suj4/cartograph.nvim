@@ -2,6 +2,14 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-04 — a direct tests/run.lua run isolates its own state (CART-0585)
+
+- tests/run.sh gives the suite a throwaway state home (CART-0644), but running tests/run.lua DIRECTLY only warned
+  "NOT STATE-ISOLATED" and let every journaling spec write fixture journals into the user's real state dir — a user
+  record nothing prunes (57 such directories from 2026-11-24/25). A direct run now isolates itself: XDG_STATE_HOME and
+  run.sh's three cache redirections, under nvim's own per-process temp dir (gone when nvim exits), with one stderr line
+  saying where the state went. prun's worker homes carry the isolation marker, so they no longer print the warning.
+
 ## 2026-12-03 — tests/run.sh refuses a positional argument (CART-0980)
 
 - `tests/run.sh foo` silently dropped the word and ran the whole suite. It now exits 2 naming the filter that works

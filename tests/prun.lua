@@ -84,7 +84,7 @@ end
 local t0 = vim.uv.hrtime()
 local procs = {}
 for i, b in ipairs(bins) do
-    local state = vim.fn.tempname() .. '-state'
+    local state = vim.fn.tempname() .. '-cartograph-test-state' -- (the marker run.lua reads as isolated, CART-0585)
     vim.fn.mkdir(state, 'p')
     local times = vim.fn.tempname() .. '-times.tsv'
     b.state, b.times = state, times
