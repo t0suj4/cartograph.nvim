@@ -2,6 +2,18 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-04 — a keyed-table lgg matches every member it generalizes (CART-1605)
+
+- `A.generalize` of keyed tables (distinct string-literal keys) aligned fields by KEY and emitted the common ones in the
+  first member's order followed by one trailing hedge — but a `table` is matched by position, so a member that
+  inserted a field anywhere but the end (`t(a,b,c)` / `t(a,x,b,c)`), deleted one, or reordered got a template that
+  refused it, and instantiating that template with the member's own values did not rebuild it (measured in October:
+  5.6% of consecutive function-version pairs in our history). The key-aligned template is now used only where it is
+  sound — every member begins with exactly the common keys, in one order; elsewhere the kids take the sequence
+  alignment (LCS anchors, a hedge where the members differ), which matches and rebuilds every member.
+- The vendored donor test that pinned the old template for a REORDERED pair now expects the sound one and asserts both
+  members match; a new case pins key alignment where it holds.
+
 ## 2026-12-04 — a direct tests/run.lua run isolates its own state (CART-0585)
 
 - tests/run.sh gives the suite a throwaway state home (CART-0644), but running tests/run.lua DIRECTLY only warned

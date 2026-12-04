@@ -502,9 +502,25 @@ describe('survey §3.2: the keyed-table fragment of commutative generalization',
     it('positional generalization keeps only the field common to both, as an anchor; key alignment keeps the shared ones by key', function()
         -- ~~'(table ?h1...)'~~ since LCSJOIN.md the shared pair anchors the positional alignment; the pairs around it are two hedges
         assert.equals('(table ?h1... (pair "c" 3) ?h2...)', A.show(A.generalize({ t1, t2 }, { positional = true }).template.body))
+        -- ~~'(table (pair "a" ?h1) (pair "c" 3) ?h2...)'~~ (CART-1605): that key-aligned template refused t2 — a `table` is
+        -- matched by POSITION and t2 begins with "c" — so it was no generalization of t2. Members that do not begin with
+        -- the common keys in one order take the sequence alignment, which matches both.
         local g = A.generalize { t1, t2 }
-        assert.equals('(table (pair "a" ?h1) (pair "c" 3) ?h2...)', A.show(g.template.body))
+        assert.equals('(table ?h1... (pair "c" 3) ?h2...)', A.show(g.template.body))
+        local env = g.env or {}; env.self = g.template
+        assert.is_true(A.match(g.template, t1, env).ok)
+        assert.is_true(A.match(g.template, t2, env).ok)
+    end)
+
+    it('key alignment holds where it is sound: every member begins with the common keys, in one order (CART-1605)', function()
+        local u1 = tb(pr('a', lit(1)), pr('b', lit(2)), pr('c', lit(3)))
+        local u2 = tb(pr('a', lit(9)), pr('b', lit(2)))
+        local g = A.generalize { u1, u2 }
+        assert.equals('(table (pair "a" ?h1) (pair "b" 2) ?h2...)', A.show(g.template.body))
         assert.equals('{lit}', A.show_domain(g.template.holes.h1.domain))
+        local env = g.env or {}; env.self = g.template
+        assert.is_true(A.match(g.template, u1, env).ok)
+        assert.is_true(A.match(g.template, u2, env).ok)
     end)
 
     it('the fragment refuses when a key repeats or is not a literal (then it is positional)', function()

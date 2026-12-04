@@ -346,6 +346,26 @@ end
 -- value (a presence hole's `absent` IS a value), never shown to a summary
 local GONE = { k = 'gone' }
 local function is_gone(v) return v == GONE end
+-- ★ THE KEYED TEMPLATE IS MATCHED BY POSITION (CART-1605). table_lgg aligns fields by KEY and emits the common ones in
+-- the first member's order, then ONE trailing hedge for the rest — but a `table` term carries no `align`, so the
+-- matcher reads that template positionally. It matches every member only when each one BEGINS with exactly the common
+-- keys, in that order: an insertion anywhere but the end (`t(a,b,c)` / `t(a,x,b,c)`, 5.6% of consecutive function
+-- versions in our own history) or a reordering gave a template that refused its own input, and instantiating it with
+-- that member's values did not rebuild it. Outside that shape the kids take the sequence alignment (LCS anchors, a
+-- hedge where the members differ), which is sound for both. -> true when table_lgg's template matches every member
+local function keyed_positional(keyed)
+    local common = {}
+    for _, key in ipairs(keyed[1].order) do
+        local all = true
+        for i = 2, #keyed do if not keyed[i].map[key] then all = false; break end end
+        if all then common[#common + 1] = key end
+    end
+    for i = 1, #keyed do
+        local ord = keyed[i].order
+        for j = 1, #common do if ord[j] ~= common[j] then return false end end
+    end
+    return true
+end
 -- ── generalize: n-ary anti-unification, the operator (its helpers sit under the header of the same
 -- name above; the repetition analysis between them is what it calls) ───────────────────────
 function M.generalize(instances, opts)
@@ -638,7 +658,7 @@ function M.generalize(instances, opts)
         end
         if k == 'table' and not opts.positional and #live == n then
             local keyed = M.keyed_fields(ts)
-            if keyed then return table_lgg(ts, keyed) end
+            if keyed and keyed_positional(keyed) then return table_lgg(ts, keyed) end -- (else: the sequence path, CART-1605)
         end
         local lens, same = {}, true
         for _, i in ipairs(live) do
