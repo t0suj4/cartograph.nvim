@@ -4089,8 +4089,14 @@ describe('hedge-aware join: alignment is forced by one hedge hole, else by ident
     it('join takes the options generalize had: keyed tables, the linear variant, and grammars with boundary-named holes', function()
         local function pr(k, v) return node('pair', lit(k), v) end
         local r = A.join(node('table', pr('a', lit(1)), pr('b', lit(2)), pr('c', lit(3))), node('table', pr('a', lit(9)), pr('c', lit(3)), pr('d', lit(4))))
-        assert.equals('(table (pair "a" ?j1) (pair "c" 3) ?j2...)', A.show(r.template.body))
-        assert.equals('(seq (pair "b" 2))', A.show(r.left({}).j2))
+        -- ~~'(table (pair "a" ?j1) (pair "c" 3) ?j2...)'~~ with `left.j2 = (seq (pair "b" 2))` (CART-2377): that join
+        -- refused its own LEFT side — a `table` is matched by position and the left's second field is "b" — and its left
+        -- values rebuilt the fields as a, c, b. Neither side begins with the common keys (a, c), so the join is the
+        -- positional one, which matches and rebuilds both.
+        assert.equals('(table (pair "a" ?j1) (pair ?j2 ?j3) (pair ?j4 ?j5))', A.show(r.template.body))
+        assert.equals('"b"', A.show(r.left({}).j2))
+        assert.is_true(A.match(r.template, node('table', pr('a', lit(1)), pr('b', lit(2)), pr('c', lit(3))), { defs = {} }).ok)
+        assert.is_true(A.match(r.template, node('table', pr('a', lit(9)), pr('c', lit(3)), pr('d', lit(4))), { defs = {} }).ok)
         local rp = A.join(node('table', pr('a', lit(1)), pr('b', lit(2))), node('table', pr('a', lit(9)), pr('c', lit(3))), { positional = true })
         assert.equals('(table (pair "a" ?j1) (pair ?j2 ?j3))', A.show(rp.template.body))
         assert.equals('(f ?j1 ?j1)', A.show(A.join(node('f', lit(1), lit(1)), node('f', lit(2), lit(2))).template.body))

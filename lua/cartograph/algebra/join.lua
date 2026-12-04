@@ -503,7 +503,10 @@ function M.join(T1, T2, opts)
         end
         if a.k == 'table' and not opts.positional then
             local keyed = M.keyed_fields { a, b }
-            if keyed then return table_join(a, b, keyed) end
+            -- (only where the key-aligned table is matched by POSITION soundly: both sides BEGIN with the common keys,
+            -- in one order — else an insertion anywhere but the end, or a reorder, gave a join that refused its own
+            -- second input; the hedge alignment below covers both. CART-1605's rule, here for join: CART-2377)
+            if keyed and M.keyed_positional(keyed) then return table_join(a, b, keyed) end
         end
         local kids = lgg_hedge(a.kids, b.kids, a.k)
         if not kids then return fresh(a, b) end

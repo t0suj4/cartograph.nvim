@@ -367,7 +367,7 @@ local function is_gone(v) return v == GONE end
 -- versions in our own history) or a reordering gave a template that refused its own input, and instantiating it with
 -- that member's values did not rebuild it. Outside that shape the kids take the sequence alignment (LCS anchors, a
 -- hedge where the members differ), which is sound for both. -> true when table_lgg's template matches every member
-local function keyed_positional(keyed)
+function M.keyed_positional(keyed) -- (shared with join's table_join, CART-2377)
     local common = {}
     for _, key in ipairs(keyed[1].order) do
         local all = true
@@ -672,7 +672,7 @@ function M.generalize(instances, opts)
         end
         if k == 'table' and not opts.positional and #live == n then
             local keyed = M.keyed_fields(ts)
-            if keyed and keyed_positional(keyed) then return table_lgg(ts, keyed) end -- (else: the sequence path, CART-1605)
+            if keyed and M.keyed_positional(keyed) then return table_lgg(ts, keyed) end -- (else: the sequence path, CART-1605)
         end
         local lens, same = {}, true
         for _, i in ipairs(live) do

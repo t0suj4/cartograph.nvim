@@ -43,3 +43,19 @@ test('generalize: where every member begins with the common keys in one order, t
     -- call it an arity run)
     eq('fields', g2.notes and g2.notes.h2 and g2.notes.h2.why)
 end)
+
+-- CART-2377: join's table_join had the same shape — common keys in T1's order + one trailing hedge — and refused its
+-- own second input on an insertion anywhere but the end, or a reorder. Gated by the same rule (A.keyed_positional).
+test('join: the join of two keyed tables matches both sides, wherever a field is inserted (CART-2377)', function ()
+    for _, case in ipairs({ { 'abc', 'axbc' }, { 'ab', 'xab' }, { 'ab', 'abx' }, { 'ab', 'ba' }, { 'axbc', 'abc' } }) do
+        local a, b = t(unpack(chars(case[1]))), t(unpack(chars(case[2])))
+        local r = A.join(A.template(a, {}), A.template(b, {}))
+        local env = { defs = {} }
+        ok(A.match(r.template, a, env).ok, case[1] .. ' / ' .. case[2] .. ': the left side, ' .. A.show(r.template.body))
+        ok(A.match(r.template, b, env).ok, case[1] .. ' / ' .. case[2] .. ': the right side, ' .. A.show(r.template.body))
+    end
+    -- (where it is sound the key-aligned join stays: a common field's differing value is a column, not a hedge)
+    local function pr(k, v) return node('pair', L(k), L(v)) end
+    local r = A.join(A.template(node('table', pr('a', 1), pr('b', 2)), {}), A.template(node('table', pr('a', 9), pr('b', 2), pr('c', 3)), {}))
+    eq('(table (pair "a" ?j1) (pair "b" 2) ?j2...)', A.show(r.template.body))
+end)

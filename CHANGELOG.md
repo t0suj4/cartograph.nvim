@@ -2,6 +2,14 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-04 — the join of two keyed tables matches both sides (CART-2377)
+
+- `A.join` of keyed tables had CART-1605's shape: the common fields in the left side's order, then one trailing hedge,
+  matched by position — so a side that inserted a field anywhere but the end, or reordered, was refused by its own join
+  (and its mapped values rebuilt the fields out of order). The key-aligned join is now taken only where both sides
+  begin with the common keys in one order (`A.keyed_positional`, shared with generalize); elsewhere the positional
+  join, which matches and rebuilds both. The vendored donor test that pinned the old template now expects the sound one.
+
 ## 2026-12-04 — a claimed repetition's own inner repetition is defined (CART-1606)
 
 - When `A.generalize` claimed a hedge as a repetition whose UNIT itself claimed a repetition, the inner definition
