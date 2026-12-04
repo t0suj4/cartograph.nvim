@@ -95,7 +95,10 @@ function M.repetition(col, opts)
     if memo then
         local sig = {}
         for i, v in ipairs(col) do sig[i] = M.content_id(v) end -- (the TERM relation's hash — CART-1401)
-        mkey = table.concat(sig, '\1')
+        -- ★ AND THE PREFIX (CART-1606): the unit's inner holes are NAMED with it, so an answer computed under `u.`
+        -- (arity_divergence's head/tail probe) served to summarize_hedge's `h1.` call left every claimed unit's inner
+        -- holes as `?u.1` — sibling units sharing one name for different definitions
+        mkey = (opts.prefix or 'u.') .. '\2' .. table.concat(sig, '\1')
         if memo[mkey] ~= nil then return memo[mkey] or nil end
     end
     local function done(R) if memo and not (R and R.truncated) then memo[mkey] = R or false end return R end -- a truncated answer is not kept: a later call may have a larger budget
@@ -257,9 +260,20 @@ function M.summarize_hedge(h, col, opts)
         trivial = R and R.trivial or nil, truncated = R and R.truncated or nil,
         hypothesis = R and { rep_of = R.unit.template, period = R.period, head = R.head, tail = R.tail }
             or (#elems >= 2 and { rep_of = M.generalize(elems, { need = need, env = { defs = {} }, prefix = h .. '.', grammars = opts.grammars }).template } or nil) }
-    if R and d >= need then
+    -- ★ THE UNIT'S OWN DEFINITIONS TRAVEL WITH IT (CART-1606). R.unit was generalized in a THROWAWAY env (repetition's
+    -- lgg), so a repetition the unit claims inside itself (`?h1.1...` with domain rep(@h1.1.elem)) was defined only
+    -- there: the template referred to `@h1.1.elem` and every member it should cover refused — "unresolved @…". They are
+    -- copied in at the claim; their names are this hole's (the prefix above). A name already defined DIFFERENTLY is no
+    -- claim: binding it to the other definition would ACCEPT terms the unit does not cover.
+    local inner, clash = R and R.unit.env and R.unit.env.defs or {}, false
+    for k, dfn in pairs(inner) do
+        local have = env.defs[k]
+        if have ~= nil and have ~= dfn and not M.eq(have.body, dfn.body) then clash = true; break end
+    end
+    if R and d >= need and not clash then
         note.claimed = 'rep'
         local unit = h .. (R.period == 1 and '.elem' or '.unit')
+        for k, dfn in pairs(inner) do if env.defs[k] == nil then env.defs[k] = dfn end end
         env.defs[unit] = R.unit.template
         if R.head == 0 and R.tail == 0 then
             return { domain = M.rep(M.ref(unit), 0, nil, R.period), note = note, split = R }

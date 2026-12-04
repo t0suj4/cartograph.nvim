@@ -2,6 +2,17 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-04 — a claimed repetition's own inner repetition is defined (CART-1606)
+
+- When `A.generalize` claimed a hedge as a repetition whose UNIT itself claimed a repetition, the inner definition
+  existed only in the throwaway env the unit was generalized in: the template referred to it (`@u.1.elem`) and refused
+  its own members ("unresolved @…"), at need 2 and 3 alike. The unit's inner definitions now travel with the claim into
+  the caller's env.
+- They are NAMESPACED under the claimed hole (`h1.1.elem`, `h2.1.elem` for siblings): the repetition memo now keys on
+  the name prefix too, so an answer computed under `u.` is no longer served to a claim that names its holes `h1.`.
+  An inner name already defined differently in the env (one env reused across two generalize runs) makes no claim —
+  the hole stays an open hedge instead of covering the other run's shape.
+
 ## 2026-12-04 — a keyed-table lgg matches every member it generalizes (CART-1605)
 
 - `A.generalize` of keyed tables (distinct string-literal keys) aligned fields by KEY and emitted the common ones in the
