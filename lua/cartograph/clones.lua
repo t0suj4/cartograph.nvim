@@ -4327,6 +4327,10 @@ function M.families(store, opts)
                     for _ in pairs(f.template.holes or {}) do nh = nh + 1 end
                     out[#out + 1] = {
                         members = members, template = f.template, values = f.values,
+                        -- (the generalizer's env, ONE PER FAMILY — never merged across families, CART-1606: a template that
+                        -- claims a repetition names its unit `@h1.elem` there; without it the family cannot instantiate,
+                        -- match or classify its own members, CART-1618)
+                        env = f.env,
                         dl = f.dl, holes = nh,
                         fixed = alg.fixed_nodes(f.template.body),
                         collapsed = alg.is_collapsed(f.template),
@@ -4410,7 +4414,7 @@ function M.family_of(store, fn_id, opts)
                 end
                 local nh = 0
                 for _ in pairs(f.template.holes or {}) do nh = nh + 1 end
-                return { members = members, template = f.template, values = values,
+                return { members = members, template = f.template, values = values, env = f.env, -- (CART-1618)
                     dl = f.dl, holes = nh,
                     fixed = alg.fixed_nodes(f.template.body),
                     collapsed = alg.is_collapsed(f.template),
@@ -5339,7 +5343,7 @@ function M.family_edit(fam, op, opts)
     local Vs, n = {}, #(fam.members or {})
     for i = 1, n do Vs[i] = (fam.values or {})[i] or {} end
 
-    local okm, mig = pcall(A.migrate, T0, T1, Vs, opts.env)
+    local okm, mig = pcall(A.migrate, T0, T1, Vs, opts.env or fam.env) -- (the family's own env by default, CART-1618)
     if not okm or not mig then
         return nil, 'migrate failed: ' .. tostring(mig)
     end
@@ -5710,7 +5714,7 @@ function M.family_propagate(fam, i, text, store, opts)
     local I2 = alg.fn_term { exprs = exprs, locals = locals }
     if not I2 then return nil, 'the edited text did not convert to a term' end
 
-    local C = A.classify(fam.template, Vs[i], I2)
+    local C = A.classify(fam.template, Vs[i], I2, fam.env) -- (the family's env: a claimed repetition's unit, CART-1618)
     if not C then return nil, 'classify returned nothing' end
     local out = { kind = C.kind, why = C.why, hint = C.hint,
         proposal = C.proposal, region = C.region, hole = C.hole }
@@ -5727,7 +5731,7 @@ function M.family_propagate(fam, i, text, store, opts)
     -- predicate passes every negative test ever written. The clusters below stay
     -- nil for those kinds because `propagate` returns them nil, which is the
     -- answer we want and the one it is contracted to give.
-    local P = A.propagate(fam.template, C, Vs, i)
+    local P = A.propagate(fam.template, C, Vs, i, fam.env)
     if not P then return nil, 'propagate returned nothing' end
     -- the template the edit IMPLIES (widened domains for a value edit, the new fixed part for a template one) and
     -- the parsed edit itself: what a renderer needs to turn a commit back into TEXT (txn_plan_propagate)
@@ -5902,7 +5906,7 @@ function M.family_member_text(fam, P, i, text, j, store, change)
     if not eo then return nil, 'the rendered member does not reparse: ' .. tostring(pwhy) end
     local _, _, _, exprs, locals = fn_rows(eo)
     local got = require('cartograph.algebra').fn_term { exprs = exprs, locals = locals }
-    local want = change.values and A.instantiate(P.new_template or fam.template, change.values).term
+    local want = change.values and A.instantiate(P.new_template or fam.template, change.values, fam.env).term -- (CART-1618)
     if not (got and want and A.eq(got, want)) then
         return nil, 'the rendered member reparsed to something other than its predicted values'
     end
@@ -5979,7 +5983,7 @@ function M.family_steps(fam, ops, opts)
                 why = ('%s: %s'):format(tostring(op.op), tostring(rwhy)) }
             return steps
         end
-        local okm, mig = pcall(A.migrate, T, T2, Vs, opts.env)
+        local okm, mig = pcall(A.migrate, T, T2, Vs, opts.env or fam.env) -- (CART-1618)
         if not okm or not mig then
             steps[#steps + 1] = { i = k, op = op, refused = true,
                 why = ('%s: migrate failed: %s'):format(tostring(op.op), tostring(mig)) }

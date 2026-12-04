@@ -2,6 +2,17 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-04 — a near-clone family carries its generalizer's env (CART-1618)
+
+- A family whose template claims a REPETITION (`?h1...`, domain `@h1.elem{0,}`) names its unit in the env generalize
+  returned. `A.partition` kept it, but clones dropped it from the family records (`clones.families`,
+  `clones.family_of`), so the family could not instantiate, match or classify its own members: a propagation through it
+  was refused as "domain refuses h1: element 1: unresolved @h1.elem", and a template edit (`family_edit`,
+  `family_steps`) dropped members for the same reason. The family now carries `env` (one per family, never merged —
+  CART-1606) and classify / propagate / instantiate / migrate pass it (migrate's `opts.env` still wins).
+- A propagation through such a family now reaches the renderer, which refuses for its own, real reasons — a repetition
+  hole has no single site, the donor and the template disagree on arity (CART-1155).
+
 ## 2026-12-04 — the join of two keyed tables matches both sides (CART-2377)
 
 - `A.join` of keyed tables had CART-1605's shape: the common fields in the left side's order, then one trailing hedge,
