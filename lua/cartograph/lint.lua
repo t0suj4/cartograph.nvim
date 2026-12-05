@@ -1746,6 +1746,18 @@ end
 local function refusal_sites(data)
     local by_id, by_name, by_trunc = {}, {}, {}
     local cv = callview.of(data)
+    -- (each candidate's ARITY rides with the site, and the call's ARGUMENT COUNT — the information that shows an arity
+    -- refusal is decidable, CART-1385 / F17: "the evidence lists the sites and their candidate counts, but not …")
+    local node_of
+    local function arity(id)
+        if not node_of then
+            node_of = {}
+            for _, n in ipairs(data.nodes or {}) do node_of[n.id] = n end
+        end
+        local n = node_of[id]
+        if not (n and n.params) then return nil end
+        return n.variadic and (#n.params .. '+') or #n.params
+    end
     for i = 1, cv.n do
         local r = cv.get(i, 'refused')
         if r then
@@ -1755,12 +1767,32 @@ local function refusal_sites(data)
             -- count and nothing carried the true one, so two verbs answered
             -- 8 and 19 about the SAME refusal and the smaller one was the number
             -- deciding deletability. `candidates_total` is what the refusal saw.
+            -- (the WRITTEN argument count. argv is folded at ingest: the columnar store answers through the view, a record
+            -- through argv.lua's dual-mode accessors — the view's record path reads the raw table the fold removed. A Lua
+            -- `:` call records its receiver as argv[1] (argv.lua's header), which is no written argument)
+            local nargs, kind_at
+            if data._callstore then
+                nargs, kind_at = cv.argn(i), function (j) return cv.aget(i, j, 'k') end
+            else
+                local A, rec = require('cartograph.argv'), (data.calls or {})[i]
+                nargs = rec and A.n(rec) or 0
+                kind_at = function (j) local a = A.at(rec, j); return a and a.k end
+            end
+            local spread = false
+            for j = 1, nargs do if kind_at(j) == 'spread' then spread = true end end
+            if nargs > 0 and cv.get(i, 'method') then nargs = nargs - 1 end
+            local arities
+            for _, cand in ipairs((type(r) == 'table' and r.cands) or {}) do
+                local a = arity(type(cand) == 'table' and cand.id or cand)
+                if a ~= nil then arities = arities or {}; arities[#arities + 1] = a end
+            end
             local site = { file = cv.get(i, 'file'), callee = cv.get(i, 'callee'),
                 line = cat and (atr.sl(cat) + 1) or nil,
                 rule = (type(r) == 'table' and r.rule) or nil,
                 candidates = kept,
                 candidates_total = (type(r) == 'table' and r.n) or nil,
-                truncated = tsutil.truncated(r) or nil }
+                truncated = tsutil.truncated(r) or nil,
+                argc = (not spread) and nargs or nil, arities = arities }
             for _, cand in ipairs((type(r) == 'table' and r.cands) or {}) do
                 local id = type(cand) == 'table' and cand.id or cand
                 local l = by_id[id]; if not l then l = {}; by_id[id] = l end
@@ -1978,6 +2010,7 @@ function M.alibi(store)
                         row = { file = s.file, line = s.line, callee = s.callee,
                             rule = s.rule, candidates = s.candidates,
                             candidates_total = s.candidates_total, truncated = s.truncated,
+                            argc = s.argc, arities = s.arities, -- (CART-1385: is the refusal decidable by arity?)
                             matched = matched, ways = { matched } }
                         row_of[s] = row
                         sites[#sites + 1] = row

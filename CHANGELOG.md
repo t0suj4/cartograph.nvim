@@ -2,6 +2,18 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-05 — arity decides a chained Java call on an inferred receiver; refusal evidence carries argc and arities (CART-1385)
+
+- `Beans.getBean(AttachmentChecker.class).isValid(file)`: the receiver's type was inferred (class-literal), but
+  AttachmentChecker overloads `isValid` on arity (File / File, Set, String, Set), so the chain stayed refused. The
+  return-type rounds now let the call's argument count choose among overloads of ONE class, by the arity pass's own
+  rule (a fixed arity before varargs; a same-count type overload, or varargs beside a fixed arity, stays refused; two
+  same-named classes are never chosen between). The design corpus's java-locator-callee arms all resolve as wanted;
+  its negative guards stay refused. Cache v440.
+- The `refusal-shadow` evidence sites (alibi / edges_callers) carry `argc` (the call's written argument count — a Lua
+  `:` call's receiver not counted) and `arities` (each candidate's parameter count, `n+` for varargs): what shows an
+  arity refusal is decidable.
+
 ## 2026-12-05 — luajs refuses a chunk LuaJIT itself rejects, with the compiler's message (CART-1209)
 
 - The Lua -> JS emitter translated programs Lua's own compiler rejects — a module-level `break` became a JS

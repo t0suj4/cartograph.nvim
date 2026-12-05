@@ -5056,10 +5056,26 @@ local function resolve_returns(cv, node_index, exact, addref, data)
                     local sep = (M.spec[clang] and M.spec[clang].methodsep) or '::'
                     local rkey = ret .. sep .. ccallee
                     local fit, dup
+                    local own_cands = {}
                     for _, node in ipairs(exact[rkey] or {}) do
                         if elang_for(node.file) == clang then
                             if fit then dup = true else fit = node end
+                            own_cands[#own_cands + 1] = node
                         end
+                    end
+                    -- ★ ARITY AT THE CALLEE END (CART-1385, F17): the receiver's type is known now — `Beans.getBean(X.class)
+                    -- .isValid(file)` lands on X — and X overloads the method on arity (isValid(File) / isValid(File, Set,
+                    -- String, Set)), so the corpus index holds two and the chain stayed refused. The call's ARGUMENT COUNT
+                    -- decides it, by the arity pass's own sound rule (M._arity_pick: fixed arity before varargs, a same-
+                    -- count type overload never), and only among overloads of ONE class: one file, one nested-class path —
+                    -- a same-named class elsewhere is another receiver, never an overload
+                    if dup and M.spec[clang] and M.spec[clang].arity_overloads then
+                        local one = true
+                        for _, node in ipairs(own_cands) do
+                            if node.file ~= own_cands[1].file or node.cpath ~= own_cands[1].cpath then one = false; break end
+                        end
+                        local pick = one and M._arity_pick(own_cands, cget(ci, 'argv')) or nil
+                        if pick then fit, dup = pick, false end
                     end
                     -- ★ THE PROFILE ANSWERS WHERE THE CORPUS CANNOT. `ret` names
                     -- a library interface, so `exact` was never going to hold it;
@@ -6011,6 +6027,25 @@ end
 --- Only a COMPLETE candidate list is read (tsutil.complete): a truncated one may hide the real overload. A call
 --- with a spread argument has no knowable count. A tail join across classes is never decided here — choosing by
 --- arity between two classes would be guessing the receiver's type.
+--- the ONE overload an argument count decides, among candidates the caller has already established are overloads of
+--- ONE class (CART-0676's sound subset, shared with the return-type rounds — CART-1385): exactly one FIXED overload takes
+--- the count and no VARARGS one accepts it, or no fixed one takes it and exactly one varargs one does (count >= its
+--- prefix). A spread argument has no count; a synthesized member with no parameter list has no arity. -> node | nil
+function M._arity_pick(cands, argv)
+    if not argv then return nil end
+    local argc = #argv
+    for _, a in ipairs(argv) do if a.k == 'spread' then return nil end end
+    local fixed, var = {}, {}
+    for _, nd in ipairs(cands) do
+        if nd.synth and nd.params == nil then return nil end
+        local np = #(nd.params or {})
+        if nd.variadic then
+            if argc >= np then var[#var + 1] = nd end
+        elseif argc == np then fixed[#fixed + 1] = nd end
+    end
+    return (#fixed == 1 and #var == 0 and fixed[1]) or (#fixed == 0 and #var == 1 and var[1]) or nil
+end
+
 function M._resolve_arity(cv, node_index, addref)
     local cget, cset = cv.get, cv.set
     local n = 0
@@ -6025,9 +6060,7 @@ function M._resolve_arity(cv, node_index, addref)
             local _, sp = elang_for(cget(i, 'file'))
             local argv = sp and sp.arity_overloads and full:match('^[%w_$]+::[%w_$]+$') and cget(i, 'argv')
             if argv then
-                local argc, spread = #argv, false
-                for _, a in ipairs(argv) do if a.k == 'spread' then spread = true end end
-                local fixed, var, same = {}, {}, not spread
+                local takes, same = {}, true
                 -- (one class: the call's own path when it names one — candidates on ANOTHER path are another class's, not
                 -- its overloads; without one, every candidate must share a path. A candidate with NO path (nil) is a
                 -- member the spec could not place, and refuses the call)
@@ -6046,17 +6079,9 @@ function M._resolve_arity(cv, node_index, addref)
                         if path and nd.cpath ~= path then same = false; break end
                         path = nd.cpath
                     end
-                    -- (a synthesized member with no parameter list has no count to compare: unknown, refuse)
-                    if take and nd.synth and nd.params == nil then same = false; break end
-                    if take then
-                        local np = #(nd.params or {})
-                        if nd.variadic then
-                            if argc >= np then var[#var + 1] = nd end
-                        elseif argc == np then fixed[#fixed + 1] = nd end
-                    end
+                    if take then takes[#takes + 1] = nd end
                 end
-                local pick = same and ((#fixed == 1 and #var == 0 and fixed[1])
-                    or (#fixed == 0 and #var == 1 and var[1])) or nil
+                local pick = same and M._arity_pick(takes, argv) or nil
                 if pick then
                     cset(i, 'to', pick.id)
                     cset(i, 'refused', nil)
