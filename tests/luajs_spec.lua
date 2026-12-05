@@ -642,10 +642,11 @@ end)
 
 test('luajs: a construct with no faithful form is REFUSED by name, the module still parses, and a pack gap BREAKS loudly at run time', function ()
     if not ready() then skip 'no lua parser / node' end
-    -- (every Lua goto now has a structured form; an ATTRIBUTE is the construct still refused)
+    -- (every Lua goto now has a structured form; an ATTRIBUTE is the construct still refused — and since CART-1209 by
+    -- the compiler itself: `<const>` is not LuaJIT syntax, so the whole chunk is no program in the emitter's dialect)
     local out, js, refusals = js_out('print(1)\nlocal x <const> = 2\nprint(x)\n')
-    ok(#refusals >= 1 and refusals[1].kind == 'attribute', vim.inspect(refusals))
-    ok(js:find('$abort("attribute', 1, true), 'the refusal sits at its place')
+    ok(#refusals == 1 and refusals[1].kind == 'compile' and refusals[1].why:find("near '<'", 1, true), vim.inspect(refusals))
+    ok(js:find('$abort("compile', 1, true), 'the refusal aborts the chunk by name')
     ok(out:find('LuaBreak', 1, true) or out:find('no faithful JS form', 1, true), 'running it reaches the refusal loudly: ' .. out)
     local out2 = js_out("print(('%q'):format('x'))\n")
     ok(out2:find('no faithful JS form: string.format %q', 1, true), 'a pack gap is a named break, never an approximation: ' .. out2)
@@ -813,4 +814,32 @@ print(a[1], d.q)]])
     ok(js:find('let a = $arr()', 1, true), js)
     ok(js:find('let r = $rec("name", "x")', 1, true), js)
     ok(js:find('let d = $map()', 1, true), js)
+end)
+
+-- CART-1209: tree-sitter parses programs Lua's own compiler rejects, and the emitter translated them — a module-level
+-- `break` became a JS `break;` node cannot parse (58,585 of CONTROL's rejected programs at size 8). Lua's `load`
+-- decides now, and the refusal carries its message: no hand-kept list of static rules.
+test('luajs: a chunk Lua itself REJECTS refuses with the compiler\'s message — never translated (CART-1209)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    if not rawget(_G, 'jit') then skip 'not LuaJIT: the dialect\'s compiler is not the host\'s' end
+    local cases = {
+        ['break\n'] = 'no loop to break',                                        -- outside any loop
+        ['if x then break end\n'] = 'no loop to break',                          -- inside an if, still no loop
+        ['do goto l end\nlocal x = 1\n::l::\nprint(x)\n'] = 'jumps into the scope', -- a jump into a local's scope
+        ['goto nowhere\n'] = 'undefined label',
+        ['x = 1 // 2\n'] = "unexpected symbol near '/'",                         -- 5.3's floor division: not LuaJIT
+    }
+    for src, msg in pairs(cases) do
+        local js, refusals = L.emit(src, 'bad.lua')
+        eq(1, #refusals, src .. ': ' .. vim.inspect(refusals))
+        eq('compile', refusals[1].kind, src)
+        local _, lua_err = load(src, '=bad.lua', 't')
+        eq(lua_err, refusals[1].why, 'the refusal IS Lua\'s own message')
+        ok(tostring(refusals[1].why):find(msg, 1, true), src .. ': ' .. tostring(refusals[1].why))
+        ok(not js:find('\nbreak;', 1, true), 'no stray JS break: ' .. js)
+        ok(js:find('$abort(', 1, true), 'the chunk aborts by name')
+    end
+    -- a program Lua accepts is translated as before
+    local _, ok_refusals = L.emit('local t = {}\nfor i = 1, 3 do if i == 2 then break end t[#t + 1] = i end\nreturn t\n', 'good.lua')
+    eq({}, ok_refusals)
 end)

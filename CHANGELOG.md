@@ -2,6 +2,14 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-05 — luajs refuses a chunk LuaJIT itself rejects, with the compiler's message (CART-1209)
+
+- The Lua -> JS emitter translated programs Lua's own compiler rejects — a module-level `break` became a JS
+  `break;` that node cannot parse. Before emitting, the chunk now goes through LuaJIT's own `load` (text only,
+  compiled and never run); a rejected chunk is one `compile` refusal carrying Lua's message (`no loop to break`,
+  `jumps into the scope of local 'x'`, `undefined label`, `unexpected symbol near '/'` for 5.3's `//`), and the
+  module aborts by name. A `<const>` / `<close>` attribute (not LuaJIT syntax) is now refused this way too.
+
 ## 2026-12-05 — a run option is declared once; an unknown one is refused, never dropped (CART-1189)
 
 - `tactic.run` and `toolbelt.run` rebuilt their options from hand-listed subsets, so an option a layer did not list

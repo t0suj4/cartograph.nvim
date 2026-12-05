@@ -484,7 +484,17 @@ function M.emit(src, file, opts)
 
     local top = scope(nil)
     -- a source the lossless reader refuses (an error or MISSING node) has no terms to match: the chunk refuses by name
-    local body = unread and (refuse(root, 'read', tostring(unread)) .. ';\n') or block(root, top, nil)
+    -- ★ AND SO DOES ONE LUA ITSELF REJECTS (CART-1209): tree-sitter parses `break` outside a loop, `return` not last in
+    -- its block, a jump into a local's scope — the emitter translated them (a module-level `break;` that node cannot
+    -- parse; 58,585 rejected programs of the CONTROL family at size 8 emitted without a refusal). The answer is the
+    -- real compiler's, not a list of rules: Lua's own `load` (text only, compiled and never run) decides, and the
+    -- refusal carries its message. ⚠ THE DIALECT IS LUAJIT'S (the pack, the attributes note above), so only LuaJIT's own
+    -- `load` is its compiler: a host on PUC Lua 5.1 would reject `goto`, which LuaJIT and this emitter take
+    local compiled, cerr = true, nil
+    if not unread and rawget(_G, 'jit') then compiled, cerr = load(src, '=' .. tostring(file), 't') end
+    local body = (unread and (refuse(root, 'read', tostring(unread)) .. ';\n'))
+        or (not compiled and (refuse(root, 'compile', tostring(cerr)) .. ';\n'))
+        or block(root, top, nil)
     local pack = opts.pack or './$pack.js'
     local names = '$forprep, $t, $and, $or, $mv, $1, $all, $adj, $arr, $rec, $map, $idx, $set, $len, $m, $call, $mappos, $add, $sub, $mul, $div, $mod, $pow, $neg, $cat, $eq, $lt, $le, $gt, $ge, $abort, $G'
     -- the CHUNK is a function of its varargs, as a Lua chunk is: require passes the module name (nvim's own modules
