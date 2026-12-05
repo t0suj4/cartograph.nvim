@@ -3737,14 +3737,10 @@ function M.render(tmpl, subs, donor_src, opts)
         elseif v.encloses then
             return nil, 'a hole whose span is its ENCLOSING expression cannot be '
                 .. 'written to (operator holes)', { at = v.at, kind = v.kind }
-        elseif at.sl(v.at) ~= at.el(v.at) then
-            -- ⚠ FIRST-CUT REFUSAL, with its population measured rather than
-            -- assumed small: a multi-line hole span. The splice below rebases a
-            -- span into the donor's own coordinates and rewrites ONE line, which
-            -- is exactly the assumption `txn.edit_file` makes and never states.
-            return nil, 'a hole spanning more than one line is not renderable yet',
-                { at = v.at, kind = v.kind }
         else
+            -- (a MULTI-LINE span is spliced too, CART-1155: a repetition hole's run is whole statements, and an anchored
+            -- run carries its separator — it was the first cut's refusal, 'a hole spanning more than one line is not
+            -- renderable yet', from a splicer that rewrote ONE line; the splice below works on offsets)
             reps[#reps + 1] = { at = v.at, to = text, kind = v.kind, key = key }
         end
     end
@@ -3780,13 +3776,21 @@ function M.render(tmpl, subs, donor_src, opts)
     local dtext = slice(lines, tmpl.donor.at)
     if not dtext then return nil, 'the donor source does not reach the donor span' end
     local dlines = as_lines(dtext)
+    -- (each line's byte offset in the donor text: a span becomes [s, e) offsets, so a multi-line one splices like any)
+    local lstart, acc = {}, 0
+    for k, l in ipairs(dlines) do lstart[k] = acc; acc = acc + #l + 1 end
+    local function offset(line, col)
+        local l = line - dsl
+        if l < 0 or l > del - dsl or not dlines[l + 1] then return nil end
+        local c = col - ((line == dsl) and dsc or 0)
+        if c < 0 or c > #dlines[l + 1] then return nil end
+        return lstart[l + 1] + c
+    end
     for _, r in ipairs(reps) do
-        local l = at.sl(r.at) - dsl
-        if l < 0 or l > del - dsl then
+        r.s, r.e = offset(at.sl(r.at), at.sc(r.at)), offset(at.el(r.at), at.ec(r.at))
+        if not (r.s and r.e) or r.e < r.s then
             return nil, 'a hole lies outside its own donor', { key = r.key }
         end
-        local off = (at.sl(r.at) == dsl) and dsc or 0
-        r.line, r.sc, r.ec = l, at.sc(r.at) - off, at.ec(r.at) - off
     end
     -- ★ RIGHTMOST-FIRST, AND THE REASON IS WORTH KEEPING: two replacements on one
     -- line applied left to right have the first shift the second's columns and
@@ -3796,15 +3800,16 @@ function M.render(tmpl, subs, donor_src, opts)
     -- headless index flows load it) and assumes single-line reps without saying
     -- so. The oracle below verifies this one far past that.
     table.sort(reps, function (a, b)
-        if a.line ~= b.line then return a.line > b.line end
-        return a.sc > b.sc
+        if a.s ~= b.s then return a.s > b.s end
+        return a.e > b.e
     end)
+    local out = dtext
+    local floor -- (the previous splice's start: spans that overlap after the subsumption pruning cannot both be written)
     for _, r in ipairs(reps) do
-        local l = dlines[r.line + 1]
-        if not l then return nil, 'a hole lies outside its own donor', { key = r.key } end
-        dlines[r.line + 1] = l:sub(1, r.sc) .. r.to .. l:sub(r.ec + 1)
+        if floor and r.e > floor then return nil, 'two hole spans overlap', { key = r.key } end
+        out = out:sub(1, r.s) .. r.to .. out:sub(r.e + 1)
+        floor = r.s
     end
-    local out = table.concat(dlines, '\n')
     local detail = { subsumed = subsumed, verified = false }
 
     -- ★★★ THE BRACKET BUG, AND WHY VERIFICATION IS NOT OPTIONAL POLISH.
@@ -4472,9 +4477,52 @@ end
 --- its span runs from row a's start to the furthest end in the run. Refused, named: a run that crosses a nesting
 --- boundary; a run whose rows carry no span; a run of non-row kids (expression lists: not this ruling's). An EMPTY run
 --- keeps today's refusal — its policy (refuse vs insert after the preceding sibling) is UNDECIDED.
-local REP_EMPTY = 'an empty repetition run has no site (the empty-run policy is undecided, CART-1155)'
-local function run_site(ik, a, b, base)
-    if b < a then return nil, REP_EMPTY end
+--- ★ AN EMPTY RUN IS A DECISION, NOT A REFUSAL (the user's ruling, 2026-12-05 14:04: "emit the candidate insertion
+--- positions (preceding sibling, following sibling, block start, where other members place the run) as reviewable nodes
+--- with their evidence; the decider picks, even when there is only one"). With no ANCHOR chosen for the hole, an empty
+--- run answers its candidates — each a zero-width position in this member with the rows that justify it — and the
+--- caller turns them into decisions. An anchor names how EVERY member's run is cut, so the separator travels with the
+--- run on the anchored side and an insertion lands with its layout:
+---   after-preceding   the run hangs after the statement before it: [preceding's end .. run's end]
+---   before-following  the run stands before the statement after it: [run's start .. following's start]
+---   block-start       the run opens its block (a member whose run does not is refused): [run's start .. following's start]
+local REP_EMPTY = 'an empty repetition run: the decider picks its insertion position (CART-1155)'
+local ANCHORS = { ['after-preceding'] = true, ['before-following'] = true, ['block-start'] = true }
+local function zero(line, char) return { start = { line = line, char = char }, ['end'] = { line = line, char = char } } end
+local function row_info(r, idx)
+    return r and { row = idx, line = r.at and (at.sl(r.at) + 1) or nil, parent = r.parent, pol = r.pol } or nil
+end
+local function run_site(ik, a, b, base, anchor)
+    local prev, nxt = ik[a - 1], ik[b + 1]
+    if prev and not (prev.k == 'row' and prev.at) then prev = nil end
+    if nxt and not (nxt.k == 'row' and nxt.at) then nxt = nil end
+    if b < a then
+        -- the block the gap sits in: the following statement's region (its first statement is the block's start)
+        local first
+        if nxt then
+            for x = 1, #ik do
+                local r = ik[x]
+                if r.k == 'row' and r.at and r.parent == nxt.parent and r.pol == nxt.pol then first = r; break end
+            end
+        end
+        local pos = {
+            ['after-preceding'] = prev and zero(at.el(prev.at), at.ec(prev.at)) or nil,
+            ['before-following'] = nxt and zero(at.sl(nxt.at), at.sc(nxt.at)) or nil,
+            ['block-start'] = first and zero(at.sl(first.at), at.sc(first.at)) or nil,
+        }
+        if anchor then
+            if not ANCHORS[anchor] then return nil, ('unknown anchor %s'):format(tostring(anchor)) end
+            if not pos[anchor] then return nil, ('an empty repetition run has no %s position here'):format(anchor) end
+            return { k = 'seq', run = 0, at = pos[anchor], anchor = anchor }
+        end
+        local ev = { preceding = row_info(prev, base + a - 1), following = row_info(nxt, base + b + 1),
+            block_first = row_info(first, nil) }
+        local cands = {}
+        for _, name in ipairs({ 'after-preceding', 'before-following', 'block-start' }) do
+            if pos[name] then cands[#cands + 1] = { anchor = name, at = pos[name], evidence = ev } end
+        end
+        return nil, REP_EMPTY, cands
+    end
     for x = a, b do
         local r = ik[x]
         if not (r and r.k == 'row') then return nil, 'a repetition run of non-statement kids has no single site' end
@@ -4489,20 +4537,37 @@ local function run_site(ik, a, b, base)
         local pi = ik[x].parent
         if not ((pi == P and ik[x].pol == R) or inrun(pi)) then return nil, 'a repetition run crosses a nesting boundary' end
     end
-    local nxt = ik[b + 1]
-    if nxt and inrun(nxt.parent) then return nil, 'a repetition run crosses a nesting boundary' end
+    if ik[b + 1] and inrun(ik[b + 1].parent) then return nil, 'a repetition run crosses a nesting boundary' end
     local s0 = ik[a].at
     local el, ec = at.el(s0), at.ec(s0)
     for x = a + 1, b do
         local e = ik[x].at
         if at.el(e) > el or (at.el(e) == el and at.ec(e) > ec) then el, ec = at.el(e), at.ec(e) end
     end
-    return { k = 'seq', run = b - a + 1,
-        at = { start = { line = at.sl(s0), char = at.sc(s0) }, ['end'] = { line = el, char = ec } } }
+    -- (where this member places its run, relative to its neighbours: the evidence a family reads for "where other
+    -- members place the run")
+    local psib = prev ~= nil and prev.parent == P and prev.pol == R
+    local nsib = nxt ~= nil and nxt.parent == P and nxt.pol == R
+    local rel = { ['after-preceding'] = psib or nil, ['before-following'] = nsib or nil,
+        ['block-start'] = (not psib and nsib) or nil }
+    local sl, sc = at.sl(s0), at.sc(s0)
+    if anchor then
+        if not ANCHORS[anchor] then return nil, ('unknown anchor %s'):format(tostring(anchor)) end
+        if anchor == 'after-preceding' then
+            if not psib then return nil, 'the run has no preceding statement in its block to hang after' end
+            sl, sc = at.el(prev.at), at.ec(prev.at)
+        else
+            if not nsib then return nil, 'the run has no following statement in its block to stand before' end
+            if anchor == 'block-start' and psib then return nil, 'the run does not open its block' end
+            el, ec = at.sl(nxt.at), at.sc(nxt.at)
+        end
+    end
+    return { k = 'seq', run = b - a + 1, rel = rel, anchor = anchor,
+        at = { start = { line = sl, char = sc }, ['end'] = { line = el, char = ec } } }
 end
 
-local function hole_sites(tmpl, inst)
-    local sites = {}
+local function hole_sites(tmpl, inst, anchors)
+    local sites, cands = {}, nil
     local function walk(t, i)
         if t == nil or i == nil then return 'the donor does not reach the template' end
         if t.k == 'hole' then
@@ -4534,9 +4599,12 @@ local function hole_sites(tmpl, inst)
             end
             -- (`base`: a kid at list position x is row x of the function only in the function's OWN row list — the
             -- top seq; a run nested deeper has no row index, and run_site refuses it as non-statement kids)
-            local site, why = run_site(ik, rp, #ik - tail, 0)
-            if not site then return why end
             local h = tk[rp].h
+            local site, why, cs = run_site(ik, rp, #ik - tail, 0, anchors and anchors[h])
+            if not site then
+                if cs then cands = { hole = h, candidates = cs } end
+                return why
+            end
             sites[h] = sites[h] or {}
             sites[h][#sites[h] + 1] = site
             return nil
@@ -4549,7 +4617,7 @@ local function hole_sites(tmpl, inst)
         return nil
     end
     local why = walk(tmpl, inst)
-    if why then return nil, why end
+    if why then return nil, why, cands end
     return sites
 end
 
@@ -4885,8 +4953,14 @@ function M.family_template(fam, store, opts)
     local alg = require 'cartograph.algebra'
     local aok, awhy = alg.available()
     if not aok then return nil, 'algebra unavailable: ' .. tostring(awhy) end
-    local sites, swhy = hole_sites(body, alg.fn_term(donor))
-    if not sites then return nil, swhy end
+    -- (opts.anchors: how a repetition hole's run is cut, chosen by the decider for an empty run — CART-1155)
+    local sites, swhy, scands = hole_sites(body, alg.fn_term(donor), opts.anchors)
+    if not sites then return nil, swhy, scands end
+    -- where this member places each non-empty run (the evidence for "where other members place the run")
+    local runrel = {}
+    for h, occs in pairs(sites) do
+        for _, v in ipairs(occs) do if v.rel then runrel[h] = v.rel end end
+    end
 
     local varying, by_hole, params = {}, {}, {}
     local unkeyed, spanless = 0, {}
@@ -4940,7 +5014,7 @@ function M.family_template(fam, store, opts)
         alignable = true,
         donor = { at = drng, id = donor.id, file = donor.file, name = donor.name },
         varying = varying, by_hole = by_hole, params = params, order = hk,
-        unkeyed = unkeyed, spanless = spanless,
+        unkeyed = unkeyed, spanless = spanless, runrel = runrel,
     }
 end
 
@@ -5863,9 +5937,9 @@ end
 -- reparse. `render` itself runs unverified here because its own verify is the element-template matcher.
 
 --- member j's OWN text for each hole (the first occurrence's span), its template record, and its source lines
-local function own_hole_texts(fam, store, j)
-    local tmpl, why = M.family_template(fam, store, { donor = j })
-    if not tmpl then return nil, why end
+local function own_hole_texts(fam, store, j, anchors)
+    local tmpl, why, cands = M.family_template(fam, store, { donor = j, anchors = anchors })
+    if not tmpl then return nil, why, cands end
     if (tmpl.unkeyed or 0) > 0 then
         return nil, ('%d hole(s) have no source span in %s'):format(tmpl.unkeyed, tostring(tmpl.donor.name))
     end
@@ -5901,16 +5975,17 @@ end
 ---@param change table  { holes = { [h] = true } (holes j takes from the edit), template = bool, values = V (j's
 ---                     predicted values under the new template) }
 ---@return table|nil { text, at, file, id } | nil, why
-function M.family_member_text(fam, P, i, text, j, store, change)
+function M.family_member_text(fam, P, i, text, j, store, change, anchors)
     local A = require('cartograph.algebra').load()
     if not A then return nil, 'algebra unavailable' end
-    local own, tmpl_j, src_j, lines_j = own_hole_texts(fam, store, j)
-    if not own then return nil, tmpl_j end
+    -- (an empty run answers its candidate positions as the third value: the caller makes them decisions, CART-1155)
+    local own, tmpl_j, src_j, lines_j = own_hole_texts(fam, store, j, anchors)
+    if not own then return nil, tmpl_j, src_j end
     local body = (P.new_template and P.new_template.body) or fam.template.body
     -- the new value texts, read off the EDITED text at each hole's span
     local etext = as_lines(text)
-    local esites, ewhy = hole_sites(body, P.edited)
-    if not esites then return nil, 'the edit does not walk against the template: ' .. tostring(ewhy) end
+    local esites, ewhy, ecands = hole_sites(body, P.edited, anchors)
+    if not esites then return nil, 'the edit does not walk against the template: ' .. tostring(ewhy), ecands end
     local edited = {}
     for h, occs in pairs(esites) do
         local ext = occs[1] and M.term_extent(occs[1])
@@ -5932,7 +6007,7 @@ function M.family_member_text(fam, P, i, text, j, store, change)
         out = r
     else
         -- the surface check: j rendered from i's ORIGINAL text with j's own hole texts must BE j
-        local _, tmpl_i, src_i = own_hole_texts(fam, store, i)
+        local _, tmpl_i, src_i = own_hole_texts(fam, store, i, anchors)
         if not tmpl_i then return nil, 'the origin has no renderable template' end
         if j ~= i then
             local isubs = {}

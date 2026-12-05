@@ -10,6 +10,8 @@
 --     text   that member's NEW source text
 --     scope  'member' (default) | 'class' | 'all' (the VALUE part: who takes the new value — the algebra's own
 --            commit scopes) | 'clean' (the TEMPLATE part: every member migrate keeps) | { indices }
+--     anchors  { [hole] = 'after-preceding' | 'before-following' | 'block-start' } — how a repetition hole's run is
+--            cut, the decider's answer to a `propagate-placement` decision (CART-1155)
 --
 -- ★★★ THE SCOPE IS A DECISION, and the design sentence is the user's (PROPAGATE.md): an edit lands on one instance;
 -- whether the abstraction applies elsewhere is an OPERATOR decision, made per cluster. So without a scope the plan
@@ -25,6 +27,51 @@ local M = {}
 local txn = require 'cartograph.txn'
 local atr = require 'cartograph.at'
 local hazard = require 'cartograph.hazard'
+
+--- ★ AN EMPTY RUN IS THE DECIDER'S (CART-1155, the user's ruling: "emit the candidate insertion positions (preceding
+--- sibling, following sibling, block start, where other members place the run) as reviewable nodes with their evidence;
+--- the decider picks, even when there is only one"). One `propagate-placement` DECISION per candidate: its fix re-plans
+--- with that anchor, its evidence the rows that justify it. "Where other members place the run" is the anchor most
+--- members' own runs fit, with each member's fit as evidence — a candidate of its own even when it names a position
+--- another candidate names. Nothing is picked here, never even for a single candidate.
+local function placement_decisions(fam, store, mname, c, hazards)
+    local clones = require 'cartograph.clones'
+    local here = {}
+    for _, x in ipairs(c.candidates) do here[x.anchor] = x end
+    for _, x in ipairs(c.candidates) do
+        hazards[#hazards + 1] = hazard.new('propagate-placement',
+            ('%s: hole %s has an EMPTY run — insert it %s (line %d)?'):format(tostring(mname), c.hole, x.anchor, atr.sl(x.at) + 1),
+            { verb = 'txn_plan_propagate', args = { anchors = { [c.hole] = x.anchor } },
+                why = ('cut hole %s\'s run %s in every member'):format(c.hole, x.anchor) },
+            { member = mname, hole = c.hole, anchor = x.anchor, at = x.at, evidence = x.evidence }, 'decision')
+    end
+    local counts, fits = {}, {}
+    for k, m in ipairs(fam.members or {}) do
+        local t = clones.family_template(fam, store, { donor = k })
+        local rel = t and t.runrel and t.runrel[c.hole]
+        if rel then
+            local names = {}
+            for a in pairs(rel) do counts[a] = (counts[a] or 0) + 1; names[#names + 1] = a end
+            table.sort(names)
+            fits[#fits + 1] = { member = m.name, fits = names }
+        end
+    end
+    local best = 0
+    for a, n in pairs(counts) do if here[a] and n > best then best = n end end
+    if best == 0 then return end
+    local tied = {}
+    for a, n in pairs(counts) do if here[a] and n == best then tied[#tied + 1] = a end end
+    table.sort(tied)
+    for _, a in ipairs(tied) do
+        hazards[#hazards + 1] = hazard.new('propagate-placement',
+            ('%s: hole %s has an EMPTY run — insert it where %d other member(s) place theirs (%s)?'):format(
+                tostring(mname), c.hole, best, a),
+            { verb = 'txn_plan_propagate', args = { anchors = { [c.hole] = a } },
+                why = ('cut hole %s\'s run %s in every member, as the members do'):format(c.hole, a) },
+            { member = mname, hole = c.hole, anchor = a, at = here[a].at, origin = 'as-members',
+                evidence = { members = fits, counts = counts } }, 'decision')
+    end
+end
 
 local function index_of(fam, id)
     for k, m in ipairs(fam.members or {}) do if m.id == id then return k end end
@@ -137,9 +184,10 @@ function M.plan(store, opts)
     for j in pairs(targets) do if j ~= i then order[#order + 1] = j end end
     table.sort(order)
     for _, j in ipairs(order) do
-        local r, why = clones.family_member_text(fam, P, i, opts.text, j, store, targets[j])
+        local r, why, cands = clones.family_member_text(fam, P, i, opts.text, j, store, targets[j], opts.anchors)
         local m = fam.members[j]
         if r then add_edit(r.file, r.id, r.at, r.text, r.name)
+        elseif cands then placement_decisions(fam, store, m and m.name, cands, hazards)
         else
             hazards[#hazards + 1] = hazard.new('not-propagated', ('%s keeps its old text: %s'):format(tostring(m and m.name), tostring(why)),
                 nil, { member = j, file = m and m.file }, 'unbuilt')
