@@ -337,6 +337,11 @@ function M.fn_term(f)
     local rows = {}
     for i = 1, #(f.exprs or {}) do
         rows[i] = M.row_term(f.exprs[i], f.locals, nil, nil, f.lmode) or A.node('row~')
+        -- ★ THE ROW'S STATEMENT SPAN AND PARENT ROW, non-child fields as `at` is on an expression term (rebuild keeps
+        -- them, eq ignores them) — what a repetition hole's run is spliced by (CART-1155, the user's ruling: "carry
+        -- statement span and parent on the adapter's row terms"). A record without them (an ad-hoc one) adds nothing.
+        local sp = f.spans and f.spans[i]
+        if sp then rows[i].at = sp; rows[i].parent = f.parents and f.parents[i] or 0; rows[i].pol = f.pols and f.pols[i] or nil end
     end
     return A.seq(rows)
 end

@@ -197,6 +197,13 @@ local function line(n) return (select(1, n:range())) + 1 end
 -- fold's width-narrowing keeps `c` u16 normally and auto-upgrades to u32 only for
 -- the extreme minified line (e.g. a 113k-col bundle). ([[cartograph-df-strangler]])
 local function startcol(n) return (select(2, n:range())) + 1 end
+--- a row's whole statement SPAN as a raw range (0-based, the expression IR's `at` convention), recorded only under
+--- cfg.spans — the on-demand path (expr.of) that renders rows back to text asks for it; extraction never does, so the
+--- cached rows are unchanged (CART-1155: "carry statement span and parent on the adapter's row terms")
+local function rowspan(n)
+    local sr, sc, er, ec = n:range()
+    return { start = { line = sr, char = sc }, ['end'] = { line = er, char = ec } }
+end
 
 --- A row's start as a typed cartograph.pos value (CART-2095). Rows keep their packed 1-based (l, c), the FLOW_ROW
 --- profile, while flowtype's walk and the flowdump format count the column from 0 (FLOW_DUMP) and storage from 0 on
@@ -1342,7 +1349,8 @@ function M.build(fnnode, src, cfg)
                 if lbl and stmts[head] then stmts[head].label = lbl end
             else
                 stmts[#stmts + 1] = { l = line(node), c = startcol(node), kind = 'label',
-                    parent = parent, pol = pol, def = {}, use = {}, t = t, label = lbl }
+                    parent = parent, pol = pol, def = {}, use = {}, t = t, label = lbl,
+                    at = cfg.spans and rowspan(node) or nil }
             end
             return
         end
@@ -1376,7 +1384,7 @@ function M.build(fnnode, src, cfg)
             d, u, sus, rmw, blks = {}, {}, false, nil, {}
         end
         stmts[idx] = { l = line(node), c = startcol(node), kind = CTRL_[t] and t or 'stmt',
-            parent = parent, pol = pol, def = d, use = u,
+            parent = parent, pol = pol, def = d, use = u, at = cfg.spans and rowspan(node) or nil,
             -- (a plain copy `D = U`, CART-0066: what a call through D runs)
             cp = (not CTRL_[t] and #d == 1 and #u == 1) and M.copy_of(node, src, d[1], u[1]) or nil,
             regime = regimetab[t] or 'function', t = t, -- t = raw node type (CFG terminators)
@@ -1507,7 +1515,7 @@ function M.build(fnnode, src, cfg)
                 local cd, cu, _, crmw, cblk = du(cond, src, false, lang, FN, DUSTOP)
                 local ci = #stmts + 1
                 stmts[ci] = { l = line(cond), c = startcol(cond), kind = 'cond',
-                    parent = idx, pol = 'cond', def = cd, use = cu,
+                    parent = idx, pol = 'cond', def = cd, use = cu, at = cfg.spans and rowspan(cond) or nil,
                     rmw = (crmw and crmw[1]) and crmw or nil,
                     expr = cfg.expr and cfg.expr(cond, src, 'cond') or nil }
                 emit_blocks(cblk, ci)
@@ -1541,7 +1549,7 @@ function M.build(fnnode, src, cfg)
             local d, u, _, _, ablk = du(node, src, true, lang, FN, DUSTOP, CTRL_, CLAUSE_)
             local idx = #stmts + 1
             stmts[idx] = { l = line(node), c = startcol(node), kind = 'arm', parent = parent,
-                pol = 'arm', def = d, use = u, t = node:type() }
+                pol = 'arm', def = d, use = u, t = node:type(), at = cfg.spans and rowspan(node) or nil }
             emit_blocks(ablk, idx)
             local b = node:field('body')[1]
             if b and BODY_[b:type()] then region(b, idx, 'body')
@@ -1594,6 +1602,7 @@ function M.build(fnnode, src, cfg)
             local idx = #stmts + 1
             stmts[idx] = { l = line(node), c = startcol(node), kind = 'case', parent = parent,
                 pol = (#labels == 0) and 'default' or 'case', def = d, use = u, t = node:type(),
+                at = cfg.spans and rowspan(node) or nil,
                 rmw = rmw[1] and rmw or nil }
             if cfg.expr then stmts[idx].expr = cfg.expr(node, src, 'casehead') end
             emit_blocks(lblk, idx)  -- a block inside a case LABEL (`when xs.any? { … }`)
@@ -1620,7 +1629,7 @@ function M.build(fnnode, src, cfg)
             end
             local idx = #stmts + 1
             stmts[idx] = { l = line(node), c = startcol(node), kind = node:type(), parent = parent,
-                pol = 'elseif', def = d, use = u, t = node:type() }
+                pol = 'elseif', def = d, use = u, t = node:type(), at = cfg.spans and rowspan(node) or nil }
             if cfg.expr then stmts[idx].expr = cfg.expr(node, src, 'ctrlhead') end
             emit_blocks(eblk, idx)  -- a block inside the guard (`elsif xs.any? { … }`)
             -- ★ AN elsif CHAIN THAT NESTS WAS TRUNCATED AT THE FIRST LINK (found while
@@ -1664,7 +1673,7 @@ function M.build(fnnode, src, cfg)
                 CTRL_, CLAUSE_)
             local idx = #stmts + 1
             stmts[idx] = { l = line(node), c = startcol(node), kind = 'catch', parent = parent,
-                pol = 'catch', def = d, use = u }
+                pol = 'catch', def = d, use = u, at = cfg.spans and rowspan(node) or nil }
             emit_blocks(kblk, idx)
             -- python `except_clause` has no `body` field (the block is an unnamed
             -- child); fall back to the first BODY-type child.

@@ -60,9 +60,15 @@ local function fn_rows(eo)
     for _, s in ipairs(stmts) do
         for _, d in ipairs(s.def or {}) do locals[d] = true; params[d] = nil end
     end
-    local lines, exprs = {}, {}
+    local lines, exprs, spans, parents, pols = {}, {}, {}, {}, {}
     for _, s in ipairs(stmts) do
         lines[#lines + 1] = s.l
+        -- (the row's statement span and its parent row, CART-1155: a repetition hole's run is spliced by them —
+        -- `false` where a row has none, so the lists stay aligned with `exprs`)
+        spans[#spans + 1] = s.at or false
+        parents[#parents + 1] = s.parent or 0
+        -- (and its REGION under that parent: an `if`'s then- and else-rows share the parent, told apart by pol)
+        pols[#pols + 1] = s.pol or false
         -- ⚠ `or false`, NEVER A HOLE (CART-1417): a statement with no expression appended NOTHING, so `exprs` came out
         -- shorter than `keys`/`lines` and every later row was index-shifted — near_report printed the wrong line as
         -- "differs", rel_keys (ipairs) stopped at the gap, and the variant key dropped the row canon kept as '~'.
@@ -86,7 +92,7 @@ local function fn_rows(eo)
     -- and `tree = true` ones (lua's generic for, whose one-variable list the IR collapses, CART-2328) ONLY: an
     -- unfielded one (js `for (const g of xs)`) would also bind the iterated bare name on the tree.
     for n in pairs(field_bound(eo)) do locals[n] = true; params[n] = nil end
-    return #stmts, lines, #(eo.fl.params or {}), exprs, locals, params
+    return #stmts, lines, #(eo.fl.params or {}), exprs, locals, params, { spans = spans, parents = parents, pols = pols }
 end
 
 --- ★ THE EXACT TIER'S KEY IS THE ALGEBRA'S VARIANT RELATION (CART-1412): the function as ONE term, its locals as
@@ -165,11 +171,11 @@ local function build_index(store)
             end
             local ok, eo = pcall(expr.of, store, n.id)
             if ok and eo then
-                local nrows, lines, nparams, exprs, locals, params = fn_rows(eo)
+                local nrows, lines, nparams, exprs, locals, params, pos = fn_rows(eo)
                 if nrows then
                     local rec = { id = n.id, name = n.name, file = n.file,
                         nrows = nrows, lines = lines, exprs = exprs, locals = locals, idscope = idscope,
-                        params = params,
+                        params = params, spans = pos.spans, parents = pos.parents, pols = pos.pols,
                         nparams = nparams, line = n.range and (at.sl(n.range) + 1) or 0 }
                     all[#all + 1] = rec
                     if nrows >= INDEX_FLOOR then fns[#fns + 1] = rec end
@@ -4455,6 +4461,46 @@ end
 --- It is a refusal here rather than a mis-cut.
 ---@return table|nil sites  { [hole] = { term, ... } }
 ---@return string|nil why
+--- ★ A REPETITION HOLE'S RUN, AS ONE SITE (CART-1155, the user's ruling: "carry statement span and parent on the adapter's
+--- row terms"). Among a list's template kids exactly ONE repetition hole aligns the instance's kids as head (front, pairwise)
+--- + tail (back, pairwise) + the RUN between, which is the hole's site: a span-only `seq` (no kids, so no extent is ever
+--- re-derived from the run's leaves — `log("step", 1)` hulls to `log` .. `1`, missing the `)`). The span is sound only
+--- for WHOLE SIBLING STATEMENTS OF ONE BLOCK: row terms carry their statement's span (`at`) and parent row (`parent`,
+--- an index into the same flattened row list) and region (`pol`), so a run of rows a..b is accepted when row a's parent
+--- P and region parent every run row or a run row does (a nested statement inside a run statement), and the row after the
+--- run is not inside it;
+--- its span runs from row a's start to the furthest end in the run. Refused, named: a run that crosses a nesting
+--- boundary; a run whose rows carry no span; a run of non-row kids (expression lists: not this ruling's). An EMPTY run
+--- keeps today's refusal — its policy (refuse vs insert after the preceding sibling) is UNDECIDED.
+local REP_EMPTY = 'an empty repetition run has no site (the empty-run policy is undecided, CART-1155)'
+local function run_site(ik, a, b, base)
+    if b < a then return nil, REP_EMPTY end
+    for x = a, b do
+        local r = ik[x]
+        if not (r and r.k == 'row') then return nil, 'a repetition run of non-statement kids has no single site' end
+        if not r.at then return nil, 'a repetition run whose rows carry no statement span has no single site' end
+    end
+    -- (parents are row indices of the WHOLE function's flattened list; `base` maps the list position to that index)
+    -- (the run's own level is a parent AND a region under it: an `if`'s then- and else-rows share the parent, told apart
+    -- by pol, so a run straddling `else` must not pass as siblings)
+    local P, R = ik[a].parent, ik[a].pol
+    local function inrun(pi) return pi and pi >= base + a and pi <= base + b end
+    for x = a, b do
+        local pi = ik[x].parent
+        if not ((pi == P and ik[x].pol == R) or inrun(pi)) then return nil, 'a repetition run crosses a nesting boundary' end
+    end
+    local nxt = ik[b + 1]
+    if nxt and inrun(nxt.parent) then return nil, 'a repetition run crosses a nesting boundary' end
+    local s0 = ik[a].at
+    local el, ec = at.el(s0), at.ec(s0)
+    for x = a + 1, b do
+        local e = ik[x].at
+        if at.el(e) > el or (at.el(e) == el and at.ec(e) > ec) then el, ec = at.el(e), at.ec(e) end
+    end
+    return { k = 'seq', run = b - a + 1,
+        at = { start = { line = at.sl(s0), char = at.sc(s0) }, ['end'] = { line = el, char = ec } } }
+end
+
 local function hole_sites(tmpl, inst)
     local sites = {}
     local function walk(t, i)
@@ -4470,6 +4516,31 @@ local function hole_sites(tmpl, inst)
         end
         if t.k ~= i.k then return 'the donor diverges from the template shape' end
         local tk, ik = t.kids or {}, i.kids or {}
+        -- (one REPETITION hole among the kids: head + run + tail, CART-1155; two or more stay an arity question)
+        local rp, nrep = nil, 0
+        for n = 1, #tk do
+            local x = tk[n]
+            if x and x.k == 'hole' and x.rep and not x.ctx then rp, nrep = rp or n, nrep + 1 end
+        end
+        if nrep == 1 and #ik >= #tk - 1 then
+            local tail = #tk - rp
+            for n = 1, rp - 1 do
+                local why = walk(tk[n], ik[n])
+                if why then return why end
+            end
+            for n = 1, tail do
+                local why = walk(tk[rp + n], ik[#ik - tail + n])
+                if why then return why end
+            end
+            -- (`base`: a kid at list position x is row x of the function only in the function's OWN row list — the
+            -- top seq; a run nested deeper has no row index, and run_site refuses it as non-statement kids)
+            local site, why = run_site(ik, rp, #ik - tail, 0)
+            if not site then return why end
+            local h = tk[rp].h
+            sites[h] = sites[h] or {}
+            sites[h][#sites[h] + 1] = site
+            return nil
+        end
         if #tk ~= #ik then return 'the donor and the template disagree on arity' end
         for n = 1, #tk do
             local why = walk(tk[n], ik[n])
@@ -4481,6 +4552,8 @@ local function hole_sites(tmpl, inst)
     if why then return nil, why end
     return sites
 end
+
+M._hole_sites = hole_sites -- (the co-walk, for its unit spec: tests/repsite_spec.lua, CART-1155)
 
 --- a family's hole names in the order its PARAMETERS are numbered. Shared with
 --- `family_proposal` so `p3` means the same hole in the listing and the text --
@@ -5709,9 +5782,10 @@ function M.family_propagate(fam, i, text, store, opts)
         return nil, ('the edited text does not parse as %s: %s')
             :format(lang, tostring(ewhy))
     end
-    local nrows, _, _, exprs, locals = fn_rows(eo)
+    local nrows, _, _, exprs, locals, _, pos = fn_rows(eo)
     if not nrows then return nil, 'the edited text has no harvestable rows' end
-    local I2 = alg.fn_term { exprs = exprs, locals = locals }
+    -- (with its rows' statement spans, in the EDITED text's coordinates: a repetition run's new text is read there, CART-1155)
+    local I2 = alg.fn_term { exprs = exprs, locals = locals, spans = pos.spans, parents = pos.parents, pols = pos.pols }
     if not I2 then return nil, 'the edited text did not convert to a term' end
 
     local C = A.classify(fam.template, Vs[i], I2, fam.env) -- (the family's env: a claimed repetition's unit, CART-1618)

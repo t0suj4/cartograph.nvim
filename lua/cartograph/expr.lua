@@ -2638,6 +2638,9 @@ local function flow_cfg(lang, s, method)
         body_of = s.body_of, params_of = s.params_of, -- CART-0305
         fn_types = ts.flow_stop(lang), -- the STOP set, not enclosure (CART-0308)
         method = method or false,
+        -- (each row's whole statement span, `at`: the renderer splices statement runs by it — the on-demand rows only,
+        -- extraction's cached rows never carry it, CART-1155)
+        spans = true,
         expr = function (n, ns, hint) return M.harvest_row(n, ns, hint, lang) end }
 end
 
