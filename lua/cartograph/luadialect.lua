@@ -21,6 +21,10 @@
 -- (data.lua_dialect), and the cache compares them.
 local M = {}
 
+--- every value a dialect takes — the domain this module's readers return ('5.1' .. '5.5', 'jit') — and so every Lua a
+--- compile check could be asked under (CART-1198: an unknown version is checked under each one installed)
+M.VERSIONS = { '5.1', '5.2', '5.3', '5.4', '5.5', 'jit' }
+
 -- '5.1' .. '5.5' or 'jit'; nil = not set (the default reading applies)
 local current
 

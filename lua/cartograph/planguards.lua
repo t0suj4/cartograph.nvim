@@ -109,6 +109,8 @@ local function lang_spec(lang)
     if ok then return sp end
     return nil, ("cartograph's own %s spec failed to load: %s"):format(lang, tostring(sp))
 end
+-- (a third value from spec.compiles NAMES a no-answer that must be said whatever the pre-edit text did — 'unavailable':
+-- the code's stated version has no compiler here, CART-1198)
 local function compiles(text, lang, prof, root)
     local spec, broken = lang_spec(lang)
     if broken then return nil, broken, true end

@@ -2,6 +2,18 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-05 — the compile guard uses every installed Lua, and says when a version has no compiler (CART-1198)
+
+- The `parses` plan guard's compile check (Lua) under a code whose version is NOT stated: every installed compiler now
+  answers (LuaJIT, and each `lua5.x` present). One accepting -> the edit passes; every one refusing -> FAIL, the reason
+  naming each version checked and each with no compiler here (`not checked — no compiler installed for Lua 5.3, 5.5`).
+  It was no-claim on a LuaJIT refusal, so an edit putting a raw newline inside a string — no Lua compiles that —
+  applied.
+- Under a STATED version whose interpreter is not installed, the verdict is a no-claim saying `Lua X compiler
+  unavailable` — LuaJIT's verdict is no longer borrowed as that version's (it used to pass whatever LuaJIT accepted).
+  Nothing is installed by cartograph; the user's ruling: a target version may be missing and must be handled
+  gracefully.
+
 ## 2026-12-05 — k8s: a debug / JMX listener started from a ConfigMap is found (CART-1392)
 
 - The JDWP / unauthenticated-JMX listener findings (`k8s_findings`: debug-listener, debug-listener-jdk-dependent,

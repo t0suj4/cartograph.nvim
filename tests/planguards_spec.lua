@@ -157,7 +157,8 @@ test('planguards: an UNSTATED or UNDISTILLED Lua version is no-claim, never a si
     with_profile('9.9', function (st)
         local r2 = pg.GUARDS.parses(st, nil, B, A)[1]
         eq(pg.NO_CLAIM, r2.verdict)
-        ok(r2.why:find('Lua 9.9 has no distilled', 1, true), r2.why)
+        -- (since CART-1198 the COMPILE check says it first: no Lua 9.9 compiler is installed, so nothing answers for 9.9)
+        ok(r2.why:find('Lua 9.9 compiler unavailable', 1, true), r2.why)
     end)
     -- and a word NO version disputes is not dragged in: an ordinary edit stays PASS with no version known
     eq(pg.PASS, pg.GUARDS.parses(nil, nil, B, { ['a.lua'] = 'local global = 1\n' })[1].verdict)
@@ -360,12 +361,52 @@ test('planguards: compiling is judged under the code\'s Lua version - its interp
         with_profile('5.3', function (st)
             local r = pg.GUARDS.parses(st, nil, B, NEW)[1]
             eq(pg.NO_CLAIM, r.verdict, 'no lua5.3 here: LuaJIT\'s refusal is no answer for 5.3')
-            ok(r.why:find('no lua5.3 is installed', 1, true), r.why)
+            ok(r.why:find('Lua 5.3 compiler unavailable', 1, true), r.why)
         end)
     end
-    local r = pg.GUARDS.parses(nil, nil, B, NEW)[1]
-    eq(pg.NO_CLAIM, r.verdict, 'unstated version: said, not refused')
-    ok(r.why:find('states no Lua version', 1, true), r.why)
+    -- (unstated version: every INSTALLED compiler answers since CART-1198 — lua5.4 takes `//` `&` `<const>`)
+    if vim.fn.executable('lua5.4') == 1 then
+        eq(pg.PASS, pg.GUARDS.parses(nil, nil, B, NEW)[1].verdict, 'unstated version: an installed 5.4 accepts it')
+    end
     -- what LuaJIT accepts still passes with no version known (the parse passed too)
     eq(pg.PASS, pg.GUARDS.parses(nil, nil, B, { ['a.lua'] = 'local x = 2\n' })[1].verdict)
+end)
+
+-- CART-1198 (the user: "the target version might not be always available and we should be able to gracefully handle
+-- that"): with no version stated every INSTALLED compiler answers — all refusing is a refusal naming the versions
+-- checked and those it could not check; a STATED version whose compiler is absent is said, never borrowed from LuaJIT.
+test('planguards: no version stated — every installed compiler refusing is a FAIL naming what was and was not checked (CART-1198)', function ()
+    if not ready() then skip('no lua parser') end
+    -- a raw newline inside a short string: tree-sitter parses it, no Lua compiles it
+    local r = pg.GUARDS.parses(nil, nil, { ['a.lua'] = 'local s = "ab"\nreturn s\n' }, { ['a.lua'] = 'local s = "a\nb"\nreturn s\n' })[1]
+    eq(pg.FAIL, r.verdict, tostring(r.why))
+    ok(r.why:find('every installed Lua compiler refuses it', 1, true) and r.why:find('LuaJIT:', 1, true), r.why)
+    local missing = {}
+    for _, v in ipairs(require('cartograph.luadialect').VERSIONS) do
+        if v ~= 'jit' then
+            if vim.fn.executable('lua' .. v) == 1 then ok(r.why:find('(lua' .. v .. ': Lua ' .. v .. ')', 1, true), 'checked ' .. v .. ': ' .. r.why)
+            else missing[#missing + 1] = v end
+        end
+    end
+    if #missing > 0 then
+        ok(r.why:find('not checked — no compiler installed for Lua ' .. table.concat(missing, ', '), 1, true), r.why)
+    end
+end)
+
+test('planguards: a STATED version whose compiler is absent is "unavailable" — LuaJIT\'s yes is no answer for it either (CART-1198)', function ()
+    if not ready() then skip('no lua parser') end
+    local v
+    for _, x in ipairs({ '5.5', '5.3' }) do if vim.fn.executable('lua' .. x) ~= 1 then v = x; break end end
+    if not v then skip('every PUC Lua is installed here') end
+    with_profile(v, function (st)
+        local r = pg.GUARDS.parses(st, nil, { ['a.lua'] = 'local x = 1\n' }, { ['a.lua'] = 'local x = 2\nreturn x\n' })[1]
+        eq(pg.NO_CLAIM, r.verdict, 'LuaJIT accepts it, but LuaJIT is not Lua ' .. v)
+        ok(r.why:find('Lua ' .. v .. ' compiler unavailable', 1, true), r.why)
+    end)
+end)
+
+test('planguards: no version stated — ONE installed compiler accepting is enough, LuaJIT included (`1LL` is LuaJIT-only) (CART-1198)', function ()
+    if not ready() then skip('no lua parser') end
+    local r = pg.GUARDS.parses(nil, nil, { ['a.lua'] = 'local x = 1\n' }, { ['a.lua'] = 'local x = 1LL\nreturn x\n' })[1]
+    eq(pg.PASS, r.verdict, 'LuaJIT compiles an int64 literal no PUC Lua takes: it compiles under some Lua — ' .. tostring(r.why))
 end)

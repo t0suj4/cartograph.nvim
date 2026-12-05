@@ -1653,8 +1653,9 @@ end
 -- nvim); else what the project declares (luadialect.resolve: .luarc / .luacheckrc / a Neovim plugin's layout). Then:
 --   LuaJIT ('jit')                  -> nvim's own loadstring answers (CART-1559's 61 upvalues stays refused)
 --   a PUC version, interpreter here -> that interpreter compiles it (`lua5.x`, loadfile from stdin: compile only)
---   otherwise                       -> LuaJIT's YES stands (the parse passed too); its NO is no answer for that version:
---                                      nil + why, which the parses guard reports as no-claim, never a refusal
+--   a stated version, no compiler    -> nil + "Lua X compiler unavailable" (no-claim): no other version answers for X
+--   no version stated                -> every INSTALLED compiler (LuaJIT, lua5.x): one accepting -> true; all refusing ->
+--                                      false, naming the versions checked and those with no compiler here (CART-1198)
 -- A shebang line is the interpreter's, not the chunk's (loadfile skips it; loadstring does not).
 local LUA_BIN = {}
 local function lua_bin(v)
@@ -1679,19 +1680,44 @@ local function lua_version_of(prof, root)
 end
 local LUA_COMPILE = 'local f, e = loadfile() if not f then io.stderr:write(tostring(e)) os.exit(1) end'
 local function lua_compiles(text, prof, root)
-    local f, err = loadstring((text:gsub('^#![^\n]*', '')))
+    local body = (text:gsub('^#![^\n]*', ''))
+    local f, err = loadstring(body)
     local v, src = lua_version_of(prof, root)
     if v == 'jit' then return f ~= nil, err end
-    local bin = v and lua_bin(v)
-    if bin then
+    local function puc(bin, ver, from)
         local r = vim.system({ bin, '-e', LUA_COMPILE }, { stdin = text, text = true }):wait()
         if r.code == 0 then return true end
-        return false, ('%s (%s: Lua %s, from %s)'):format(vim.trim((r.stderr or ''):gsub('^stdin:', 'line ')), bin, v, src)
+        return false, ('%s (%s: Lua %s%s)'):format(vim.trim((r.stderr or ''):gsub('^stdin:', 'line ')), bin, ver,
+            from and (', from ' .. from) or '')
     end
+    if v then
+        local bin = lua_bin(v)
+        if bin then return puc(bin, v, src) end
+        -- ★ THE NAMED VERSION'S COMPILER IS ABSENT (CART-1198, the user: "the target version might not be always available
+        -- and we should be able to gracefully handle that"): said plainly — no other version's verdict, LuaJIT's included,
+        -- is passed off as this version's, a YES no more than a NO
+        -- (third value 'unavailable': the parses guard says it whatever the pre-edit text did — never a silent pass)
+        return nil, ('Lua %s compiler unavailable (no lua%s installed; the code is Lua %s, from %s)'):format(v, v, v, src), 'unavailable'
+    end
+    -- ★ NO VERSION STATED (CART-1198): every compiler INSTALLED answers. One that accepts it -> it compiles under some Lua;
+    -- every installed one refusing -> refused, the claim naming each version checked AND each it could not check — a
+    -- version with no compiler here is said, never assumed to agree
     if f then return true end
-    return nil, ('LuaJIT refuses it (%s), but %s, and LuaJIT is no compiler for that'):format(tostring(err),
-        v and ('the code is Lua %s (from %s) and no lua%s is installed'):format(v, src, v)
-            or 'the code states no Lua version (no profile lua_version, no .luarc / .luacheckrc)')
+    local refusals, missing = { ('LuaJIT: %s'):format(tostring(err)) }, {}
+    for _, ver in ipairs(require('cartograph.luadialect').VERSIONS) do
+        if ver ~= 'jit' then
+            local bin = lua_bin(ver)
+            if not bin then missing[#missing + 1] = ver
+            else
+                local okc, why = puc(bin, ver)
+                if okc then return true end
+                refusals[#refusals + 1] = why
+            end
+        end
+    end
+    return false, ('every installed Lua compiler refuses it (the code states no Lua version): %s%s'):format(
+        table.concat(refusals, '; '),
+        #missing > 0 and ('; not checked — no compiler installed for Lua %s'):format(table.concat(missing, ', ')) or '')
 end
 
 -- ★ A STRING LITERAL'S VALUE (CART-2026, shared since CART-2027): its `content` child is SOURCE TEXT — `'\102oo'` is "foo".
