@@ -145,3 +145,55 @@ test('java: arity never chooses between two CLASSES of one name — a same-named
     eq(nil, c.to, 'two classes of one name: the count decides nothing — resolved to ' .. tostring(c.to))
     vim.fn.delete(root, 'rf')
 end)
+
+-- CART-2382 (the user's ruling: "refuse a lone same-package candidate whose arity cannot take the call; the refusal names
+-- the candidate and the mismatch; varargs methods count as able to take extra arguments"): `isValid(file)` had landed on
+-- the same-package class's ONLY isValid, which takes four arguments.
+local LONE = {
+    [P .. 'Beans.java'] = BEANS, [P .. 'Context.java'] = CONTEXT,
+    [P .. 'AttachmentChecker.java'] = table.concat({
+        'package com.example.upload;', 'import java.io.File;', 'public class AttachmentChecker {',
+        '    public boolean isValid(File f, String a, String b, String c) { return f != null; }',
+        '    public boolean tags(File f, String g, String... t) { return f != null; }',
+        '    public boolean one(File f) { return f != null; }', '}', '' }, '\n'),
+    ['src/main/java/com/example/other/Other.java'] = 'package com.example.other;\nimport java.io.File;\n'
+        .. 'public class Other {\n    public boolean far(File f, String a) { return f != null; }\n}\n',
+    [P .. 'UploadHandler.java'] = table.concat({
+        'package com.example.upload;', 'import java.io.File;', 'import com.example.other.Other;', 'public class UploadHandler {',
+        '    public boolean chain(File file) { return Beans.getBean(AttachmentChecker.class).isValid(file); }', -- 5
+        '    public boolean typed(AttachmentChecker c, File file) { return c.isValid(file); }',                  -- 6
+        '    public boolean many(AttachmentChecker c, File file) { return c.tags(file, "g", "a", "b"); }',       -- 7
+        '    public boolean few(AttachmentChecker c, File file) { return c.tags(file); }',                        -- 8
+        '    public boolean ok1(AttachmentChecker c, File file) { return c.one(file); }',                         -- 9
+        '    public boolean far(Other o, File file) { return o.far(file); }',                                     -- 10
+        '}', '' }, '\n'),
+}
+
+test('java: a LONE same-package candidate whose arity cannot take the call is refused `arity`, naming it and the mismatch (CART-2382)', function ()
+    if not parser_available('java') then skip 'no java parser' end
+    local d, by, at, root = extract(LONE)
+    for _, key in ipairs({ 'UploadHandler.java:5:isValid', 'UploadHandler.java:6:isValid' }) do
+        local c = at[key]
+        eq(nil, c.to, key .. ' is not linked')
+        eq('arity', c.refused and c.refused.rule, key)
+        eq('AttachmentChecker::isValid', by[c.refused.cands[1]].name, 'the candidate is named')
+        eq({ 1, 4 }, { c.refused.argc, c.refused.arity }, 'and the mismatch: one argument, four parameters')
+    end
+    for _, e in ipairs(d.edges) do
+        ok(not (e.kind == 'ref' and e.to:find('isValid', 1, true)), 'no ref edge to the refused candidate: ' .. e.from)
+    end
+    -- varargs take extra arguments; too FEW for the fixed prefix is the mismatch
+    ok(at['UploadHandler.java:7:tags'].to, 'tags(File, String, String...) takes four arguments')
+    local few = at['UploadHandler.java:8:tags']
+    eq(nil, few.to); eq({ 'arity', 1, '2+' }, { few.refused and few.refused.rule, few.refused.argc, few.refused.arity })
+    ok(at['UploadHandler.java:9:one'].to, 'a count that fits stays linked')
+    -- the rule is about the SAME package: an imported class's method is not this rule's (whatever else decides it)
+    eq(nil, at['UploadHandler.java:10:far'].refused and at['UploadHandler.java:10:far'].refused.rule == 'arity' or nil,
+        'another package: not refused by the same-package arity rule')
+    -- relink keeps the refusal
+    ts.relink(d)
+    for _, c in ipairs(d.calls) do
+        if c.file:find('UploadHandler', 1, true) and c.callee == 'isValid' then eq('arity', c.refused and c.refused.rule, 'after relink') end
+    end
+    vim.fn.delete(root, 'rf')
+end)

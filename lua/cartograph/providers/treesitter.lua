@@ -6046,6 +6046,72 @@ function M._arity_pick(cands, argv)
     return (#fixed == 1 and #var == 0 and fixed[1]) or (#fixed == 0 and #var == 1 and var[1]) or nil
 end
 
+--- ★ A LONE SAME-PACKAGE CANDIDATE THAT CANNOT TAKE THE CALL IS REFUSED (CART-2382, the user's ruling: "refuse a lone
+--- same-package candidate whose arity cannot take the call; the refusal names the candidate and the mismatch; varargs
+--- methods count as able to take extra arguments"). A call the package rule (or the name join's same-package
+--- preference) linked to the ONLY method of that name in a class of the caller's own package — `isValid(file)` (1
+--- argument) -> isValid(File, String, String, String) — is withdrawn when the count cannot fit: a fixed method whose
+--- parameter count differs, a varargs one whose fixed prefix needs more. -> refused { rule = 'arity', cands = { id },
+--- argc, arity } (`n+` for varargs). In a language declaring arity_overloads and class_by_package; a spread argument
+--- or a member with no parameter list decides nothing. Returns 0: a withdrawal resolves nothing
+function M._veto_arity(cv, data, node_index)
+    local cget, cset = cv.get, cv.set
+    local per -- (file \31 name) -> how many methods of that name the class's file declares
+    local refidx, emptied
+    local function unref(from, to, at)
+        if not refidx then
+            refidx = {}
+            for _, e in ipairs(data.edges or {}) do if e.kind == 'ref' then refidx[e.from .. '\31' .. e.to] = e end end
+        end
+        local e = refidx[from .. '\31' .. to]
+        if not (e and at) then return end
+        for j = #e.at, 1, -1 do
+            local x = e.at[j]
+            if rawequal(x, at) or (atr.sl(x) == atr.sl(at) and atr.sc(x) == atr.sc(at)) then table.remove(e.at, j); break end
+        end
+        if #e.at == 0 then emptied = emptied or {}; emptied[e] = true end
+    end
+    local function dir(f) return f and (f:match('^(.*)/[^/]*$') or '') end
+    for i = 1, cv.n do
+        local to = cget(i, 'to')
+        local t = to and node_index[to]
+        local cfile = cget(i, 'file')
+        local sp -- (not `cfile and elang_for(cfile)`: an `and` keeps ONE of a call's values, and the spec is the second)
+        if cfile then sp = select(2, elang_for(cfile)) end
+        if t and sp and sp.arity_overloads and sp.class_by_package and t.params ~= nil and t.name
+            and t.name:find('::', 1, true) and dir(t.file) == dir(cfile) then
+            if not per then
+                per = {}
+                for _, n in ipairs(data.nodes or {}) do
+                    if (n.kind == 'function' or n.kind == 'method') and n.file and n.name then
+                        local k = n.file .. '\31' .. n.name
+                        per[k] = (per[k] or 0) + 1
+                    end
+                end
+            end
+            local argv = cget(i, 'argv')
+            local spread = false
+            for _, a in ipairs(argv or {}) do if a.k == 'spread' then spread = true end end
+            if argv and not spread and per[t.file .. '\31' .. t.name] == 1 then
+                local argc, np = #argv, #t.params
+                if (t.variadic and argc < np) or (not t.variadic and argc ~= np) then
+                    local cfn = cget(i, 'fn')
+                    if cfn then unref(cfn, to, cget(i, 'at')) end
+                    cset(i, 'to', nil); cset(i, 'inferred', nil); cset(i, 'tinf', nil)
+                    cset(i, 'refused', { rule = 'arity', cands = { to }, n = 1, argc = argc,
+                        arity = t.variadic and (np .. '+') or np })
+                end
+            end
+        end
+    end
+    if emptied then
+        local E, w = data.edges, 0
+        for r = 1, #E do local e = E[r]; if not emptied[e] then w = w + 1; E[w] = e end end
+        for r = #E, w + 1, -1 do E[r] = nil end
+    end
+    return 0
+end
+
 function M._resolve_arity(cv, node_index, addref)
     local cget, cset = cv.get, cv.set
     local n = 0
@@ -6337,6 +6403,9 @@ local RESOLVE_PASSES = {
         x.recv_vetoed = M._veto_recv(x.cv, x.data, x.node_index,
             M._recv_env(x.data.fieldtypes, x.data.extends, x.data.typealiases, x.data.nodes))
         return 0 end },
+    -- a lone same-package candidate whose arity cannot take the call is withdrawn as an `arity` refusal (CART-2382): after
+    -- every rung that links one, before anything reads the final answers; it returns 0 — a withdrawal resolves nothing
+    { name = 'arity_veto', run = function (x) M._veto_arity(x.cv, x.data, x.node_index); return 0 end },
     -- a whole MODULE called through a global lazy namespace -> the module's __call (CART-1619): after every name rung, so
     -- it fills only what they left (the runtime's vim.iter(…) was marked external by the stdlib name rung)
     { name = 'lazy_global', run = function (x) return M._lazy_global(x.cv, x.data, x.addref) end },

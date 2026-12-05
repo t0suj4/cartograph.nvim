@@ -2,6 +2,14 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-05 — Java: a lone same-package method that cannot take the call is refused, not linked (CART-2382)
+
+- A call resolved to the only method of its name in a class of the caller's own package is now refused when its
+  argument count cannot fit that method — `isValid(file)` (1 argument) had linked to `isValid(File, String, String,
+  String)`. The refusal's rule is `arity`, its candidate is the method, and it carries `argc` and the method's
+  `arity` (`n+` for varargs). A varargs method takes extra arguments (only too few for its fixed prefix refuses). The
+  user's ruling. Cache v441.
+
 ## 2026-12-05 — the compile guard uses every installed Lua, and says when a version has no compiler (CART-1198)
 
 - The `parses` plan guard's compile check (Lua) under a code whose version is NOT stated: every installed compiler now
