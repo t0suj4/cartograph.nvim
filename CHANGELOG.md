@@ -2,6 +2,15 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-05 — a Lua member name is no variable read (CART-1116)
+
+- `use` edges (state atlas, dead-var, the write axis, reachability) no longer link a Lua MEMBER name to a variable of
+  its spelling: `Log.debug_log(…)`, `storage.masks.space_collision_layer = …` and a def head `function Log.debug_log`
+  had reached another file's global `debug_log` / `space_collision_layer` (or a same-file local). Lua's variables are
+  bare names; a member is a table field — except through the global table: `_G.x` still reads the global `x`. The
+  receiver itself keeps its use and field facts. Other languages are unchanged (a Java `Foo.PARSER` still names its
+  field). Cache v439.
+
 ## 2026-12-05 — a Lua instance node's root key is its own file's (CART-2381)
 
 - An instance node (`M.load = validity.memo { … }`, CART-1115) recorded its root key from the PREVIOUS file's scope

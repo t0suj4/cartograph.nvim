@@ -2618,6 +2618,10 @@ return {
     bound_names_shadow = true,
     -- a table constructor's bare KEY (`{ k = 2 }`) is a literal, not a read of k; `{ [a] = 3 }` is (CART-0403)
     nonread_fields = { field = 'name' },
+    -- a MEMBER name reads no variable: lua's variables (locals, globals) are bare names, so `Log.debug_log` and
+    -- `storage.x.space_collision_layer` are table fields, never data.lua's globals of that spelling — except through the
+    -- global table, `_G.x` (CART-1116). `receiver` = the index expression's receiver field
+    member_reads_no_var = { receiver = 'table', global_table = '_G' },
     -- and the converse (CART-2128): a bare name FREE at its site — no binder in any enclosing scope — is a global, so it
     -- never reaches a def whose syntax made it a LOCAL (exported_def -> false: `local function f`, `local f = function`).
     -- The function-level picks could not see blocks: a call after `if … local function h … end` reached that h, as did

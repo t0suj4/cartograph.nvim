@@ -8437,6 +8437,18 @@ local function collect_mentions(buf, tsroot, src, spec, dfreg, dfrec, esc)
                         local l = buf.mem
                         if not l then l = {}; buf.mem = l end
                         l[#l + 1] = nm
+                        -- (a member name READS NO VARIABLE where the language says so — lua, whose variables are bare
+                        -- names: `Log.debug_log`, `storage.x.space_collision_layer` linked data.lua's globals, CART-1116 —
+                        -- except through the global table, `_G.x` being the global x. Bare ordinals, as buf.mem)
+                        local mnv = spec.member_reads_no_var
+                        if mnv then
+                            local rv = n:field(mnv.receiver)[1]
+                            if not (rv and buf.vid[rv:type()] and node_text(rv, src) == mnv.global_table) then
+                                local ml = buf.mnv
+                                if not ml then ml = {}; buf.mnv = ml end
+                                ml[#ml + 1] = nm
+                            end
+                        end
                         -- (a SCOPE PATH, `Math::Rand`: the qualifier is a namespace / class, not a receiver value —
                         -- the read veto spares it, CART-2145; the write veto does not)
                         if spec.scope_paths and spec.scope_paths[nt] then
@@ -8791,6 +8803,11 @@ local function reduce_mentions(file, buf, L)
     if buf.nrd then
         nrdset = {}
         for _, o in ipairs(buf.nrd) do nrdset[o] = true end
+    end
+    -- the MEMBER names that read no variable (spec.member_reads_no_var, CART-1116): never a var link, here or across files
+    if buf.mnv then
+        nrdset = nrdset or {}
+        for _, o in ipairs(buf.mnv) do nrdset[o] = true end
     end
     local msqmap -- ordinal -> a scope path's qualifier text (`a::b` of `a::b::f`), CART-2150
     if buf.msq then

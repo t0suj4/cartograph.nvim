@@ -175,9 +175,11 @@ test('use-without-require: a MEMBER read is not a global read; a free read is', 
         local src = e.from and e.from:match('^([^:]+)')
         if e.kind == 'use' and src == 'user4.lua' and e.to == 'base.lua::var:layer@1' then member_edge = true end
     end
-    ok(member_edge, 'the graph DOES carry a use edge for `t.layer` into base.lua\'s global')
+    -- (since CART-1116 the extractor mints no such edge — a lua member name reads no variable — so the classifier's own
+    -- member-read exclusion has nothing left to exclude here; it stays as the defence for a graph from elsewhere)
+    ok(not member_edge, 'the graph carries NO use edge for `t.layer` into base.lua\'s global (CART-1116)')
     local res = classify(data)
-    ok((res.census['excluded:member-read'] or 0) >= 1, 'and it is excluded as a member read')
+    eq(nil, res.census['excluded:member-read'], 'so nothing is excluded as a member read')
     local r = row(res, 'user5.lua')
     ok(r and r.class == 'global' and r.how == 'read', 'user5 reads the global `layer` freely')
 end)
