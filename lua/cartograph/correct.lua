@@ -41,7 +41,7 @@ local function ref_candidates(store, ref)
     -- how many functions share each witness: a shape held by several decides nothing
     local shape_count = {}
     for _, n in ipairs(all) do
-        local w = (store.ref_of(n.id) or {}).witness
+        local w = store.witness_of(n.id)
         if w then shape_count[w] = (shape_count[w] or 0) + 1 end
     end
     local function add(n, d, why, source)
@@ -62,7 +62,7 @@ local function ref_candidates(store, ref)
     -- (1) the same name AND the same shape somewhere else: it MOVED
     if ref.witness then
         for _, n in ipairs(all) do
-            if n.file ~= ref.file and n.name == ref.name and store.ref_of(n.id).witness == ref.witness then
+            if n.file ~= ref.file and n.name == ref.name and store.witness_of(n.id) == ref.witness then
                 add(n, 0, ('%s moved to %s (the same name and shape)'):format(ref.name, n.file), 'moved')
             end
         end
@@ -82,7 +82,7 @@ local function ref_candidates(store, ref)
     -- (2b) the ref's SHAPE under another name in the same file: a possible RENAME (inferred — the witness is a shape)
     if ref.witness then
         for _, n in ipairs(all) do
-            if n.file == ref.file and n.name ~= ref.name and store.ref_of(n.id).witness == ref.witness then
+            if n.file == ref.file and n.name ~= ref.name and store.witness_of(n.id) == ref.witness then
                 add(n, near.dist(ref.name, n.name, 99), ('%s has the ref\'s shape in %s — renamed?'):format(n.name, n.file), 'renamed')
             end
         end
@@ -105,7 +105,7 @@ end
 function M.gone(store, ref)
     if type(ref) ~= 'table' or not ref.witness or not ref.name then return false end
     for _, n in ipairs(fns(store)) do
-        local w = (store.ref_of(n.id) or {}).witness
+        local w = store.witness_of(n.id)
         if n.name == ref.name and (n.file == ref.file or w == ref.witness) then return false end
         -- its shape still in its file under another name: a possible rename, not a deletion
         if n.file == ref.file and w == ref.witness then return false end

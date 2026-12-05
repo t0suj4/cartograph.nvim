@@ -2,6 +2,14 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-05 — a durable ref follows a rename only to the SAME body (CART-1154)
+
+- A ref (pins, the working set, journals, staged plans) now carries `body`: a hash of the node's text with its own name
+  masked. Rename succession ("renamed? now 'X'") demands it of the successor. It used to demand only a unique SHAPE
+  witness among what remained in the file, so once a function left its file a same-shaped sibling (`return x * 2` ~
+  `return x + 1`) was followed instead; now that ref resolves `missing`. A ref minted without `body` keeps the
+  shape-only rule. `store.witness_of(id)` gives the shape witness alone (did-you-mean's whole-graph scans use it).
+
 ## 2026-12-05 — a language spec that fails to load is broken, not absent (CART-1156)
 
 - One loader, `expr.spec_module(lang)`, replaces seven copies of `pcall(require, 'cartograph.spec.' .. lang)`: only the

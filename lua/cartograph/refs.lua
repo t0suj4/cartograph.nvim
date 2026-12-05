@@ -2,7 +2,7 @@
 -- the session; anything durable — pins, staged plans, journals — holds a
 -- REF instead and resolves it at use time:
 --
---   ref = { file, kind, name, ordinal?, witness? }
+--   ref = { file, kind, name, ordinal?, witness?, body? }
 --
 -- The WITNESS is the clone detector's insight reused as identity evidence:
 -- df shape + param count + callee set — insensitive to renames and moves,
@@ -15,6 +15,13 @@
 -- survive with a drift note; renames break by name and recover by witness
 -- WITH a note; true clones (identical witnesses) refuse loudly; deletion
 -- is 'missing', which is the truth.
+--
+-- ★ THE WITNESS IS A SHAPE, NOT A BODY (CART-1154): `return x * 2` and `return x + 1` share it (12,149 such pairs on
+-- lua/cartograph — the witness-shape-collision discovery). Rename succession asked for a UNIQUE witness among what
+-- REMAINS in the file, so the moment the real target left, a same-shaped sibling became "unique" and the ref followed
+-- it. BODY (refs.body: a hash of the node's text with its own name masked) is the stricter witness, used ONLY for
+-- succession — a rename keeps the body, so a successor must match it; the shape keeps its other jobs (drift, same-named
+-- siblings), where a body edit must not break identity. A ref minted before `body` existed keeps the shape-only rule.
 
 local M = {}
 
@@ -46,10 +53,29 @@ function M.witness(node, callees)
     return ('%08x'):format(h)
 end
 
+--- The BODY witness: a hash of a node's source text with whitespace runs collapsed and its OWN name masked (the full
+--- name, then its last segment as a word — a recursive call by the bare name), so a rename keeps it and any other edit
+--- moves it. `text` = the node's lines joined; nil when there is no text.
+---@param text string|nil
+---@param name string|nil
+function M.body(text, name)
+    if type(text) ~= 'string' or text == '' then return nil end
+    if type(name) == 'string' and name ~= '' then
+        -- (as WORDS: a bare `f` masked inside `function` would mask the body, not the name)
+        text = text:gsub('%f[%w_]' .. name:gsub('(%W)', '%%%1') .. '%f[^%w_]', '\0')
+        local seg = name:match('[^.:]+$')
+        if seg and seg ~= name and seg:match('^[%w_]+$') then
+            text = text:gsub('%f[%w_]' .. seg .. '%f[^%w_]', '\0')
+        end
+    end
+    text = text:gsub('%s+', ' ')
+    return vim.fn.sha256(text):sub(1, 16)
+end
+
 --- Build the ref for a node. `siblings` = same-file nodes of the same
 --- kind and name (including the node itself); an ordinal is only present
 --- when there is more than one.
-function M.of(node, siblings, callees)
+function M.of(node, siblings, callees, body)
     local ordinal
     if siblings and #siblings > 1 then
         local sorted = {}
@@ -60,12 +86,13 @@ function M.of(node, siblings, callees)
         end
     end
     return { file = node.file, kind = node.kind, name = node.name,
-        ordinal = ordinal, witness = M.witness(node, callees) }
+        ordinal = ordinal, witness = M.witness(node, callees), body = body }
 end
 
 --- Resolve a ref against candidate nodes. `ctx.callees(node)` supplies
 --- callee names; `ctx.all` (optional) enables rename recovery over the
---- ref's whole file. Returns (id, note?) or (nil, why).
+--- ref's whole file; `ctx.body(node)` (optional) supplies a node's refs.body,
+--- which a ref carrying `body` demands of its successor. Returns (id, note?) or (nil, why).
 --- note = nil is a clean resolve; 'witness drifted…' and 'renamed?…'
 --- are for the caller to judge.
 function M.resolve(ref, candidates, ctx)
@@ -78,12 +105,15 @@ function M.resolve(ref, candidates, ctx)
         end
     end
     if #cands == 0 then
-        -- rename succession: same file and kind, any name, UNIQUE witness
+        -- rename succession: same file and kind, any name, UNIQUE witness — and, for a ref that carries one, the same
+        -- BODY (a same-shaped sibling is not a successor: CART-1154). No body here to compare = no succession.
         if ref.witness and ctx.all then
             local hit
+            local body = ref.body and (ctx.body or function () return nil end)
             for _, n in ipairs(ctx.all) do
                 if n.file == ref.file and n.kind == ref.kind
-                    and M.witness(n, callees(n)) == ref.witness then
+                    and M.witness(n, callees(n)) == ref.witness
+                    and (not body or body(n) == ref.body) then
                     if hit then hit = false break end
                     hit = n
                 end

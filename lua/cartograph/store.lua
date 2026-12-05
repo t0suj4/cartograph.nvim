@@ -1168,7 +1168,24 @@ function M.ref_of(id)
     for _, x in ipairs(M.by_file[n.file] or {}) do
         if x.kind == n.kind and x.name == n.name then sibs[#sibs + 1] = x end
     end
-    return require('cartograph.refs').of(n, sibs, callee_names(id))
+    local refs = require 'cartograph.refs'
+    return refs.of(n, sibs, callee_names(id), refs.body(M.node_text(n), n.name))
+end
+
+--- a node's SHAPE witness alone (refs.witness) — what a whole-graph scan compares, without the body hash ref_of pays for
+function M.witness_of(id)
+    local n = M.node(id)
+    return n and require('cartograph.refs').witness(n, callee_names(id)) or nil
+end
+
+--- a node's source lines joined (its range, end line inclusive) -> string | nil (no content, no range)
+function M.node_text(n)
+    local lines = n and n.range and M.content(n)
+    if not lines then return nil end
+    local at = require 'cartograph.at'
+    local a, b = at.sl(n.range) + 1, math.min(at.el(n.range) + 1, #lines)
+    if a > b then return nil end
+    return table.concat(lines, '\n', a, b)
 end
 
 --- Resolve a durable reference against the CURRENT graph. Returns
@@ -1178,6 +1195,7 @@ function M.resolve_ref(ref)
     return require('cartograph.refs').resolve(ref, M.by_file[ref.file] or {}, {
         callees = function (n) return callee_names(n.id) end,
         all = M.by_file[ref.file],
+        body = function (n) return require('cartograph.refs').body(M.node_text(n), n.name) end,
     })
 end
 

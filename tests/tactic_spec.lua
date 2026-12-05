@@ -391,17 +391,18 @@ test('tactic: the REAL chain under on_stop = rollback leaves every file as it fo
     eq(R_LUA, read(root, 'r.lua')); eq(nil, read(root, 'lib/new.lua'), 'the created module is gone')
 end)
 
-test('tactic: RE-RUNNING a move refuses on the caveated ref — it used to move the NEIGHBOUR (M.keep)', function ()
+test('tactic: RE-RUNNING a move refuses — the ref that left its file is MISSING, never the NEIGHBOUR (M.keep)', function ()
     -- MEASURED (CART-1152 idempotence probe): after the move the SAME ref to M.dbl resolved to M.keep with the caveat
     -- "renamed? now 'M.keep'", and compose's adapter took the id and moved M.keep. A caveat refuses on the write side;
-    -- the goal check answers first when the seed already lives at dest, so this is a DIFFERENT dest.
+    -- since CART-1154 the READ side no longer offers the neighbour at all: M.keep has M.dbl's shape, not its body, so the
+    -- ref is `missing`. The goal check answers first when the seed already lives at dest, so this is a DIFFERENT dest.
     if not ready() then skip 'no lua parser' end
     local root = mkroot { ['r.lua'] = R_LUA }
     local ref = fn_ref('M.dbl', 'r.lua')
     ok(tactic.step(store, { verb = 'moveset', args = { seed_refs = { ref }, dest = 'lib/new.lua' } }, { apply = true }).entry)
     local again = tactic.step(store, { verb = 'moveset', args = { seed_refs = { ref }, dest = 'lib/other.lua' } }, { apply = true })
-    eq(false, again.ok); eq('stale', again.class)
-    ok(tostring(again.why):find('CAVEAT', 1, true), tostring(again.why))
+    eq(false, again.ok); eq('stale', again.class, tostring(again.why))
+    ok(tostring(again.why):find('does not resolve: missing', 1, true), tostring(again.why))
     ok(read(root, 'r.lua'):find('M.keep', 1, true), 'M.keep stays where it was')
 end)
 
