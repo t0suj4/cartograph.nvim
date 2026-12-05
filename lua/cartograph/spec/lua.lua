@@ -2462,6 +2462,36 @@ return {
         end
         return out
     end,
+    -- ★ A MODULE MEMBER ASSIGNED FROM ANOTHER TABLE'S FIELD IS A RE-EXPORT (CART-1149). `M.term = erllit.term` minted no
+    -- def, so xmppspec's own `M.term(…)` was refused ambiguous among four `term`s and callers through the module reached
+    -- nothing — the field-read sibling of module_instances' call. Each top-level `MT.k = A.j` into the module table — ONE
+    -- target, ONE value, A a plain identifier other than MT — is returned as { member = k, recv = A, field = j, value }
+    -- (`value` the tree node, whose root key decides which binding of A it reads); extraction records them on the module
+    -- node (`reexp`) and the reexport pass follows A's binding to j's def.
+    module_reexports = function (tsroot, src, lines)
+        local mt = module_table_name(lines)
+        if not mt then return nil end
+        local out
+        for _, st in tsutil.inamed, tsroot, -1 do
+            if st:type() == 'assignment_statement' then
+                local vl, el = st:named_child(0), st:named_child(1)
+                if vl and el and vl:type() == 'variable_list' and el:type() == 'expression_list'
+                    and vl:named_child_count() == 1 and el:named_child_count() == 1 then
+                    local v, val = vl:named_child(0), el:named_child(0)
+                    local t, f = v:field('table')[1], v:field('field')[1]
+                    local vt, vf = val:field('table')[1], val:field('field')[1]
+                    if v:type() == 'dot_index_expression' and val:type() == 'dot_index_expression'
+                        and t and f and t:type() == 'identifier' and node_text(t, src) == mt
+                        and vt and vf and vt:type() == 'identifier' and node_text(vt, src) ~= mt then
+                        out = out or {}
+                        out[#out + 1] = { member = node_text(f, src), recv = node_text(vt, src), field = node_text(vf, src),
+                            value = val }
+                    end
+                end
+            end
+        end
+        return out and { tbl = mt, list = out } or nil
+    end,
     -- ★ A DEF ASSIGNED INTO A FOREIGN METATABLE IS A RUNTIME PATCH, NOT A MEMBER (CART-1888). tests/treewalk_spec.lua's
     -- `local idx = getmetatable(root).__index; idx.named_child = function … end` instruments TSNode, and the name join read
     -- it as THE `named_child` def: 78 product `x:named_child(i)` calls joined into the test. A function assigned into a

@@ -2,6 +2,16 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-05 — a Lua member re-exported by assignment keeps its callers (CART-1149)
+
+- `M.term = erllit.term` (one target, one value, into the module table) is a RE-EXPORT: the module node records it
+  (`reexp`), and a call of that member — `M.term(…)` in its own file, `alias.term(…)` through a require of the module,
+  `require('…').term(…)` — resolves through the re-export's binding to the unique def in the bound module (a re-export
+  of a re-export is followed). A binding beats a name join: a call the name join landed elsewhere is corrected, and the
+  answer is not marked inferred. The module's own def of the member, a member assigned twice, a value that is no
+  require binding, or a tie in the bound module leave the call as it was. This repository: 4 modules, 7 re-exported
+  members, 1 call newly resolved (xmppspec.lua's `M.term(…)`, refused ambiguous among four `term`s before). Cache v437.
+
 ## 2026-12-05 — a durable ref follows a rename only to the SAME body (CART-1154)
 
 - A ref (pins, the working set, journals, staged plans) now carries `body`: a hash of the node's text with its own name

@@ -171,6 +171,7 @@ M.SLOTS = {
     installer_scope = 'SCOPE&KEY', -- a `return function (…)` wrapper's body is the part's module scope (CART-1497)
     def_patch = 'SCOPE&KEY', -- lua: a def assigned into a foreign metatable is a runtime patch (node.override, CART-1888)
     module_fields = 'SCOPE&KEY', -- lua: the members a module table holds, any value (module node mfld, CART-1888)
+    module_reexports = 'SCOPE&KEY', -- lua: `MT.k = A.j` into the module table, a RE-EXPORT (module node reexp), CART-1149
     module_meta = 'SCOPE&KEY', -- lua: a GLOBAL lazy namespace (module node lazyg) and the module's __call (mcall), CART-1619
     module_instances = 'SCOPE&KEY', -- lua: a module member assigned from a call -> an instance node + `inst` edge (CART-1115)
     fn_globals = 'SCOPE&KEY', -- php: the names a function declares `global` (node.globals, CART-1903)

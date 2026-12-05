@@ -6205,6 +6205,8 @@ local RESOLVE_PASSES = {
     { name = 'field_alias', run = function (x) -- `local f = mod.field` then bare f()
         return resolve_field_alias(x.cv, x.data.edges, x.exact, x.tail, x.addref,
             x.node_index, x.data.fieldalias) end },
+    { name = 'reexport', run = function (x) -- `M.k = A.j`: a call of M.k reaches A's j (CART-1149)
+        return M._reexport(x.cv, x.data, x.exact, x.tail, x.addref) end },
     { name = 'import_member', run = function (x) -- `import {N2 as N3} from './a'` then bare N3() (CART-0419)
         return M._resolve_import_member(x.cv, x.data.edges, x.tail, x.exact, x.addref, x.node_index, x.parent_fn) end },
     -- `local A = loader(); A.f()` / `F().f()`: the receiver is what a function RETURNS (CART-1406) — after the passes that
@@ -12686,6 +12688,21 @@ local MATCH_OPTS = { match_limit = 65536 }
                 local mm = spec.module_meta(tsroot, src)
                 if mm then nodes[#nodes].lazyg, nodes[#nodes].mcall = mm.lazyg, mm.mcall end
             end
+            -- (a module member assigned from another table's field is a RE-EXPORT, followed by the reexport pass, CART-1149;
+            -- a member assigned twice is no stable alias — the counter, as field_alias keeps one)
+            if spec.module_reexports then
+                local rx = spec.module_reexports(tsroot, src, vim.split(src, '\n', { plain = true }))
+                if rx then
+                    tree_model(tsroot, src, spec) -- (the root key reads THIS tree's scope model, not the last file's)
+                    local m = {}
+                    for _, r in ipairs(rx.list) do
+                        local b = m[r.member]
+                        if b then b.n = b.n + 1
+                        else m[r.member] = { recv = r.recv, member = r.field, n = 1, rk = M._root_key(r.value) } end
+                    end
+                    nodes[#nodes].reexp = { tbl = rx.tbl, m = m }
+                end
+            end
             -- (a module member assigned from a CALL is an instance of that call's factory, CART-1115)
             if spec.module_instances then
                 M._mint_instances(nodes, spec.module_instances(tsroot, src, vim.split(src, '\n', { plain = true })), file, pos_of,
@@ -14690,6 +14707,62 @@ function M._lazy_global(cv, data, addref)
         end
     end
     return k
+end
+--- ★ A RE-EXPORTED MEMBER CARRIES ITS CALLERS THROUGH (CART-1149). `M.term = erllit.term` (xmppspec.lua) defines no
+--- `M.term`: its own `M.term(…)` was refused ambiguous among four `term`s, and a caller through the module reached
+--- nothing. The module node records each `MT.k = A.j` (reexp); a call of (F, k) — `MT.k(…)` in F itself, `alias.k(…)`
+--- where alias is a require bound to F, or `require('F').k(…)` — resolves through A's binding in F to the UNIQUE def of j
+--- in A's module, following a re-export of a re-export. F's own def of MT.k, a member assigned twice, an A that is no
+--- require binding, or a tie in A's module: nothing. A binding beats a name join, so a call the name join landed
+--- elsewhere is corrected; not `inferred` — the binding lines name the member, no name was matched (field_alias's posture).
+function M._reexport(cv, data, exact, tail, addref)
+    local rx = {}
+    for _, n in ipairs(data.nodes or {}) do if n.kind == 'module' and n.reexp then rx[n.id] = n.reexp end end
+    if not next(rx) then return 0 end
+    local amap, edges = {}, data.edges or {}
+    for _, e in ipairs(edges) do
+        if e.kind == 'import' and e.bind and e.from and e.to then
+            local m = amap[e.from]; if not m then m = {}; amap[e.from] = m end
+            m[e.bind] = e.to
+        end
+    end
+    M._keyed_binds(amap, edges)
+    local inl = require_index(edges)
+    local function own_def(F, name)
+        for _, nd in ipairs(exact[name] or {}) do if nd.file == F then return true end end
+    end
+    local function target(F, k, depth)
+        local r = rx[F]
+        local b = r and r.m[k]
+        if not b or b.n ~= 1 or own_def(F, r.tbl .. '.' .. k) then return nil end
+        local mod = M._bound_at(amap, F, b.recv, b.rk)
+        if not mod then return nil end
+        local fit, dup = fit_in_file(tail, exact, b.member, mod)
+        if fit then return not dup and fit or nil end
+        if depth < 4 then return target(mod, b.member, depth + 1) end
+    end
+    local cget, cset, n = cv.get, cv.set, 0
+    for i = 1, cv.n do
+        local cfull, cfile = cget(i, 'full'), cget(i, 'file')
+        local recv, member
+        if cfull then recv, member = cfull:match('^([%w_]+)[.:]([%w_]+)$') end
+        local F
+        if recv and cfile then
+            if rx[cfile] and rx[cfile].tbl == recv then F = cfile
+            else F = M._bound_at(amap, cfile, recv, cget(i, 'crk')) end
+        elseif cfull and cfile and inl[cfile] then
+            local m2 = cfull:match('^require%s*%(?%s*[\'"][^\'"]+[\'"]%s*%)?%.([%w_]+)$')
+            if m2 then member, F = m2, required_module(inl, cfile, cfull, cget(i, 'at')) end
+        end
+        local fit = F and rx[F] and target(F, member, 0)
+        if fit and cget(i, 'to') ~= fit.id then
+            cset(i, 'to', fit.id); cset(i, 'inferred', nil); cset(i, 'refused', nil); cset(i, 'ext', nil)
+            local cfn = cget(i, 'fn')
+            if cfn then addref(cfn, fit.id, cget(i, 'at'), nil) end
+            n = n + 1
+        end
+    end
+    return n
 end
 --- the `inst` edges (CART-1115): instance node -> the def its factory call resolved to, carrying the call span (`at`)
 --- and the argument spans (`args`). An UPSERT over the calls in this pass's set: resolved -> the edge is added or

@@ -29,6 +29,7 @@ M.NODE_FIELDS = {
     -- extraction facts
     params = true, locals = true, arrow = true, vfn = true, torn = true, decl = true, macro = true, cbarg = true,
     inst = true, -- an INSTANCE node's factory call: { callee, call = span, args = { span … } } (CART-1115)
+    reexp = true, -- (lua module node) its RE-EXPORTS `MT.k = A.j`: { tbl = MT, m = { k = { recv = A, member = j, n, rk } } } (CART-1149)
     lazyg = true, mcall = true, -- (lua module node) a GLOBAL lazy namespace { name, prefix }; the module's __call position (CART-1619)
     globals = true, -- (php) the names a function declares `global` (spec.fn_globals, CART-1903)
     mfld = true, -- (lua module node) the members its module table holds, any value (spec.module_fields, CART-1888)
