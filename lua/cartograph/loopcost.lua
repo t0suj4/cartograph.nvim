@@ -517,8 +517,7 @@ function M.analyze(store, data, opts)
         if not lang then return nil end
         local t = lang_spec[lang]
         if t == nil then
-            local ok, sp = pcall(require, 'cartograph.spec.' .. lang)
-            t = ok and type(sp) == 'table' and sp or false
+            t = expr.spec_module(lang) or false -- (a spec that RAISED is broken, not absent — CART-1156)
             lang_spec[lang] = t
         end
         return t or nil

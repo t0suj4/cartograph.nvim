@@ -79,12 +79,8 @@ function M.analyze(store, data, opts)
         local lang = file and expr.lang_of(file)
         if not lang then return nil end
         if spec_of[lang] == nil then
-            local mod = 'cartograph.spec.' .. lang
-            local ok, sp = pcall(require, mod)
-            -- ⚠ A SPEC THAT RAISED IS BROKEN, NOT ABSENT: only "this module is not there" means no spec. Caching
-            -- any error as `false` made a broken spec read as a language without one, and the analysis went on blind.
-            if not ok and not tostring(sp):find(("module '%s' not found"):format(mod), 1, true) then error(sp, 0) end
-            spec_of[lang] = ok and type(sp) == 'table' and sp or false
+            -- (a spec that RAISED is broken, not absent: expr.spec_module raises it — CART-1152, CART-1156)
+            spec_of[lang] = expr.spec_module(lang) or false
         end
         return spec_of[lang] or nil
     end

@@ -101,9 +101,18 @@ end
 -- does `text` COMPILE, where the language's spec can say (`spec.compiles`) -> true | false, why | nil[, why]
 -- (a tree-sitter parse accepts what the compiler refuses: 61 upvalues, a goto into a local's scope — CART-1559). Judged
 -- under the code's own language VERSION (the profile, the project's declaration — CART-2000): nil + why = no oracle here
+-- ★ cartograph's OWN spec that fails to load is SAID, never read as "this language has no compiler" (CART-1156) — and never
+-- raised either: the guard must survive the file it guards (CART-1559), so a broken spec is a no-claim naming the error
+-- (third value true), not a refusal of every later edit, the repairing one included
+local function lang_spec(lang)
+    local ok, sp = pcall(require('cartograph.expr').spec_module, lang)
+    if ok then return sp end
+    return nil, ("cartograph's own %s spec failed to load: %s"):format(lang, tostring(sp))
+end
 local function compiles(text, lang, prof, root)
-    local oks, spec = pcall(require, 'cartograph.spec.' .. lang)
-    if not (oks and type(spec) == 'table' and spec.compiles) then return nil end
+    local spec, broken = lang_spec(lang)
+    if broken then return nil, broken, true end
+    if not (spec and spec.compiles) then return nil end
     return spec.compiles(text, prof, root)
 end
 -- the identifiers in `text` spelled with a word the profile's language VERSION reserves (`spec.reserved_uses`, CART-1012)
@@ -165,8 +174,8 @@ function M.grammar_reserved_uses(text, lang)
     return out
 end
 local function reserved_uses(text, lang, prof)
-    local oks, spec = pcall(require, 'cartograph.spec.' .. lang)
-    if not (oks and type(spec) == 'table' and spec.reserved_uses) then
+    local spec = lang_spec(lang)
+    if not (spec and spec.reserved_uses) then
         -- (no per-version facts for this language: its version is unknown — the grammar fallback, approximate)
         local okg, g = pcall(M.grammar_reserved_uses, text, lang)
         return okg and g or nil
@@ -215,7 +224,7 @@ M.GUARDS.parses = function (store, _, before, after)
                 else
                     -- (a file that compiled before must still compile: the parse is not the compiler)
                     local root = store and store.data and store.data.root
-                    local cpost, cwhy = compiles(after[rel] or '', lang, prof, root)
+                    local cpost, cwhy, cbroken = compiles(after[rel] or '', lang, prof, root)
                     local cpre
                     if cpost ~= true and pre and pre ~= false then cpre = compiles(pre, lang, prof, root) end
                     -- (a reserved identifier the edit introduced is the more specific reason a version refuses it:
@@ -226,7 +235,7 @@ M.GUARDS.parses = function (store, _, before, after)
                     if cpost == false and not byword and (pre == false or pre == nil or cpre ~= false) then
                         rows[#rows + 1] = { verdict = M.FAIL, file = rel,
                             why = ('the edited file parses but no longer COMPILES as %s: %s'):format(lang, tostring(cwhy)) }
-                    elseif cpost == nil and cwhy and (pre == false or pre == nil or cpre == true) then
+                    elseif cpost == nil and cwhy and (cbroken or pre == false or pre == nil or cpre == true) then
                         -- (no compiler for the code's version here: SAID, not guessed into a refusal — CART-2000)
                         rows[#rows + 1] = { verdict = M.NO_CLAIM, file = rel,
                             why = ('the edited file parses; whether it compiles cannot be checked here: %s'):format(cwhy) }

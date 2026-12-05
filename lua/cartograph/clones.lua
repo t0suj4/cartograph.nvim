@@ -1897,8 +1897,8 @@ function M.analyze_pair(pair, store)
     local imp
     local lang = pair.a.file and expr.lang_of(pair.a.file)
     if lang then
-        local oks, sp = pcall(require, 'cartograph.spec.' .. lang)
-        imp = oks and type(sp) == 'table' and sp.import_call or nil
+        local sp = expr.spec_module(lang) -- (a spec that RAISED is broken, not absent — CART-1156)
+        imp = sp and sp.import_call or nil
     end
     -- the locals EACH SIDE actually binds, loop variables included (see
     -- `with_binders`). Read by the anti-unifier, the dependency lists and the Mer-S

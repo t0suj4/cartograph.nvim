@@ -2,6 +2,16 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-05 — a language spec that fails to load is broken, not absent (CART-1156)
+
+- One loader, `expr.spec_module(lang)`, replaces seven copies of `pcall(require, 'cartograph.spec.' .. lang)`: only the
+  module's own absence is nil, and a spec that raises on load (or for want of its own dependency) raises. retained,
+  redundancy, hoistsetup (which read a broken spec as an EMPTY one), loopcost and the clone pair analysis now stop
+  with the error instead of running blind.
+- The `parses` plan guard still never raises over cartograph's own files (CART-1559): a spec that fails to load is a
+  NO-CLAIM row naming the error ("whether it compiles cannot be checked here: cartograph's own lua spec failed to
+  load: …"), where it used to read as "no compiler" and pass.
+
 ## 2026-12-05 — flowcheck's dynamic read reads what the core reads (CART-2037)
 
 - `flowcheck` (the Lean checker's constraints transcribed) demanded, for a `loadDyn`, every field of each object the

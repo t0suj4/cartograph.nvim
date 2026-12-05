@@ -106,8 +106,8 @@ function M.plan(store, opts)
         if f then return f end
         local lines = store.content({ file = rel, id = rel, kind = 'module' }) or {}
         local lang = expr.lang_of(rel)
-        local ok, spec = pcall(require, 'cartograph.spec.' .. (lang or ''))
-        f = { rel = rel, lines = lines, idx = node_index(table.concat(lines, '\n'), lang), spec = ok and spec or {},
+        -- (a spec that RAISED is broken, not an empty spec: expr.spec_module raises it — CART-1156)
+        f = { rel = rel, lines = lines, idx = node_index(table.concat(lines, '\n'), lang), spec = expr.spec_module(lang) or {},
             dels = {}, ins = {}, gone = {} }
         files[rel] = f
         return f

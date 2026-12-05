@@ -2782,6 +2782,25 @@ end
 ---@return string|nil lang
 function M.lang_of(file) return lang_of_file(file) end
 
+--- The language's spec MODULE (`cartograph.spec.<lang>`) -> spec | nil. ★ ONE LOADER (CART-1156): seven analyses spelled
+--- `pcall(require, 'cartograph.spec.' .. lang)` and read ANY error as "this language has no spec", so a spec that raised
+--- on load — or failed for want of its OWN dependency — made the analysis go on blind (hoistsetup's an EMPTY spec, the
+--- quietest version). Here only the module's own absence is nil; everything else raises. Stateless: `require` memoizes
+--- a hit, and a caller that wants a miss memoized keeps its own memo (a module-level one would be worker-shared state).
+--- ⚠ NOT the extractor's registry (`providers.treesitter.spec`): that also holds DERIVED entries (typescript = the
+--- javascript table) with no module of their own, which every caller of this read as nil before it existed.
+---@param lang string|nil
+---@return table|nil spec
+function M.spec_module(lang)
+    if not lang or lang == '' then return nil end
+    local mod = 'cartograph.spec.' .. lang
+    local ok, sp = pcall(require, mod)
+    if ok then return type(sp) == 'table' and sp or nil end
+    -- (the not-found message is about THIS module; a missing dependency of the spec names that one instead)
+    if tostring(sp):find(("module '%s' not found"):format(mod), 1, true) then return nil end
+    error(sp, 0)
+end
+
 --- The statement sequence of the FIRST function in a source STRING — the same
 --- shape `M.of` returns, so `.fl.stmts[i].expr` and `clones.fn_rows` read it
 --- identically.
