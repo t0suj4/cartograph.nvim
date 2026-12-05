@@ -2,6 +2,15 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-05 — flowcheck's dynamic read reads what the core reads (CART-2037)
+
+- `flowcheck` (the Lean checker's constraints transcribed) demanded, for a `loadDyn`, every field of each object the
+  key may index — the metatable slot among them — so any dynamic read of an object with a metatable failed
+  `untagged loadDyn:field*META(model)`. The core's `loadDyn` (Lua/Andersen.lean) reads only `DynField`s: not the
+  metatable slot (`meta_not_dynCell`), the environment slot, the ghost slots or the hidden named fields at 2^31 and up;
+  the Lean checker closes the same dumps. flowcheck now skips those fields under `loadDyn`; every other field is still
+  demanded (a value dropped from a dynamic read's destination is still named a `loadDyn:field` failure).
+
 ## 2026-12-05 — a whole module called through the Neovim runtime's lazy namespace resolves (CART-1619)
 
 - Inside `$VIMRUNTIME`, `vim.iter(t)` (29 calls), `vim.inspect(x)` (29), `vim.pos(…)` (10) and `vim.version()` (1)

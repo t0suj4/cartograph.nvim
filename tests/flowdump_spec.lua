@@ -3270,9 +3270,10 @@ test('flowdump: table builtins by value read through __index and take __len (CAR
     local ou = ops(U)
     eq(1, ou.loadDyn, 'unpack reads through __index: ' .. vim.inspect(ou))
     eq(nil, ou.loadRaw, 'not raw')
-    -- (closed but for the metatable slot a loadDyn ranges over here — the walker's own `unpack(T)` fails the same, CART-2037)
+    -- (closed: a loadDyn reads only the core's DynFields, never the metatable slot — it failed `field*META(model)` here
+    -- until CART-2037 aligned flowcheck with Lua/Andersen.lean)
     local cu = flowcheck.check(U)
-    for k in pairs(cu.counts) do eq('untagged loadDyn:field*META(model)', k, 'only the metatable slot: ' .. vim.inspect(cu.fails)) end
+    eq(0, cu.failed, 'closed: ' .. vim.inspect(cu.counts))
 end)
 
 -- (CART-2044, flowpath FLOW-0183 h41: in a ---@meta file an EMPTY-bodied function only DECLARES what the host

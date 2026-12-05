@@ -16,6 +16,14 @@ maxshow = maxshow or 20
 local NULL = vim.NIL
 
 local META, IDX, NIDX, CALLK, GCK = 100, 101, 102, 103, 105
+-- ★ WHAT A DYNAMIC KEY READS: Lua/Sem.lean `DynField` (CART-2037) — every field but the metatable slot META, the
+-- environment slot ENVK (104), the ghosts WASMODE / WASWEAK / MARKED (107-109) and the hidden named fields at 2^31 and
+-- up. The core's loadDyn (Lua/Andersen.lean: `DynField f → A.h c f b → A.v x b`) ranges over exactly these, and
+-- `meta_not_dynCell` proves META is none of them; reading every field demanded the metatable of each object a dynamic
+-- key indexed, a failure the Lean checker never raises on the same dump
+local function dynfield(f)
+    return f ~= META and f ~= 104 and f ~= 107 and f ~= 108 and f ~= 109 and f < 2147483648
+end
 local evLoad, evStore, evStoreLook = 101, 102, 104
 local function luaKey(ev) return ev == evStoreLook and NIDX or ev end
 
@@ -169,8 +177,10 @@ for _, F in ipairs(D.functions) do
                         if HTOP[c .. ':' .. f] and not TOP[x] then fail('field-top', x, ('h(%d,%s) is top'):format(c, tostring(fieldname(f)))) end
                     else
                         for f2, t in pairs(H[c] or EMPTY) do
-                            sub(t, x, f2 == META and 'field*META(model)' or HIDDENF[f2] and 'field*contract:hidden-fields'
-                                or (c == GLOBALS and 'field*contract:computed-global' or 'field*'))
+                            if dynfield(f2) then
+                                sub(t, x, HIDDENF[f2] and 'field*contract:hidden-fields'
+                                    or (c == GLOBALS and 'field*contract:computed-global' or 'field*'))
+                            end
                         end
                         sub(HDYN[c] or EMPTY, x, 'field[]')
                     end
