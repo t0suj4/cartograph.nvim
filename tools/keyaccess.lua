@@ -46,7 +46,9 @@ local keyaccess = require 'cartograph.keyaccess'
 local data = bench.extract(name)
 store.ingest(data)
 
-local accs, opaque = keyaccess.accessors(store)
+local accs, opaque, exhausted = keyaccess.accessors(store)
+-- (the forwarder fixpoint ran out of rounds: the accessor map is incomplete — CART-0748)
+if exhausted then print('⚠ the forwarder fixpoint ran out of rounds: the accessor map below is INCOMPLETE') end
 local sites, st = keyaccess.sites(store, accs)
 
 local nacc, ndirect = 0, 0

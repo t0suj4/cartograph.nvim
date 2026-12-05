@@ -58,6 +58,7 @@ local M = {}
 
 local MAXDEPTH = 8      -- key-chain recursion; a real chain is 1-2 deep
 local MAXROUNDS = 4     -- forwarder fixpoint; mantis's is one hop
+M.MAXROUNDS = MAXROUNDS -- (overridable: a test runs the fixpoint out of rounds, CART-0748)
 
 local function spec_of(file)
     local lang = ts.lang_of(file)
@@ -266,7 +267,10 @@ function M.accessors(store)
         end
         return p or nil
     end
-    for _ = 1, MAXROUNDS do
+    -- (a fixpoint that runs out of rounds SAYS so — CART-0748: the third value is true when the last round still added a
+    -- forwarder, i.e. the map is incomplete; the caller reports it, the limit stays)
+    local exhausted = true
+    for _ = 1, M.MAXROUNDS do
         local added = 0
         for _, c in ipairs(store.data.calls or {}) do
             local to, from = callrec.to(c), callrec.fn(c)
@@ -285,9 +289,9 @@ function M.accessors(store)
                 end
             end
         end
-        if added == 0 then break end
+        if added == 0 then exhausted = false; break end
     end
-    return accs, opaque
+    return accs, opaque, exhausted or nil
 end
 
 -- ── stage C: the call sites, and the names they name ───────────────────────

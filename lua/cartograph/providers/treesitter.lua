@@ -2695,6 +2695,9 @@ end
 -- built graph, not the hot resolve loop, and is BOUNDED by a step limit +
 -- cycle guard so a deep or malformed hierarchy can never walk away.
 local SUPER_STEP_LIMIT = 32
+--- the ROUND limit of the two interface fixpoints (service markers, impls pushed up the extends DAG) — a different
+--- quantity from SUPER_STEP_LIMIT's chain depth, which they had borrowed (CART-0748); exhaustion is recorded, not hidden
+M.FIXPOINT_ROUNDS = 32
 --- ★ A SUPERTYPE FROM OUTSIDE THE TREE (CART-2079): a row whose head was IMPORTED (`imp`, the single-type import the
 --- spec read) and whose import binds into no file of the tree is a library type — log4j's AbstractStringLayout.Builder,
 --- xcontent's ParseField.CommonFields — however many project classes share its simple name. Marked `ext` here, where
@@ -3087,7 +3090,7 @@ end
 -- non-Spring Java) → gate (2) is inert, behaviour is exactly the bean gate —
 -- verified: `gate libs` (elasticsearch) stays identical. Bounded like
 -- resolve_super by the step limit + cycle guard.
-local function resolve_interface(cv, implements, beans, extends, exact, addref)
+local function resolve_interface(cv, implements, beans, extends, exact, addref, data)
     if not (implements and implements[1]) then return 0 end
     beans = beans or {}
     local super = build_super(extends)
@@ -3138,7 +3141,23 @@ local function resolve_interface(cv, implements, beans, extends, exact, addref)
         -- inherited the property, while the marker that actually justified it goes
         -- unnamed. `svc[p]` already holds ITS origin, so inheriting the value —
         -- rather than storing `p` — keeps the root at every depth for free.
-        for _ = 1, SUPER_STEP_LIMIT do
+        -- ★ A FIXPOINT THAT RUNS OUT OF ROUNDS SAYS SO (CART-0748): leaving on the counter means `changed` was still
+        -- true — the map is INCOMPLETE, and an incomplete service / impl map makes framework-reached members read
+        -- unreached (the false `absent` that licenses a deletion). Recorded per fixpoint and language on
+        -- data.unconverged (cleared when it converges), which census reports; the limit is not raised (8x headroom
+        -- measured on libs / server)
+        local function settle(what, converged)
+            if not data then return end
+            local k = what .. ':' .. tostring(lang)
+            if converged then
+                if data.unconverged then data.unconverged[k] = nil end
+            else
+                data.unconverged = data.unconverged or {}
+                data.unconverged[k] = M.FIXPOINT_ROUNDS
+            end
+        end
+        local svc_done = false
+        for _ = 1, M.FIXPOINT_ROUNDS do
             local changed = false
             for child, parents in pairs(ifext) do
                 if not svc[child] then
@@ -3150,11 +3169,13 @@ local function resolve_interface(cv, implements, beans, extends, exact, addref)
                     end
                 end
             end
-            if not changed then break end
+            if not changed then svc_done = true; break end
         end
+        settle('service-marker', svc_done)
         -- push each interface's members up its extends chain (I extends J ⟹ J's
         -- impls include I's) to a fixpoint, for both maps; bounded rounds
-        for _ = 1, SUPER_STEP_LIMIT do
+        local push_done = false
+        for _ = 1, M.FIXPOINT_ROUNDS do
             local changed = false
             for child, parents in pairs(ifext) do
                 for _, p in ipairs(parents) do
@@ -3169,8 +3190,9 @@ local function resolve_interface(cv, implements, beans, extends, exact, addref)
                     end
                 end
             end
-            if not changed then break end
+            if not changed then push_done = true; break end
         end
+        settle('interface-pushup', push_done)
     end
     local cget, cset = cv.get, cv.set
     local n = 0
@@ -6377,7 +6399,7 @@ local RESOLVE_PASSES = {
     { name = 'ruby_ancestors', run = function (x)
         return resolve_ruby_ancestors(x.cv, x.data.ruby_anc, x.exact, x.addref, x.node_index, x.data.ruby_ctor) end },
     { name = 'interface', run = function (x)
-        return resolve_interface(x.cv, x.data.implements, x.data.beans, x.data.extends, x.exact, x.addref) end },
+        return resolve_interface(x.cv, x.data.implements, x.data.beans, x.data.extends, x.exact, x.addref, x.data) end },
     { name = 'local_callable', run = function (x)
         return resolve_local_callable(x.cv, x.node_index, x.exact, x.addref, x.parent_fn, x.data) end },
     -- DISPOSITION (not resolution): label std-aliased calls the resolvers left

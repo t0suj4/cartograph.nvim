@@ -218,6 +218,11 @@ function M.take(data, opts)
             end
         end
     end
+    -- (the bounded FIXPOINTS that ran out of rounds — CART-0748: their maps are incomplete, said rather than used as if
+    -- converged; data.unconverged is `<fixpoint>:<lang>` -> the round limit, set by the resolver, cleared on convergence)
+    c.unconverged = {}
+    for k in pairs(data.unconverged or {}) do c.unconverged[#c.unconverged + 1] = k end
+    table.sort(c.unconverged)
     return c
 end
 
@@ -318,6 +323,10 @@ function M.report(data)
                     ('%s of ALL refusals kept fewer candidates than they saw — a consumer reading the list without the count is wrong on these')
                         :format(pct(c.calls.refusals_truncated, c.calls.refused)))
         end
+    end
+    if c.unconverged and #c.unconverged > 0 then
+        lines[#lines + 1] = ('⚠ UNCONVERGED: %d bounded fixpoint(s) ran out of rounds — their maps are incomplete, and a framework-reached member may read unreached: %s')
+            :format(#c.unconverged, table.concat(c.unconverged, ', '))
     end
     return lines
 end

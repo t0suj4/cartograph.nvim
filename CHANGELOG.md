@@ -2,6 +2,14 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-05 — a bounded fixpoint that runs out of rounds says so (CART-0748)
+
+- The two interface fixpoints of resolution (service markers, implementers pushed up the extends chain) and the
+  key-accessor forwarder fixpoint left on their round counter silently, their maps incomplete. Exhaustion is now
+  recorded (`data.unconverged`, `<fixpoint>:<lang>`) and the census report says `⚠ UNCONVERGED: …`;
+  `keyaccess.accessors` returns it as a third value. The limits are unchanged (8x headroom measured on the largest
+  Java corpora); the interface fixpoints have their own round limit (`FIXPOINT_ROUNDS`), no longer the chain-depth guard.
+
 ## 2026-12-05 — "who calls it" reads the unparsed files' bytes too (CART-1394)
 
 - alibi (the evidence behind `edges_callers`' absence and the dead-code lints) asked the mention index whether another
