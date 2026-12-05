@@ -30,6 +30,28 @@ function M.disp_of(to, refused, dynamic, ext)
     return 'external', 'unknown'
 end
 
+--- ★ THE WHOLE POPULATION, ACCOUNTED (CART-0819): every call of a census in exactly ONE row, and the rows sum to the
+--- total. tools/levers ranked the OUTSIDE calls a gate placed (by_why) and printed a "reachable ceiling" over them alone,
+--- so every REFUSED call — 22.8% of ghost, and refusals are our reach — was in neither its levers nor its dynamic line.
+--- -> { total, resolved, refused, gated (outside, a gate placed it: Σ by_why), dynamic (outside, opaque), rest (outside,
+---      neither — 0 unless an ext record names no gate), rules = { { rule, n, truncated, sites } … } by n, then rule }
+function M.ledger(c)
+    local calls = c.calls
+    local gated = 0
+    for _, n in pairs(calls.outside.by_why or {}) do gated = gated + n end
+    local dynamic = (calls.outside.by_disp or {}).dynamic or 0
+    local rules = {}
+    for rule, r in pairs(calls.rules or {}) do
+        rules[#rules + 1] = { rule = rule, n = r.n, truncated = r.truncated or 0, sites = r.sites or {} }
+    end
+    table.sort(rules, function (a, b)
+        if a.n ~= b.n then return a.n > b.n end
+        return a.rule < b.rule -- (order is output, CART-0790)
+    end)
+    return { total = calls.total, resolved = calls.resolved, refused = calls.refused, gated = gated, dynamic = dynamic,
+        rest = calls.unresolved - gated - dynamic, rules = rules }
+end
+
 function M.disp(call)
     return M.disp_of(callrec.to(call), call.refused, call.dynamic, call.ext)
 end

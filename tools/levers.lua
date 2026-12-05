@@ -235,9 +235,17 @@ table.sort(ranked, function (a, b)
 end)
 for _, r in ipairs(ranked) do reachable = reachable + r.n end
 
+-- ★ THE WHOLE POPULATION (CART-0819): the levers below rank the OUTSIDE calls a gate placed; the REFUSED calls are a
+-- third disposition — 22.8% of ghost — that the ceiling line used to leave out while saying "every lever". census.ledger
+-- puts every call in one row, and the ceilings say which population they are over.
+local led = census.ledger(c)
 print(('levers %s — resolution %.1f%% (%d/%d calls)'):format(root:gsub('.*/', ''), pct(resolved), resolved, total))
-print(('  reachable ceiling (every lever but dynamic realized): %.1f%%  (+%.1f pts)'):format(
+print(('  calls: resolved %d · refused %d · outside, gated %d · outside, dynamic %d%s = %d')
+    :format(led.resolved, led.refused, led.gated, led.dynamic, led.rest ~= 0 and (' · other %d'):format(led.rest) or '', total))
+print(('  ceiling over the OUTSIDE population (every lever below realized, dynamic not): %.1f%%  (+%.1f pts)'):format(
     pct(resolved + reachable), pct(reachable)))
+print(('  ceiling with every REFUSAL decided as well: %.1f%%  (+%.1f pts more) — refusals are reach too (gaps.lua)'):format(
+    pct(resolved + reachable + led.refused), pct(led.refused)))
 print('')
 print('  lever                        calls   +pts   note')
 for _, r in ipairs(ranked) do
@@ -263,6 +271,19 @@ if dynamic > 0 then
     print(('  %-26s %6d  %s'):format('── dynamic (opaque)', dynamic, '  honest frontier — not statically resolvable'))
 end
 print('  ranked by resolution points a fully-realized lever would add')
+
+-- ── THE REFUSALS, by rule (CART-0819): a rule declined to pick among candidates or refused a link — a disambiguation
+-- rung, a scope question, a vocabulary decision away. Ranked the same way, with the sites the census kept.
+if #led.rules > 0 then
+    print('')
+    print('  refusal rule                 calls   +pts   (truncated: the candidate list was cut)')
+    for _, r in ipairs(led.rules) do
+        print(('  %-26s %6d  %+5.1f   %s'):format(r.rule, r.n, pct(r.n), r.truncated > 0 and ('truncated %d'):format(r.truncated) or ''))
+        local eg = {}
+        for k = 1, math.min(#r.sites, top) do eg[k] = r.sites[k] end
+        if #eg > 0 then print(('  %-26s   e.g. %s'):format('', table.concat(eg, ' · '))) end
+    end
+end
 
 -- ── the second axis
 local multi = 0
@@ -323,4 +344,10 @@ if nsum ~= reachable then
     print('')
     print(('  ⚠ per-name total %d ≠ gate total %d — the two histograms disagree')
         :format(nsum, reachable))
+end
+-- (and the ledger's rows must be the total: a population the report does not account for is the defect CART-0819 was)
+if led.resolved + led.refused + led.gated + led.dynamic + led.rest ~= total or led.gated ~= reachable or led.rest < 0 then
+    print('')
+    print(('  ⚠ the ledger does not account for every call: resolved %d + refused %d + gated %d + dynamic %d + other %d ≠ %d')
+        :format(led.resolved, led.refused, led.gated, led.dynamic, led.rest, total))
 end

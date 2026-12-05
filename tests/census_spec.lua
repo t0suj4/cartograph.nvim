@@ -242,3 +242,27 @@ test('census: by_file is the denominator, and it keeps the opaque share apart', 
     -- the per-name view cannot supply.
     eq(nil, f['src/c.js'], 'a file whose calls all resolved or were refused')
 end)
+
+-- CART-0819: tools/levers ranked the OUTSIDE calls a gate placed and called that the "reachable ceiling (every lever but
+-- dynamic)", so every REFUSED call — 22.8% of ghost — was in no row of the report. census.ledger accounts for all.
+test('census.ledger: every call in exactly one row — resolved, refused, gated, dynamic — and refusals ranked by rule (CART-0819)', function ()
+    local c = census.take(twogate())
+    local l = census.ledger(c)
+    eq({ 7, 1, 1, 4, 1, 0 }, { l.total, l.resolved, l.refused, l.gated, l.dynamic, l.rest })
+    eq(l.total, l.resolved + l.refused + l.gated + l.dynamic + l.rest, 'the rows ARE the total')
+    eq(1, #l.rules); eq('ambiguous', l.rules[1].rule); eq(1, l.rules[1].n)
+    -- ranked by count, then by rule name (order is output)
+    local d = twogate()
+    d.calls[#d.calls + 1] = { fn = 'f', callee = 'q', file = 'src/c.js', line = 3, refused = { rule = 'blocked' } }
+    d.calls[#d.calls + 1] = { fn = 'f', callee = 'q', file = 'src/c.js', line = 4, refused = { rule = 'blocked' } }
+    d.calls[#d.calls + 1] = { fn = 'f', callee = 'r', file = 'src/c.js', line = 5, refused = { rule = 'vocab' } }
+    local l2 = census.ledger(census.take(d))
+    eq({ 'blocked', 'ambiguous', 'vocab' }, { l2.rules[1].rule, l2.rules[2].rule, l2.rules[3].rule })
+    eq(l2.total, l2.resolved + l2.refused + l2.gated + l2.dynamic + l2.rest)
+    -- an outside call whose ext names NO gate is neither gated nor dynamic: the `rest` row, not lost
+    local d3 = twogate()
+    d3.calls[#d3.calls + 1] = { fn = 'f', callee = 'z', file = 'src/c.js', line = 6, ext = { disp = 'external' } }
+    local l3 = census.ledger(census.take(d3))
+    eq(1, l3.rest, 'the call with no gate')
+    eq(l3.total, l3.resolved + l3.refused + l3.gated + l3.dynamic + l3.rest)
+end)
