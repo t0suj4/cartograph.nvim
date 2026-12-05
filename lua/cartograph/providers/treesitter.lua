@@ -6310,6 +6310,9 @@ local RESOLVE_PASSES = {
         x.recv_vetoed = M._veto_recv(x.cv, x.data, x.node_index,
             M._recv_env(x.data.fieldtypes, x.data.extends, x.data.typealiases, x.data.nodes))
         return 0 end },
+    -- LINK, not resolution: an instance node's `inst` edge to the def its factory call resolved to (CART-1115). Last, so
+    -- it reads every call's final answer; it resolves nothing
+    { name = 'instance_link', run = function (x) return M._inst_link(x.cv, x.data) end },
 }
 M.RESOLVE_PASSES = RESOLVE_PASSES -- exposed for ablation/attribution + the gate
 
@@ -12675,6 +12678,11 @@ local MATCH_OPTS = { match_limit = 65536 }
                 nsal = spec.ns_aliases and spec.ns_aliases(tsroot, src) or nil,
                 -- (the members its module table holds, any value — drop_overrides' declared set, CART-1888)
                 mfld = spec.module_fields and spec.module_fields(tsroot, src, vim.split(src, '\n', { plain = true })) or nil }
+            -- (a module member assigned from a CALL is an instance of that call's factory, CART-1115)
+            if spec.module_instances then
+                M._mint_instances(nodes, spec.module_instances(tsroot, src, vim.split(src, '\n', { plain = true })), file, pos_of,
+                    exact, tail)
+            end
             if spec.aperture_query then
                 local aq = parse_query(lang, spec.aperture_query)
                 if aq then
@@ -14596,6 +14604,74 @@ function M._relink(data, touched, opts)
     -- own minting, so the same collapse is owed here (CART-0623)
     M.dedupe_reg(data.edges, touched)
     return n
+end
+
+--- ★ A MODULE MEMBER ASSIGNED FROM A CALL IS AN INSTANCE NODE (CART-1115, the user's ruling: "mint M.load as its own
+--- instance node, with an instantiates link to the factory recording the arguments; behavior comes from specializing the
+--- factory's returned closure on demand" — "a load is like a template instantiation"). `M.load = validity.memo { … }`
+--- had no def, so `pm.load(…)` / `require('…profile').load(…)` reached nothing; profile.load and ecosystem.load are now
+--- two distinct targets. The node is a `function` (every call resolver and index admits it by kind, a new kind would be
+--- invisible to all of them) and NOT a `decl` (it is the definition, not a prototype of one elsewhere). It has no body
+--- and no df: nothing about its behaviour is decided at extraction. `inst` records what it instantiates — the callee as
+--- written and the call's / each argument's span; the `inst` EDGE to the factory's def is added once the call resolves
+--- (M._inst_link). It joins no fnRanges: the factory call stays owned by the module region — the member IS the call's
+--- result, it does not call the factory each time it runs.
+function M._mint_instances(nodes, insts, file, pos_of, exact, tail)
+    for _, it in ipairs(insts or {}) do
+        local sp = pos_of(it.stmt)
+        local args = {}
+        for k, a in ipairs(it.args or {}) do args[k] = pos_of(a) end
+        nodes[#nodes + 1] = { id = file .. '::' .. it.name .. '@' .. sp.start.line, name = it.name, kind = 'function',
+            file = file, range = sp, order = sp.start.line, top = true, exported = true,
+            drk = it.target and M._root_key(it.target) or nil,
+            inst = { callee = it.callee, call = pos_of(it.call), args = args } }
+        -- (into the name indexes as a def's own name and tail, as the defs pass does; relink re-derives them from nodes)
+        if exact then
+            local n, name = nodes[#nodes], it.name
+            exact[name] = exact[name] or {}; table.insert(exact[name], n)
+            local tl = name:match('([%w_]+)$')
+            if tail and tl and tl ~= name then tail[tl] = tail[tl] or {}; table.insert(tail[tl], n) end
+        end
+    end
+end
+--- the `inst` edges (CART-1115): instance node -> the def its factory call resolved to, carrying the call span (`at`)
+--- and the argument spans (`args`). An UPSERT over the calls in this pass's set: resolved -> the edge is added or
+--- updated, unresolved -> a stale one is removed, a call outside the set (a partial relink) leaves its edge alone.
+function M._inst_link(cv, data)
+    local have, nodes = false, data.nodes or {}
+    for _, n in ipairs(nodes) do if n.inst then have = true; break end end
+    if not have then return 0 end
+    local key = {}
+    for i = 1, cv.n do
+        local at, f = cv.get(i, 'at'), cv.get(i, 'file')
+        if at and at.start and f then key[f .. '\31' .. at.start.line .. '\31' .. at.start.char] = i end
+    end
+    data.edges = data.edges or {}
+    local byfrom = {}
+    for _, e in ipairs(data.edges) do if e.kind == 'inst' then byfrom[e.from] = e end end
+    local drop
+    for _, n in ipairs(nodes) do
+        local c = n.inst and n.inst.call
+        local i = c and key[n.file .. '\31' .. c.start.line .. '\31' .. c.start.char]
+        if i then
+            local to, e = cv.get(i, 'to'), byfrom[n.id]
+            if to then
+                if e then e.to, e.at, e.args = to, { c }, n.inst.args
+                else
+                    e = { kind = 'inst', from = n.id, to = to, at = { c }, args = n.inst.args }
+                    data.edges[#data.edges + 1] = e; byfrom[n.id] = e
+                end
+            elseif e then
+                drop = drop or {}; drop[e] = true
+            end
+        end
+    end
+    if drop then
+        local kept = {}
+        for _, e in ipairs(data.edges) do if not drop[e] then kept[#kept + 1] = e end end
+        data.edges = kept
+    end
+    return 0
 end
 
 --- ★ RELINK RESOLVES UNDER THE GRAPH'S OWN `.h` LANGUAGE (CART-2113). What `.h` meant is a property of the TREE,

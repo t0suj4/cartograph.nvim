@@ -217,7 +217,8 @@ test('claims: CHARTER.md is scanned, and its closed-schema claim holds', functio
     local function n(t) local c = 0 for _ in pairs(t) do c = c + 1 end return c end
     -- (and again: CART-1575 minted `field` as a seventh, which validate never learned until CART-0717)
     eq(7, n(v.NODE_KINDS))
-    eq(4, n(v.EDGE_KINDS))
+    -- (and CART-1115 named a fifth edge kind, `inst` — an instance to its factory — the charter's count moved with it)
+    eq(5, n(v.EDGE_KINDS))
 end)
 
 -- ── CART-0779: a DOCUMENT's check is declarative, decided before anything runs ─────────────────────────────────────
@@ -260,7 +261,7 @@ end)
 test('claims: a document\'s honest checks pass — reads of cartograph values, require with a literal, count (CART-0779)', function ()
     for _, e in ipairs({
         "#require('cartograph.agent').ORDER > 0",
-        "count(require('cartograph.validate').NODE_KINDS) == 7 and count(require('cartograph.validate').EDGE_KINDS) == 4",
+        "count(require('cartograph.validate').NODE_KINDS) == 7 and count(require('cartograph.validate').EDGE_KINDS) == 5",
         "require 'cartograph.agent' ~= nil and not (1 > 2)",
         "{ a = 1, ['b'] = 2 } ~= nil",
     }) do

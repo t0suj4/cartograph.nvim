@@ -114,7 +114,8 @@ test('fabcensus --backward: a method on a call RESULT is not pinned by the root 
     -- `s.name():upper()` is refused (x.lua and nobody else defines `upper`
     -- reachable) but `s` pins the receiver of `name`, never of `upper`
     ok(not o:find('upper', 1, true), 'no row may name upper: ' .. o)
-    ok(o:match('population: %d+ refused call%(s%); 7 candidate'), -- (10 before CART-1113 resolved the 3 inline requires)
+    ok(o:match('population: %d+ refused call%(s%); 6 candidate'), -- (10 before CART-1113 resolved the 3 inline requires; 7
+        -- before CART-1115 made `M.load = setmetatable(…)` an instance node, which p.load now reaches)
         'ten candidates, the call-result chain is not one: ' .. o)
 end)
 
@@ -137,7 +138,9 @@ test('fabcensus --backward: a file-local def in the bound file is not a member',
     local o = out()
     local lacks = o:match('── bound%-lacks, by import binding:.-\n\n') or o:match('── bound%-lacks, by import binding:.*$') or ''
     ok(lacks:find('s.hidden', 1, true), '`local function hidden` does not make s.hidden settle: ' .. o)
-    ok(lacks:find('p.load', 1, true), 'and a member assigned from a call result lacks a def')
+    -- (a member assigned from a call result HAD no def — the census found CART-1115; it is an instance node now, so
+    -- p.load resolves and leaves the work list)
+    ok(not o:find('p.load', 1, true), 'a member assigned from a call result is an instance, not a gap: ' .. o)
 end)
 
 test('fabcensus --backward: a sibling that defines the member acquits; one that only shares its last segment does not', function ()

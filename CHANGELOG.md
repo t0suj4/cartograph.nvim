@@ -2,6 +2,25 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-05 — a Lua module member assigned from a call is an instance node (CART-1115)
+
+- The user's ruling: "mint M.load as its own instance node, with an instantiates link to the factory (validity.memo)
+  recording the arguments; behavior comes from specializing the factory's returned closure on demand" — "a load is
+  like a template instantiation". `M.load = validity.memo { … }` had no def, so `pm.load(…)` and
+  `require('…profile').load(…)` reached nothing.
+- Each top-level `MT.x = F(args)` into a Lua module table (one target, one value, the value a call; spec hook
+  `module_instances`) mints a node named `MT.x`: kind `function` (every resolver and index admits it), not `decl` (it is
+  the definition), no body and no df (behaviour is not decided at extraction), with `inst = { callee, call, args }`
+  (spans). It is indexed under its own name and tail, so calls through the module binding, an inline require and the
+  module's own `M.x(…)` reach it; profile.load and ecosystem.load are distinct targets. It joins no function range: the
+  factory call stays owned by the module region.
+- A new EDGE kind, `inst`: instance -> the def its factory call resolved to, `at` = the call span, `args` = the argument
+  spans (a last resolver pass, an upsert, so relink keeps exactly one). validate.lua registers it; CHARTER.md's closed
+  schema is now seven node kinds and five edge kinds.
+- Measured on our own `lua/`, HEAD vs this, the same tree: 88 calls resolve that were refused (46 ambiguous, 41 blocked)
+  or silent (1) — 73 to spec/profile's `M.load`, 14 to spec/ecosystem's, 1 to algebra/core's `M.path_less =
+  M.lex_order(…)`; none moved off a target it had. Cache v435.
+
 ## 2026-12-04 — a near-clone family carries its generalizer's env (CART-1618)
 
 - A family whose template claims a REPETITION (`?h1...`, domain `@h1.elem{0,}`) names its unit in the env generalize

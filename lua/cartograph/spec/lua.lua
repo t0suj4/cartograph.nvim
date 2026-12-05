@@ -2350,6 +2350,40 @@ return {
         if out then table.sort(out) end
         return out
     end,
+    -- ★ A MODULE MEMBER ASSIGNED FROM A CALL IS AN INSTANCE OF THAT CALL'S FACTORY (CART-1115, the user's ruling: "a load
+    -- is like a template instantiation"). `M.load = validity.memo { … }` minted no def, so `pm.load(…)` and
+    -- `require('…profile').load(…)` reached nothing (39 call sites on lua/). Each top-level `MT.x = F(args)` into the
+    -- module table — ONE target, ONE value, the value a call — is returned as { member, name = 'MT.x', target, stmt,
+    -- call, callee, args } (tree nodes; extraction turns them into an instance node and its `inst` link). Behaviour is not
+    -- decided here: it comes from specializing F's returned closure ON DEMAND.
+    module_instances = function (tsroot, src, lines)
+        local mt = module_table_name(lines)
+        if not mt then return nil end
+        local out
+        for _, st in tsutil.inamed, tsroot, -1 do
+            if st:type() == 'assignment_statement' then
+                local vl, el = st:named_child(0), st:named_child(1)
+                if vl and el and vl:type() == 'variable_list' and el:type() == 'expression_list'
+                    and vl:named_child_count() == 1 and el:named_child_count() == 1 then
+                    local v, call = vl:named_child(0), el:named_child(0)
+                    local t, f = v:field('table')[1], v:field('field')[1]
+                    if v:type() == 'dot_index_expression' and call:type() == 'function_call'
+                        and t and f and t:type() == 'identifier' and node_text(t, src) == mt then
+                        local callee, an = call:field('name')[1], call:field('arguments')[1]
+                        local args = {}
+                        for _, a in tsutil.inamed, an or call, -1 do
+                            if an and a:type() ~= 'comment' then args[#args + 1] = a end
+                        end
+                        local member = node_text(f, src)
+                        out = out or {}
+                        out[#out + 1] = { member = member, name = mt .. '.' .. member, target = v, stmt = st, call = call,
+                            callee = callee and node_text(callee, src) or nil, args = args }
+                    end
+                end
+            end
+        end
+        return out
+    end,
     -- ★ A DEF ASSIGNED INTO A FOREIGN METATABLE IS A RUNTIME PATCH, NOT A MEMBER (CART-1888). tests/treewalk_spec.lua's
     -- `local idx = getmetatable(root).__index; idx.named_child = function … end` instruments TSNode, and the name join read
     -- it as THE `named_child` def: 78 product `x:named_child(i)` calls joined into the test. A function assigned into a

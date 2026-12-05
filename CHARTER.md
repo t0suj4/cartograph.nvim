@@ -169,13 +169,14 @@ analysis). A calibration on a real framework-wired application is still owed.
 called by Hibernate. Since CART-0673 a definition another file can name is a
 `frontier` while any other file mentions its name (CART-0681).
 
-**The schema is closed.** Seven node kinds, four edge kinds (the seventh,
-`field`, is instance state on the write axis — CART-1575, registered by
-CART-0717). A new axis is a new predicate value, not a new kind. When something does not fit, the answer is
+**The schema is closed.** Seven node kinds, five edge kinds (the seventh node
+kind, `field`, is instance state on the write axis — CART-1575, registered by
+CART-0717; the fifth edge kind, `inst`, links an instance — a Lua module member
+assigned from a call — to its factory, the user's ruling on CART-1115). A new axis is a new predicate value, not a new kind. When something does not fit, the answer is
 almost always that it is an edge you have not named yet.
 
-<!-- @claim charter-schema: The schema is closed at seven node kinds and four edge kinds. -->
-<!-- check: count(require('cartograph.validate').NODE_KINDS) == 7 and count(require('cartograph.validate').EDGE_KINDS) == 4 -->
+<!-- @claim charter-schema: The schema is closed at seven node kinds and five edge kinds. -->
+<!-- check: count(require('cartograph.validate').NODE_KINDS) == 7 and count(require('cartograph.validate').EDGE_KINDS) == 5 -->
 
 **Never draw the graph.** A rendered node-and-arrow picture fabricates
 spatial relationships the data does not have, and it is a hairball at any real

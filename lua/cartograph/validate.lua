@@ -16,7 +16,8 @@ M.NODE_KINDS = { module = true, ['function'] = true, method = true,
     external = true, -- a minted stdlib symbol (no local def; file = 'zig-std')
     field = true } -- instance state on the write axis: one per (file, class, field) a method reads or writes through
                    -- its receiver, the target of `use` edges (CART-1575); no `var`, so module-variable censuses skip it
-M.EDGE_KINDS = { ref = true, import = true, use = true, reg = true }
+M.EDGE_KINDS = { ref = true, import = true, use = true, reg = true,
+    inst = true } -- an INSTANCE node -> the factory def whose call made it (lua `M.load = memo { … }`, CART-1115)
 
 M.NODE_FIELDS = {
     ty = true, -- a var's DECLARED type, as written (spec.decl_type: c / cpp / go / rust; CART-0696)
@@ -27,6 +28,7 @@ M.NODE_FIELDS = {
     order = true,
     -- extraction facts
     params = true, locals = true, arrow = true, vfn = true, torn = true, decl = true, macro = true, cbarg = true,
+    inst = true, -- an INSTANCE node's factory call: { callee, call = span, args = { span … } } (CART-1115)
     globals = true, -- (php) the names a function declares `global` (spec.fn_globals, CART-1903)
     mfld = true, -- (lua module node) the members its module table holds, any value (spec.module_fields, CART-1888)
     variadic = true, -- a varargs def: params are the fixed prefix (CART-0676)
@@ -161,6 +163,7 @@ end
 
 M.EDGE_FIELDS = {
     from = true, to = true, kind = true, at = true, atn = true,
+    args = true, -- an `inst` edge's argument spans, in order (CART-1115)
     inferred = true, self = true,
     -- see NODE_FIELDS.origin: the strength, and `via` the channel that produced it.
     -- ⚠ THESE ARE A DIFFERENT AXIS FROM THE TRUST TIERS BELOW, and the tiers already
