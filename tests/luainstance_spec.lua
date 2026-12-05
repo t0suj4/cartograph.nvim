@@ -80,3 +80,19 @@ test('lua: only a single module-member assignment whose value is a call is an in
         'return M', '' }, '\n') })
     for id, n in pairs(by) do ok(not n.inst, 'no instance: ' .. id) end
 end)
+
+-- CART-2381: the instance node's root key (drk) was read off the PREVIOUS file's scope model — `_mint_instances` ran
+-- before this tree's model was built — so `M.load` read as a GLOBAL root ('g'), and the module's own `M.load(…)`, whose
+-- receiver key is the local `M`, was marked inferred ("another binding of the root"). It shows in a module with no
+-- function def before the instance (a def builds the model first): here, one that only instantiates and warms it.
+test('lua: an instance node\'s root key is its module table\'s local, and the module\'s own call is not inferred (CART-2381)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local _, by, calls = extract({ ['lua/pk/validity.lua'] = FILES['lua/pk/validity.lua'],
+        ['lua/pk/zprofile.lua'] = "local validity = require 'pk.validity'\nlocal M = {}\n"
+            .. 'M.load = validity.memo { compute = 1 }\nlocal warm = M.load(1)\nreturn M\n' })
+    local n = by['lua/pk/zprofile.lua::M.load@2']
+    ok(n.drk and n.drk ~= 'g', 'the root key is a local binder, not a global: ' .. tostring(n.drk))
+    local own = calls['lua/pk/zprofile.lua:4:M.load']
+    eq(n.drk, own.crk, 'the call\'s receiver root is the same binding')
+    eq(nil, own.inferred, 'so the module\'s own call is not marked inferred')
+end)

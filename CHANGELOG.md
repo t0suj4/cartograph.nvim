@@ -2,6 +2,12 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-05 — a Lua instance node's root key is its own file's (CART-2381)
+
+- An instance node (`M.load = validity.memo { … }`, CART-1115) recorded its root key from the PREVIOUS file's scope
+  model when its module had no function def before it, so the key read as a global and the module's own `M.load(…)`
+  was marked inferred. Both now read the file's own model: that call is a plain resolution. Cache v438.
+
 ## 2026-12-05 — a Lua member re-exported by assignment keeps its callers (CART-1149)
 
 - `M.term = erllit.term` (one target, one value, into the module table) is a RE-EXPORT: the module node records it

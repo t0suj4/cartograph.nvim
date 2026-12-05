@@ -12688,12 +12688,15 @@ local MATCH_OPTS = { match_limit = 65536 }
                 local mm = spec.module_meta(tsroot, src)
                 if mm then nodes[#nodes].lazyg, nodes[#nodes].mcall = mm.lazyg, mm.mcall end
             end
+            -- ★ THE ROOT KEYS BELOW READ THIS TREE'S SCOPE MODEL (CART-2381): tree_model is a per-tree cache built on first
+            -- use, so in a file with no function def before this point M._root_key read the PREVIOUS file's model — an
+            -- instance node's drk came out 'g' (global) and the module's own `M.load(…)` was marked inferred. Built once here.
+            if spec.module_reexports or spec.module_instances then tree_model(tsroot, src, spec) end
             -- (a module member assigned from another table's field is a RE-EXPORT, followed by the reexport pass, CART-1149;
             -- a member assigned twice is no stable alias — the counter, as field_alias keeps one)
             if spec.module_reexports then
                 local rx = spec.module_reexports(tsroot, src, vim.split(src, '\n', { plain = true }))
                 if rx then
-                    tree_model(tsroot, src, spec) -- (the root key reads THIS tree's scope model, not the last file's)
                     local m = {}
                     for _, r in ipairs(rx.list) do
                         local b = m[r.member]
