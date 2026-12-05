@@ -31,6 +31,7 @@ test('source pane: a settled cursor publishes { node, file, line, col, cword, ba
     local win = vim.api.nvim_get_current_win()
     vim.api.nvim_win_set_buf(win, source.create())
     source.attach(win)
+    local settle_was = source.CURSOR_SETTLE_MS
     source.CURSOR_SETTLE_MS = 0
     local got = {}
     local unsub = store.on_source_cursor(function (a) got[#got + 1] = a end)
@@ -41,11 +42,16 @@ test('source pane: a settled cursor publishes { node, file, line, col, cword, ba
     for i, l in ipairs(lines) do if l:find('return target', 1, true) then row = i end end
     ok(row, 'the body shows the def: ' .. vim.inspect(lines))
 
-    local function settle(r, c)
+    -- ★ THE PUBLISH IS A TIMER CALLBACK (vim.defer_fn, even at a 0 ms settle), so under full-suite load it can land
+    -- well after 200 ms — the one-off "an address was published" failure in pre-commit (CART-2165; reproduced by a
+    -- 300 ms settle against the old 200 ms wait). A wait that EXPECTS a publish is generous: vim.wait returns the moment
+    -- it lands, so it costs nothing when the loop is idle. The dedupe step expects NOTHING and keeps a short wait — a
+    -- late publish there could only make it pass falsely, never flake.
+    local function settle(r, c, wait_ms)
         local before = #got
         vim.api.nvim_win_set_cursor(win, { r, c })
         vim.api.nvim_exec_autocmds('CursorMoved', { buffer = buf })
-        vim.wait(200, function () return #got > before end, 5)
+        vim.wait(wait_ms or 5000, function () return #got > before end, 5)
         return got[#got], #got - before
     end
 
@@ -59,13 +65,14 @@ test('source pane: a settled cursor publishes { node, file, line, col, cword, ba
     eq('target', a.cword)
     eq(a, store.source_cursor, 'and it is the store value')
     -- the same position again publishes nothing (deduped)
-    local _, n = settle(row, 11)
+    local _, n = settle(row, 11, 200)
     eq(0, n, 'an unchanged address fires nothing')
     -- a header row: the node, no line
     local h = settle(1, 0)
     eq(id, h.node); eq(nil, h.pos)
 
     unsub()
+    source.CURSOR_SETTLE_MS = settle_was -- (a spec that lowers the settle window puts it back: later specs share the module)
     vim.cmd('tabclose')
     vim.fn.delete(root, 'rf')
 end)
