@@ -29,18 +29,31 @@ local VERBS = { ask = { effect = 'journaled', rerun = 'empty', plan = function (
         function () return function (_, b) return b .. a.line .. '\n' end end)
 end } }
 
+-- ★ EACH ENTRY IS FOUND BY WHAT IT WROTE, NOT AS `journal.last` (CART-1722). An entry's id is the WALL CLOCK
+-- (gettimeofday), so "the newest" is only as monotonic as the clock — and this test failed once in a full suite run
+-- with the second step's entry reading as the first's (expected remembered, got accept-list), which is either a clock
+-- that stepped back between the two applies or a second step that applied nothing. Both are now told apart: the step
+-- must report one apply, and the entry is the one whose `after` holds the line it added.
+local function entry_writing(line)
+    for _, e in ipairs(journal.list(root)) do
+        local f = e.status == 'applied' and e.files and e.files['m.lua']
+        if f and (f.after or ''):find(line, 1, true) and not (f.before or ''):find(line, 1, true) then return e end
+    end
+end
+
 test('provenance: a journal entry records WHO DECIDED — the accept list, a remembered decision, or `direct`', function ()
     if not ready() then skip 'no lua parser' end
     repo()
-    tactic.run(store, T.step('ask', { line = '-- one' }, { 'choose' }), { verbs = VERBS, apply = true })
-    local e1 = journal.last(root)
+    eq(1, tactic.run(store, T.step('ask', { line = '-- one' }, { 'choose' }), { verbs = VERBS, apply = true }).applied)
+    local e1 = assert(entry_writing('-- one'), 'the entry that wrote `-- one`')
     eq('tactic', e1.decided_by); eq('choose', e1.decisions[1].kind); eq('accept-list', e1.decisions[1].by)
     local saved = D.path
     D.path = vim.fn.tempname() .. '-d.json'
     local okr, err = pcall(function ()
         D.remember { kind = 'choose', dir = root, why = 'always' }
-        tactic.run(store, T.step('ask', { line = '-- two' }), { verbs = VERBS, apply = true })
-        local e2 = journal.last(root)
+        local r2 = tactic.run(store, T.step('ask', { line = '-- two' }), { verbs = VERBS, apply = true })
+        eq(1, r2.applied, 'the remembered decision let the second step apply')
+        local e2 = assert(entry_writing('-- two'), 'the entry that wrote `-- two`')
         eq('remembered', e2.decisions[1].by); ok(e2.decisions[1].decision_id, 'the remembered entry is named')
     end)
     D.path = saved
@@ -50,7 +63,7 @@ test('provenance: a journal entry records WHO DECIDED — the accept list, a rem
         stamps = { ['m.lua'] = txn.disk_stamp(root, 'm.lua') }, desc = 'direct', preserves = 'none' },
         function () return function (_, b) return b .. '-- direct\n' end end)
     assert(txn.apply(store, plan))
-    eq('direct', journal.last(root).decided_by)
+    eq('direct', assert(entry_writing('-- direct'), 'the entry that wrote `-- direct`').decided_by)
 end)
 
 test('provenance: the LEDGER note of a commit names the entries that explain it and their decisions; a hand commit names none', function ()
