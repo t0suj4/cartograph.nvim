@@ -2,6 +2,16 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-05 — journal entries are ordered by a per-root sequence, not the clock (CART-2378)
+
+- A journal entry id is now `s` + a monotonic per-root sequence (`s000000000007`), reserved atomically; each entry
+  records `seq` and `parent` (the newest entry its writer saw), and `ts` stays for display only. Undo (`txn_undo`,
+  journal.last / rollback / redo) follows the sequence: a wall clock that stepped back between two applies used to
+  make the OLDER entry the undo target (and refused a rollback of the real newest as not-latest). Two writers that
+  begin from the same entry show as a branch (`journal.forks`: two children of one parent), never a silent reorder.
+  Existing journals are not migrated: their `<sec>.<usec>-<verb>` / `<epoch>-<verb>` ids sort below every new id,
+  in their old order, and the first new entry names their newest as its parent. The entry format is version 2.
+
 ## 2026-12-05 — a Lua member name is no variable read (CART-1116)
 
 - `use` edges (state atlas, dead-var, the write axis, reachability) no longer link a Lua MEMBER name to a variable of

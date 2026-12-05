@@ -3980,7 +3980,8 @@ test('schema: the journal records the PLAN version without gating recovery', fun
     local fd = assert(io.open(root .. '/a.lua', 'w')); fd:write('return 1\n'); fd:close()
 
     local e = assert(journal.begin(root, 'move', { moves = {} }, { ['a.lua'] = 'return 1\n' }))
-    eq(1, e.version, 'the ENTRY format version is unchanged by a plan change')
+    -- (2 since CART-2378 added the entry's own `seq` / `parent`: the entry format moves with the ENTRY, never with a plan)
+    eq(2, e.version, 'the ENTRY format version is unchanged by a plan change')
     eq(schema.PLAN, e.plan_version, 'and the plan schema is recorded beside it')
 
     -- an entry from before plan versioning is still listed and still recoverable

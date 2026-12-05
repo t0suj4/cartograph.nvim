@@ -36,51 +36,53 @@ local function entry_path(root, id)
     return dir_of(root) .. '/' .. id .. '.json'
 end
 
---- Allocate an entry id that is UNIQUE and still LEXICOGRAPHICALLY ORDERED,
---- and RESERVE its file atomically (CART-0582).
+--- Allocate an entry id: a MONOTONIC PER-ROOT SEQUENCE, reserved atomically, and the PARENT the writer follows.
 ---
---- ★ THE BUG THIS REPLACES. The id was `os.time() .. '-' .. verb`, and
---- write_entry opens its path with 'w' — a plain truncate. Two applies of one
---- verb to one root inside a SINGLE SECOND produced the same filename, and the
---- second OVERWROTE the first. What is lost is not a log line: the entry holds
---- the BEFORE-CONTENT, so the first apply's UNDO went with it. Ordering broke
---- too, because M.list sorts by `a.id > b.id` and M.last picks the undo target
---- the same way, so two entries comparing EQUAL made the choice arbitrary.
+--- ★ THE ORDER IS THE SEQUENCE, NOT THE CLOCK (CART-2378, the user's ruling 2026-12-05: "identify journal entries by a
+--- monotonic per-root sequence plus a parent link to the entry it follows; time stays informational"). The id was
+--- `<sec>.<usec>-<verb>` from gettimeofday — the WALL clock — and M.list / M.last / M.rollback / M.redo order entries by
+--- id, so a clock that stepped BACK between two applies (WSL / VM host resume, NTP) made the older entry the undo
+--- target: rollback restored the wrong entry's files, and rollback(id) refused the real newest as 'not-latest'.
 ---
---- ★ WHY IT SURVIVED THIS LONG: nothing in the code ever guaranteed uniqueness.
---- THE GUARANTEE WAS HUMAN TYPING SPEED — nobody drives two applies of the same
---- verb through the cockpit inside one second. Making the verb agent-drivable
---- (CART-0146) did not introduce the bug, it removed what was hiding it. Same
---- shape as CART-0577, where containment came from pressing `p` on a file row.
+--- The id is now `s` + the sequence, zero-padded to 12: the next number above every sequence on disk, reserved with
+--- O_EXCL ('wx') and bumped on EEXIST (another writer took it), so it is unique across processes — two mcpserve hosts on
+--- one root (CART-0582's constraint, kept). STRING ORDER STAYS THE ORDER, which is why nothing that sorts ids changes:
+--- `s` (0x73) sorts above every digit, so a pre-sequence id (`<epoch>-<verb>`, `<sec>.<usec>-<verb>`) sorts FIRST — an
+--- existing journal's history stays below everything new, in its own (clock) order — and the zero padding keeps the
+--- sequence numeric.
 ---
---- TWO CONSTRAINTS, and the second is the one that shapes the format:
----   1. UNIQUE. Microseconds alone are only *unlikely* to collide, so the file
----      is reserved with O_EXCL ('wx') and the stamp is bumped on EEXIST. That
----      is atomic across processes, which two mcpserve hosts on one root need.
----   2. STILL SORTABLE AGAINST ENTRIES ALREADY ON DISK. Real journals hold
----      `<epoch>-<verb>` ids and M.list compares them as STRINGS. `.` is 0x2E
----      and `-` is 0x2D, so `1787782381.000123-v` > `1787782381-v`: a new entry
----      sorts AFTER an old one from the same second, which is what "later"
----      means. The usec field is ZERO-PADDED to a fixed 6 because otherwise
----      `.9` would compare greater than `.10`.
---- @return string? id, string? why
+--- ★ THE PARENT IS THE NEWEST ENTRY THE WRITER SAW when it scanned, kept through a retry. A writer that loses the race
+--- for a number keeps the parent it observed, so two writers on one root become two children of one parent — a VISIBLE
+--- BRANCH (M.forks), never a silent reorder. The first entry after a pre-sequence history names that history's newest
+--- entry: the chain links into the old journal.
+--- @return string? id, integer|string? seq_or_why, string? parent
 local function alloc_id(root, verb)
-    local sec, usec = vim.uv.gettimeofday()
+    local dir = dir_of(root)
+    local maxseq, head = 0, nil
+    local it = vim.uv.fs_scandir(dir)
+    while it do
+        local name = vim.uv.fs_scandir_next(it)
+        if not name then break end
+        local id = name:match('^(.*)%.json$')
+        if id then
+            if not head or id > head then head = id end
+            local n = tonumber(id:match('^s(%d+)$') or '')
+            if n and n > maxseq then maxseq = n end
+        end
+    end
+    local seq = maxseq + 1
     for _ = 1, 1000 do
-        local id = ('%d.%06d-%s'):format(sec, usec, verb)
+        local id = ('s%012d'):format(seq)
         -- 'wx' is O_CREAT|O_EXCL: the reservation IS the uniqueness check, so
         -- there is no exists-then-create window for a second host to slip into.
         local fd = vim.uv.fs_open(entry_path(root, id), 'wx', 420)
         if fd then
             vim.uv.fs_close(fd)
-            return id
+            return id, seq, head
         end
-        usec = usec + 1
-        if usec > 999999 then
-            sec, usec = sec + 1, 0
-        end
+        seq = seq + 1
     end
-    return nil, 'cannot allocate a journal entry id (1000 collisions)'
+    return nil, ('cannot allocate a journal entry id for %s (1000 collisions)'):format(tostring(verb))
 end
 
 local function write_entry(root, e)
@@ -152,14 +154,15 @@ function M.recover(e)
 end
 
 function M.begin(root, verb, plan, files, undo)
-    local id, why = alloc_id(root, verb)
-    if not id then return nil, why end
+    local id, seq, parent = alloc_id(root, verb)
+    if not id then return nil, seq end
     local e = {
         -- the ENTRY format. ⚠ NOT bumped for a plan change: an entry's shape and
         -- the plan it describes version independently, and conflating them would
         -- invalidate every recoverable entry for a change to something the
         -- recovery path does not read.
-        version = 1,
+        -- (2: `seq` + `parent`, CART-2378 — additive: a version-1 entry lacks both and sorts below every version 2)
+        version = 2,
         -- ★ WHICH PLAN SCHEMA THE DESCRIPTION BELOW WAS WRITTEN AGAINST
         -- (CART-0922). Undo and redo restore BYTES and never consult this — they
         -- must keep working for every entry ever written. It is here for anything
@@ -167,6 +170,8 @@ function M.begin(root, verb, plan, files, undo)
         -- know it is reading an old recording.
         plan_version = require('cartograph.schema').PLAN,
         id = id,
+        -- the ORDER (the sequence) and the entry this one follows; `ts` is for display only (CART-2378)
+        seq = seq, parent = parent,
         verb = verb, root = root, ts = os.time(),
         status = 'pending',
         plan = plan,
@@ -234,7 +239,26 @@ function M.list(root)
     return out
 end
 
---- The newest 'applied' entry (the undo target).
+--- ★ THE BRANCHES (CART-2378): every parent that more than one entry follows — two writers that began from the same
+--- newest entry, in sequence order. -> { { parent = id, children = { id, … } } } (empty: a linear journal)
+function M.forks(root)
+    local kids, order = {}, {}
+    local list = M.list(root)
+    for i = #list, 1, -1 do -- oldest first
+        local e = list[i]
+        if e.parent then
+            if not kids[e.parent] then kids[e.parent] = {}; order[#order + 1] = e.parent end
+            table.insert(kids[e.parent], e.id)
+        end
+    end
+    local out = {}
+    for _, p in ipairs(order) do
+        if #kids[p] > 1 then out[#out + 1] = { parent = p, children = kids[p] } end
+    end
+    return out
+end
+
+--- The newest 'applied' entry (the undo target): newest by SEQUENCE (the id order), never by the clock.
 function M.last(root)
     for _, e in ipairs(M.list(root)) do
         if e.status == 'applied' then return e end

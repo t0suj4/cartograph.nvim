@@ -106,6 +106,110 @@ test('CART-0582: a NEW id sorts after an OLD-format one from the same second', f
         'usec must be fixed-width or ordering inverts above 9')
 end)
 
+-- ── THE SEQUENCE, NOT THE CLOCK (CART-2378) ─────────────────────────────────
+-- The id was `<sec>.<usec>-<verb>` from gettimeofday, and every ordering (list, last, rollback, redo) is the id order:
+-- a wall clock that stepped BACK between two applies made the older entry the undo target. The user's ruling: "a
+-- monotonic per-root sequence plus a parent link to the entry it follows; time stays informational".
+
+--- run `f` with the wall clock (gettimeofday AND os.time) reading `offset` seconds off
+local function clock(offset, f)
+    local g, t = vim.uv.gettimeofday, os.time
+    vim.uv.gettimeofday = function () local sec, usec = g(); return sec + offset, usec end
+    os.time = function (...) if select('#', ...) > 0 then return t(...) end return t() + offset end
+    local okf, err = pcall(f)
+    vim.uv.gettimeofday, os.time = g, t
+    if not okf then error(err, 0) end
+end
+
+test('CART-2378: a clock that steps BACK between two applies does not change the undo target', function ()
+    local root = fresh_root()
+    put(root, 'm.lua', 'v0')
+    local e1 = assert(apply(root, 'move', 'm.lua', 'v0', 'v1'))
+    local e2
+    clock(-10, function () e2 = assert(apply(root, 'move', 'm.lua', 'v1', 'v2')) end)
+    eq(e2.id, journal.last(root).id, 'the second apply is the newest, whatever the clock said')
+    eq(e1.seq + 1, e2.seq, 'the sequence orders them')
+    ok(e2.ts < e1.ts, 'and the (informational) time really did step back')
+    -- rollback BY ID of the real newest is not refused as not-latest, and the plain undo pops it
+    local r, why, class = journal.rollback(root, e2.id)
+    ok(r, tostring(why) .. ' ' .. tostring(class))
+    eq('v1', get(root, 'm.lua'))
+    eq(e1.id, assert(journal.rollback(root)).id, 'then the first')
+    eq('v0', get(root, 'm.lua'))
+    -- redo follows the same order: the OLDEST undone entry above every applied one first
+    eq(e1.id, assert(journal.redo(root)).id)
+    eq(e2.id, assert(journal.redo(root)).id)
+    eq('v2', get(root, 'm.lua'))
+    journal.wipe(root)
+    vim.fn.delete(root, 'rf')
+end)
+
+test('CART-2378: each entry names the entry it follows; a pre-sequence history sorts first and is followed', function ()
+    local root = fresh_root()
+    put(root, 'm.lua', 'v0')
+    -- a journal written before the sequence: an `<sec>.<usec>-<verb>` entry already on disk, from a LATER clock reading
+    local old = ('%d.%06d-%s'):format(os.time() + 3600, 0, 'move')
+    local dir = vim.fn.stdpath('state') .. '/cartograph/' .. root:gsub('/+$', ''):gsub('[/\\:]', '%%') .. '.journal'
+    vim.fn.mkdir(dir, 'p')
+    local fd = assert(io.open(dir .. '/' .. old .. '.json', 'w'))
+    fd:write(vim.json.encode({ version = 1, id = old, verb = 'move', root = root, ts = os.time() + 3600, status = 'rolled_back',
+        files = {} })); fd:close()
+    local e1 = assert(apply(root, 'move', 'm.lua', 'v0', 'v1'))
+    local e2 = assert(apply(root, 'move', 'm.lua', 'v1', 'v2'))
+    eq(old, e1.parent, 'the first sequenced entry follows the old history\'s newest')
+    eq(e1.id, e2.parent, 'and each next one the entry before it')
+    local listed = journal.list(root)
+    eq({ e2.id, e1.id, old }, { listed[1].id, listed[2].id, listed[3].id }, 'newest first; the old id sorts below every new one')
+    eq({}, journal.forks(root), 'a linear journal has no branch')
+    journal.wipe(root)
+    vim.fn.delete(root, 'rf')
+end)
+
+test('CART-2378: two writers that begin from the same newest entry show as a BRANCH, never a silent reorder', function ()
+    local root = fresh_root()
+    put(root, 'a.lua', 'a0'); put(root, 'b.lua', 'b0')
+    local base = assert(apply(root, 'move', 'a.lua', 'a0', 'a1'))
+    -- writer B scans (newest = base) and, before it reserves its number, writer A begins and takes that number
+    local real, a_entry, raced = vim.uv.fs_open, nil, false
+    vim.uv.fs_open = function (path, flags, mode)
+        if flags == 'wx' and not raced then
+            raced = true
+            vim.uv.fs_open = real
+            a_entry = assert(journal.begin(root, 'move', 'writer A', { ['a.lua'] = 'a1' }))
+            vim.uv.fs_open = real
+        end
+        return real(path, flags, mode)
+    end
+    local okb, b_entry = pcall(journal.begin, root, 'move', 'writer B', { ['b.lua'] = 'b0' })
+    vim.uv.fs_open = real
+    ok(okb and b_entry, tostring(b_entry))
+    eq(base.id, a_entry.parent); eq(base.id, b_entry.parent, 'B keeps the parent it saw, through the retry')
+    eq(a_entry.seq + 1, b_entry.seq, 'and takes the next number (the EEXIST retry)')
+    eq({ { parent = base.id, children = { a_entry.id, b_entry.id } } }, journal.forks(root), 'the branch is visible')
+    journal.wipe(root)
+    vim.fn.delete(root, 'rf')
+end)
+
+test('CART-2378: a GAP in the sequence is never refilled — the next entry is above the newest, not in the hole', function ()
+    -- (begin unlinks its reservation when the write fails; an entry can be deleted by hand: a number below the newest
+    -- may be free, and reusing it would sort the new entry BELOW the newest one)
+    local root = fresh_root()
+    put(root, 'm.lua', 'v0')
+    local e1 = assert(apply(root, 'move', 'm.lua', 'v0', 'v1'))
+    local e2 = assert(apply(root, 'move', 'm.lua', 'v1', 'v2'))
+    local e3 = assert(apply(root, 'move', 'm.lua', 'v2', 'v3'))
+    local dir = vim.fn.stdpath('state') .. '/cartograph/' .. root:gsub('/+$', ''):gsub('[/\\:]', '%%') .. '.journal'
+    vim.uv.fs_unlink(dir .. '/' .. e2.id .. '.json')
+    local e4 = assert(apply(root, 'move', 'm.lua', 'v3', 'v4'))
+    ok(e4.seq > e3.seq, ('above the newest: %d after %d'):format(e4.seq, e3.seq))
+    eq(e4.id, journal.last(root).id)
+    ok(e1.seq < e3.seq)
+    journal.wipe(root)
+    vim.fn.delete(root, 'rf')
+end)
+
+-- ⚠ (CART-0582's note below predates CART-2378: the EEXIST retry is now fenced by the branch test above, which makes
+-- the race deterministic by letting a second writer reserve the number between the first writer's scan and its open.)
 -- ⚠ THE BUMP PATH IS NOT FENCED, AND SAYING SO BEATS FAKING IT.
 -- alloc_id retries on EEXIST by advancing the microsecond. Reaching that branch
 -- needs two allocations inside the SAME microsecond, which cannot be forced
