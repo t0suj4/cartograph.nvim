@@ -23,7 +23,9 @@ end)()
 function M.bootstrap()
     if M._booted then return end
     M._booted = true
-    vim.opt.runtimepath:prepend(vim.fn.expand('~/.local/share/nvim/lazy/nvim-treesitter'))
+    -- the MAIN profile's parsers (nvim-treesitter `main` installs into <data>/nvim/site, CART-1617) — by absolute path,
+    -- because under NVIM_APPNAME (a worker) stdpath('data')/site is the worker's, not the main profile's
+    vim.opt.runtimepath:prepend((vim.env.XDG_DATA_HOME or vim.fn.expand('~/.local/share')) .. '/nvim/site')
     package.path = REPO .. '/lua/?.lua;' .. REPO .. '/lua/?/init.lua;' .. package.path
     -- the extractor's measured JIT budget (see worker.lua): default trace
     -- limits churn at 15-17% of wall; this is a bench process — tune freely

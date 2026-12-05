@@ -2,6 +2,17 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-05 — worktree workers keep their tree-sitter parsers (CART-1617)
+
+- Since nvim 0.12 + nvim-treesitter `main`, parsers live in the main profile's `<data>/nvim/site/{parser,queries}` and
+  reach headless tools through `stdpath('data')/site` on the default runtimepath. A worker exports
+  `NVIM_APPNAME=cartograph-<name>`, which moves `stdpath('data')`, so every tool in a worker lost the parsers nvim
+  does not bundle (javascript, …) — and the worker smoke test, on Lua (bundled), stayed green.
+- `tools/worktree.sh` now links the main profile's `parser/` and `queries/` into the worker's own data dir
+  (`new`, `env` — which repairs a worker made before this — and a new `links <name>`; never over an existing dir;
+  `rm` removes only those two links). `PARSERS` and `tools/bench.lua`'s bootstrap point at `<data>/nvim/site` instead
+  of the dead `lazy/nvim-treesitter`. The smoke test also loads the javascript parser under the worker's NVIM_APPNAME.
+
 ## 2026-12-05 — a Lua module member assigned from a call is an instance node (CART-1115)
 
 - The user's ruling: "mint M.load as its own instance node, with an instantiates link to the factory (validity.memo)
