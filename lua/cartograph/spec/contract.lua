@@ -171,6 +171,7 @@ M.SLOTS = {
     installer_scope = 'SCOPE&KEY', -- a `return function (…)` wrapper's body is the part's module scope (CART-1497)
     def_patch = 'SCOPE&KEY', -- lua: a def assigned into a foreign metatable is a runtime patch (node.override, CART-1888)
     module_fields = 'SCOPE&KEY', -- lua: the members a module table holds, any value (module node mfld, CART-1888)
+    module_meta = 'SCOPE&KEY', -- lua: a GLOBAL lazy namespace (module node lazyg) and the module's __call (mcall), CART-1619
     module_instances = 'SCOPE&KEY', -- lua: a module member assigned from a call -> an instance node + `inst` edge (CART-1115)
     fn_globals = 'SCOPE&KEY', -- php: the names a function declares `global` (node.globals, CART-1903)
     include_shares_scope = 'SCOPE&KEY', -- php: an included file's top level runs in its includer's scope — atlas's write claims stand on the request's files (CART-1903)

@@ -2,6 +2,21 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-05 — a whole module called through the Neovim runtime's lazy namespace resolves (CART-1619)
+
+- Inside `$VIMRUNTIME`, `vim.iter(t)` (29 calls), `vim.inspect(x)` (29), `vim.pos(…)` (10) and `vim.version()` (1)
+  were marked external. `vim.iter` is the module vim/iter.lua — the runtime's own
+  `setmetatable(vim, { __index = … require('vim.' .. key) … })` — and calling it runs the function its
+  `setmetatable(M, { __call = … })` installs.
+- A Lua module node now records a GLOBAL lazy namespace (`lazyg = { name, prefix }`, the `setmetatable` target being no
+  local of the file) and the module's `__call` (`mcall`, for the table the file returns). A late resolver pass resolves
+  a call `G.k(…)` the name rungs left unresolved — and that no definition in the tree assigns directly — through
+  `require(prefix .. k)` to that module's `__call` node, inferred. A tree that declares no such namespace (a plugin) is
+  unchanged.
+- Measured on `$VIMRUNTIME/lua` (13,111 calls), HEAD vs this: exactly those 69 calls change, each to its module's
+  `__call`; nothing else moves. The namespace reading ignores the `__index` body's key guard
+  (`vim._submodules[key]`), as the per-file lazy namespace does: a `vim.k` whose module exists is that module. Cache v436.
+
 ## 2026-12-05 — worktree workers keep their tree-sitter parsers (CART-1617)
 
 - Since nvim 0.12 + nvim-treesitter `main`, parsers live in the main profile's `<data>/nvim/site/{parser,queries}` and

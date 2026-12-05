@@ -1434,48 +1434,51 @@ end
 -- `return setmetatable(M, { __index = function (_, k) return require('conform.formatters.' .. k) end })`. Each `N.k`
 -- the file names is `require('<prefix>k')`: an import edge bound to `N.k` (lazy: it loads on first use, so it closes no
 -- load-time cycle), which resolve_module_alias answers `N.k.member()` through. Derived from the __index body itself
+-- (the two helpers below are shared with module_meta's GLOBAL lazy namespace, CART-1619 part 3)
+-- the literal prefix of `require('<prefix>' .. key)` anywhere in the __index body -> prefix | nil
+local function lazy_prefix_in(n, key, src)
+    if n:type() == 'function_call' then
+        local nm, ra = n:field('name')[1], n:field('arguments')[1]
+        local b = nm and node_text(nm, src) == 'require' and ra and ra:named_child_count() == 1 and ra:named_child(0)
+        local op = b and b:type() == 'binary_expression' and b:child(1)
+        if op and op:type() == '..' then
+            local l, r = b:field('left')[1], b:field('right')[1]
+            local c = l and l:type() == 'string' and l:field('content')[1]
+            if c and r and r:type() == 'identifier' and node_text(r, src) == key then return node_text(c, src) end
+        end
+    end
+    for _, c in inext, n, -1 do
+        local p = lazy_prefix_in(c, key, src)
+        if p then return p end
+    end
+end
+-- the namespace a `setmetatable(T, { __index = … })` call makes -> name, prefix, direct | nil (direct: T is the call's
+-- own identifier argument, not a `local N = setmetatable({…}, …)` binding)
+local function lazy_ns_of(call, src)
+    local args = call:field('arguments')[1]
+    local a1, a2 = args and args:named_child(0), args and args:named_child(1)
+    if not (a2 and a2:type() == 'table_constructor') then return nil end
+    for _, f in inext, a2, -1 do
+        local fname, fv = f:type() == 'field' and f:field('name')[1], f:type() == 'field' and f:field('value')[1]
+        if fname and node_text(fname, src) == '__index' and fv and fv:type() == 'function_definition' then
+            local pl = fv:field('parameters')[1]
+            local key = pl and pl:named_child(1)
+            local prefix = key and key:type() == 'identifier' and lazy_prefix_in(fv, node_text(key, src), src)
+            if not prefix then return nil end
+            if a1 and a1:type() == 'identifier' then return node_text(a1, src), prefix, true end
+            -- `local N = setmetatable({…}, …)`: a single-name assignment
+            local el = call:parent()
+            local as = el and el:type() == 'expression_list' and el:parent()
+            local vl = as and as:type() == 'assignment_statement' and as:named_child(0)
+            local v = vl and vl:type() == 'variable_list' and vl:named_child_count() == 1 and vl:named_child(0)
+            if v and v:type() == 'identifier' and el:named_child_count() == 1 then return node_text(v, src), prefix end
+            return nil
+        end
+    end
+end
 local function lua_lazy_imports(tsroot, src)
     if not (src:find('__index', 1, true) and src:find('require', 1, true)) then return {} end
-    local function named(n, i) return n and n:named_child(i) end
-    -- the literal prefix of `require('<prefix>' .. key)` anywhere in the __index body -> prefix | nil
-    local function prefix_in(n, key)
-        if n:type() == 'function_call' then
-            local nm, ra = n:field('name')[1], n:field('arguments')[1]
-            local b = nm and node_text(nm, src) == 'require' and ra and ra:named_child_count() == 1 and named(ra, 0)
-            local op = b and b:type() == 'binary_expression' and b:child(1)
-            if op and op:type() == '..' then
-                local l, r = b:field('left')[1], b:field('right')[1]
-                local c = l and l:type() == 'string' and l:field('content')[1]
-                if c and r and r:type() == 'identifier' and node_text(r, src) == key then return node_text(c, src) end
-            end
-        end
-        for _, c in inext, n, -1 do
-            local p = prefix_in(c, key)
-            if p then return p end
-        end
-    end
-    -- the namespace a `setmetatable(T, { __index = … })` call makes -> name, prefix | nil
-    local function lazy_ns(call)
-        local args = call:field('arguments')[1]
-        local a1, a2 = named(args, 0), named(args, 1)
-        if not (a2 and a2:type() == 'table_constructor') then return nil end
-        for _, f in inext, a2, -1 do
-            local fname, fv = f:type() == 'field' and f:field('name')[1], f:type() == 'field' and f:field('value')[1]
-            if fname and node_text(fname, src) == '__index' and fv and fv:type() == 'function_definition' then
-                local key = named(fv:field('parameters')[1], 1)
-                local prefix = key and key:type() == 'identifier' and prefix_in(fv, node_text(key, src))
-                if not prefix then return nil end
-                if a1 and a1:type() == 'identifier' then return node_text(a1, src), prefix end
-                -- `local N = setmetatable({…}, …)`: a single-name assignment
-                local el = call:parent()
-                local as = el and el:type() == 'expression_list' and el:parent()
-                local vl = as and as:type() == 'assignment_statement' and named(as, 0)
-                local v = vl and vl:type() == 'variable_list' and vl:named_child_count() == 1 and named(vl, 0)
-                if v and v:type() == 'identifier' and el:named_child_count() == 1 then return node_text(v, src), prefix end
-                return nil
-            end
-        end
-    end
+    local function lazy_ns(call) return lazy_ns_of(call, src) end
     local ns, uses = {}, {}
     local function walk(n, pass)
         local t = n:type()
@@ -1498,6 +1501,81 @@ local function lua_lazy_imports(tsroot, src)
     local out = {}
     for alias, path in pairs(uses) do out[#out + 1] = { path = path, alias = alias, lazy = true } end
     table.sort(out, function (a, b) return a.alias < b.alias end)
+    return out
+end
+
+-- MODULE-LEVEL FACTS a whole tree reads (CART-1619, part 3): `vim.iter(t)` calls the MODULE vim/iter.lua through its
+-- __call — the runtime's `setmetatable(vim, { __index = … require('vim.' .. key) … })` makes `vim.iter` that module,
+-- and the module returns `setmetatable(M, { __call = function … })`. Neither half is in the calling file, so each is
+-- recorded on its own file's module node and a resolver pass joins them:
+--   lazyg = { name, prefix }  a top-level setmetatable(G, { __index = … require(prefix .. key) … }) where G is no
+--                             top-level local of the file: a GLOBAL lazy namespace, every file's `G.k` is require(prefix..k)
+--   mcall = { line, char }    the function a top-level `setmetatable(X, { __call = function … })` installs, where X is
+--                             what the file returns (`return X`) or the setmetatable call is the return value itself
+-- ⚠ The namespace reading ignores any key GUARD in the __index body (the runtime's `if vim._submodules[key]`), as the
+-- per-file lazy namespace does: `vim.k` is taken as require('vim.k') when that module exists in the tree.
+local function lua_module_meta(tsroot, src)
+    local idx = src:find('__index', 1, true) and src:find('require', 1, true)
+    local cl = src:find('__call', 1, true)
+    if not (idx or cl) then return nil end
+    local locals, ret_id, ret_call, calls = {}, nil, nil, {}
+    for st, f in tsroot:iter_children() do
+        if st:named() then
+            local t = st:type()
+            if f == 'local_declaration' then
+                if t == 'function_declaration' then
+                    local nm = st:field('name')[1]
+                    if nm then locals[node_text(nm, src)] = true end
+                else
+                    for _, d in inext, st, -1 do
+                        local vl = d:type() == 'variable_list' and d or (d:type() == 'assignment_statement' and d:named_child(0))
+                        for _, v in inext, (vl and vl:type() == 'variable_list') and vl or d, -1 do
+                            if v:type() == 'identifier' then locals[node_text(v, src)] = true end
+                        end
+                    end
+                end
+            elseif t == 'function_call' then
+                calls[#calls + 1] = st
+            elseif t == 'return_statement' then
+                local el = st:named_child(0)
+                local e = el and el:type() == 'expression_list' and el:named_child_count() == 1 and el:named_child(0)
+                if e and e:type() == 'identifier' then ret_id, ret_call = node_text(e, src), nil
+                elseif e and e:type() == 'function_call' then ret_id, ret_call = nil, e end
+            end
+        end
+    end
+    local function is_setmeta(c)
+        local nm = c and c:field('name')[1]
+        return nm and node_text(nm, src) == 'setmetatable'
+    end
+    local function call_fn(c) -- the __call function of `setmetatable(X, { __call = function … })` -> X, fn | nil
+        local args = c:field('arguments')[1]
+        local a1, a2 = args and args:named_child(0), args and args:named_child(1)
+        if not (a1 and a1:type() == 'identifier' and a2 and a2:type() == 'table_constructor') then return nil end
+        for _, f in inext, a2, -1 do
+            local fname, fv = f:type() == 'field' and f:field('name')[1], f:type() == 'field' and f:field('value')[1]
+            if fname and node_text(fname, src) == '__call' and fv and fv:type() == 'function_definition' then
+                return node_text(a1, src), fv
+            end
+        end
+    end
+    local out
+    for _, c in ipairs(calls) do
+        if is_setmeta(c) then
+            if idx and not (out and out.lazyg) then
+                local name, prefix, direct = lazy_ns_of(c, src)
+                if name and direct and not locals[name] then out = out or {}; out.lazyg = { name = name, prefix = prefix } end
+            end
+            if cl and ret_id then
+                local x, fv = call_fn(c)
+                if x == ret_id then local r, ch = fv:range(); out = out or {}; out.mcall = { line = r, char = ch } end
+            end
+        end
+    end
+    if cl and ret_call and is_setmeta(ret_call) then
+        local _, fv = call_fn(ret_call)
+        if fv then local r, ch = fv:range(); out = out or {}; out.mcall = { line = r, char = ch } end
+    end
     return out
 end
 
@@ -2542,6 +2620,7 @@ return {
     reserved_uses = lua_reserved_uses,
     -- a table whose __index requires `<prefix> .. key` is a module namespace (CART-1619)
     scan_imports = lua_lazy_imports,
+    module_meta = lua_module_meta, -- a global lazy namespace / the module's __call (CART-1619)
     -- stdlib receivers must not tail-match a project def: string.format
     -- would otherwise link to the one module that defines M.format
     stdlib_prefixes = { 'string.', 'table.', 'math.', 'os.', 'io.',

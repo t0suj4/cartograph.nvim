@@ -6310,6 +6310,9 @@ local RESOLVE_PASSES = {
         x.recv_vetoed = M._veto_recv(x.cv, x.data, x.node_index,
             M._recv_env(x.data.fieldtypes, x.data.extends, x.data.typealiases, x.data.nodes))
         return 0 end },
+    -- a whole MODULE called through a global lazy namespace -> the module's __call (CART-1619): after every name rung, so
+    -- it fills only what they left (the runtime's vim.iter(…) was marked external by the stdlib name rung)
+    { name = 'lazy_global', run = function (x) return M._lazy_global(x.cv, x.data, x.addref) end },
     -- LINK, not resolution: an instance node's `inst` edge to the def its factory call resolved to (CART-1115). Last, so
     -- it reads every call's final answer; it resolves nothing
     { name = 'instance_link', run = function (x) return M._inst_link(x.cv, x.data) end },
@@ -12678,6 +12681,11 @@ local MATCH_OPTS = { match_limit = 65536 }
                 nsal = spec.ns_aliases and spec.ns_aliases(tsroot, src) or nil,
                 -- (the members its module table holds, any value — drop_overrides' declared set, CART-1888)
                 mfld = spec.module_fields and spec.module_fields(tsroot, src, vim.split(src, '\n', { plain = true })) or nil }
+            -- (a GLOBAL lazy namespace / the module's __call, read tree-wide by the lazy_global pass, CART-1619)
+            if spec.module_meta then
+                local mm = spec.module_meta(tsroot, src)
+                if mm then nodes[#nodes].lazyg, nodes[#nodes].mcall = mm.lazyg, mm.mcall end
+            end
             -- (a module member assigned from a CALL is an instance of that call's factory, CART-1115)
             if spec.module_instances then
                 M._mint_instances(nodes, spec.module_instances(tsroot, src, vim.split(src, '\n', { plain = true })), file, pos_of,
@@ -14633,6 +14641,55 @@ function M._mint_instances(nodes, insts, file, pos_of, exact, tail)
             if tail and tl and tl ~= name then tail[tl] = tail[tl] or {}; table.insert(tail[tl], n) end
         end
     end
+end
+--- ★ A CALL OF A WHOLE MODULE THROUGH A GLOBAL LAZY NAMESPACE (CART-1619, part 3). Inside the Neovim runtime
+--- `vim.iter(t)` (29), `vim.inspect(x)` (29), `vim.pos(…)` (10), `vim.version()` (1) were marked external: `vim.iter` is
+--- the module vim/iter.lua — the runtime's own `setmetatable(vim, { __index = … require('vim.' .. key) … })`, a GLOBAL
+--- lazy namespace (module node `lazyg`) — and calling it runs the function its `setmetatable(M, { __call = … })`
+--- installs (module node `mcall`). A call `G.k(…)` with no target, G a global lazy namespace some file of the tree
+--- declares, resolves through `require(prefix .. k)` to that module's __call node — inferred (a metatable, read off the
+--- code). Nothing changes in a tree that declares no such namespace (a plugin: `vim` stays the profile's).
+function M._lazy_global(cv, data, addref)
+    local ns, files, mcall_of = {}, {}, {}
+    for _, n in ipairs(data.nodes or {}) do
+        if n.kind == 'module' then
+            files[n.id] = true
+            if n.lazyg then ns[n.lazyg.name] = n.lazyg.prefix end
+            if n.mcall then mcall_of[n.id] = n.mcall end
+        end
+    end
+    if not next(ns) or not next(mcall_of) then return 0 end
+    -- (a key the tree ASSIGNS directly — `function vim.ver() … end` — never reaches __index: such a G.k is that def,
+    -- whatever the earlier rungs made of it, never the lazily required module)
+    local defined, callnode = {}, {}
+    for _, n in ipairs(data.nodes) do
+        if (n.kind == 'function' or n.kind == 'method') and n.name then defined[n.name] = true end
+        local m = n.file and mcall_of[n.file]
+        if m and n.kind == 'function' and n.range and n.range.start.line == m.line and n.range.start.char == m.char then
+            callnode[n.file] = n
+        end
+    end
+    local sp = M.spec.lua
+    local rimp = sp and sp.resolve_import
+    if not rimp then return 0 end
+    local cget, cset, k = cv.get, cv.set, 0
+    for i = 1, cv.n do
+        local full, file = cget(i, 'full'), cget(i, 'file')
+        local g, key -- (not `full and full:match(…)`: an `and` keeps ONE value, and `key` would always be nil)
+        if full then g, key = full:match('^([%a_][%w_]*)%.([%a_][%w_]*)$') end
+        local pre = g and ns[g]
+        if pre and not cget(i, 'to') and not defined[full] and file and file:match('%.lua$') then
+            local tf = rimp(pre .. key, files, file, data.root)
+            local tn = tf and callnode[tf]
+            if tn then
+                cset(i, 'to', tn.id); cset(i, 'inferred', true); cset(i, 'ext', nil); cset(i, 'refused', nil)
+                local cfn = cget(i, 'fn')
+                if cfn then addref(cfn, tn.id, cget(i, 'at'), true) end
+                k = k + 1
+            end
+        end
+    end
+    return k
 end
 --- the `inst` edges (CART-1115): instance node -> the def its factory call resolved to, carrying the call span (`at`)
 --- and the argument spans (`args`). An UPSERT over the calls in this pass's set: resolved -> the edge is added or
