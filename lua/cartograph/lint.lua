@@ -1828,6 +1828,7 @@ function M.alibi(store)
     local contract = contract_alibi(store)
     local shadow_id, shadow_name, shadow_trunc = refusal_sites(store.data) -- site LISTS, truthy like the boolean sets
     local content = {}
+    local has_unparsed -- (nil until asked: does this graph hold a module that never parsed — CART-1394's byte premise)
     -- the lines a name occurs on, for the frontier evidence. Same word-bounded text
     -- test occurs_once_in_file makes — it is reported here, not re-decided.
     local function occurrence_lines(n)
@@ -2077,6 +2078,29 @@ function M.alibi(store)
                         blocker('name-occurs-elsewhere', 'frontier',
                             ('the name occurs in %d other file(s) and another file can name this definition — a reference the graph did not resolve (a member on an untyped receiver, reflection, a framework) may be among them'):format(#others),
                             { files = shown, n_files = #others })
+                    end
+                end
+                -- ★ AND IN THE FILES THAT NEVER PARSED (CART-1394, mentions' byte scan — CART-1386 — shared): the mention
+                -- index holds parsed files only, so a caller inside a vendored bundle was invisible here, silently. The
+                -- bytes answer the name-shaped question: in none of them -> closed, nothing to say; in one -> a frontier
+                -- naming the file; a file the scan could not read -> a frontier naming it too, never a guess
+                if has_unparsed == nil then
+                    has_unparsed = false
+                    for _, m in ipairs(store.data and store.data.nodes or {}) do
+                        if m.kind == 'module' and m.unparsed then has_unparsed = true; break end
+                    end
+                end
+                if has_unparsed then
+                    local sc = require('cartograph.frontierscan').scan(store, tl)
+                    if #sc.hits > 0 then
+                        blocker('name-in-unparsed-file', 'frontier',
+                            ('the name occurs in the bytes of %d file(s) that never parsed — nothing in them was analysed, so a call there is invisible to the graph: %s'):format(#sc.hits, table.concat(sc.hits, ', ', 1, math.min(10, #sc.hits))),
+                            { files = vim.list_slice(sc.hits, 1, 10), n_files = #sc.hits })
+                    end
+                    if #sc.unread > 0 then
+                        blocker('unparsed-unreadable', 'frontier',
+                            ('%d file(s) never parsed and could not be byte-scanned (over the cap, a NUL byte, unreadable) — whether they name it cannot be read: %s'):format(#sc.unread, table.concat(sc.unread, ', ', 1, math.min(10, #sc.unread))),
+                            { files = vim.list_slice(sc.unread, 1, 10), n_files = #sc.unread })
                     end
                 end
             end

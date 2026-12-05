@@ -3182,27 +3182,9 @@ local function v_mentions(store, args)
         -- `absent`; a name that occurs in one keeps the frontier OPEN and names that file. Not a language filter — Java
         -- names a JavaScript function by string in an Eclipse RAP client, so "a Java name cannot be in a .js" is unsound.
         -- A file that cannot be read (or is over the cap) keeps the frontier too, named; the scan never guesses.
-        local pat = (args.name:sub(1, 1):match('[%w_]') and '%f[%w_]' or '') .. vim.pesc(args.name)
-            .. (args.name:sub(-1):match('[%w_]') and '%f[^%w_]' or '')
-        local hit, unread, scanned = {}, {}, 0
-        for _, n in ipairs(store.data and store.data.nodes or {}) do
-            if n.kind == 'module' and n.unparsed then
-                local st = vim.uv.fs_stat(store.abs and store.abs(n.file) or ((store.data.root or '') .. '/' .. n.file))
-                local lines = (not st or st.size <= M.BYTE_SCAN_CAP) and store.content and store.content(n) or nil
-                if not lines and not store.content and (not st or st.size <= M.BYTE_SCAN_CAP) then
-                    lines = require('cartograph.source').line_reader(store.data)(n.file) or nil -- (the graph's text: CART-2279)
-                end
-                -- (a NUL byte means the bytes are not the text — UTF-16, a binary: a name in it would be missed, so the
-                -- file is UNREADABLE for this question and keeps the frontier open; every unparsed module is a text file
-                -- chosen by extension — a *.min.js, a source with no grammar, a container whose code failed — or unreadable)
-                if lines then for _, l in ipairs(lines) do if l:find('[%z\n]') then lines = nil; break end end end -- (readfile turns a NUL into a NL inside the line)
-                if not lines then unread[#unread + 1] = n.file
-                else
-                    scanned = scanned + 1
-                    for _, l in ipairs(lines) do if l:find(pat) then hit[#hit + 1] = n.file; break end end
-                end
-            end
-        end
+        -- (the scan is cartograph.frontierscan's, shared with alibi's callers premise — CART-1394)
+        local sc = require('cartograph.frontierscan').scan(store, args.name, M.BYTE_SCAN_CAP)
+        local hit, unread, scanned = vim.list_extend({}, sc.hits), vim.list_extend({}, sc.unread), sc.scanned
         table.sort(hit); table.sort(unread)
         if #hit == 0 and #unread == 0 then
             return { result = {}, absence = 'absent', absence_why = {

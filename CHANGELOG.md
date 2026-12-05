@@ -2,6 +2,15 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-05 — "who calls it" reads the unparsed files' bytes too (CART-1394)
+
+- alibi (the evidence behind `edges_callers`' absence and the dead-code lints) asked the mention index whether another
+  file names a definition, and that index holds PARSED files only — a caller inside a vendored bundle (a `*.min.js`)
+  was invisible, silently. The unparsed files' bytes now answer it, as they already did for `mentions` (CART-1386):
+  a name in none of them adds nothing; a name in one adds a `name-in-unparsed-file` frontier naming the files; an
+  unparsed file that cannot be scanned (over the cap, a NUL byte) adds an `unparsed-unreadable` frontier naming it.
+  One scan, `cartograph.frontierscan`, shared with `mentions`, reading the unparsed files once per graph generation.
+
 ## 2026-12-05 — Java: a lone same-package method that cannot take the call is refused, not linked (CART-2382)
 
 - A call resolved to the only method of its name in a class of the caller's own package is now refused when its
