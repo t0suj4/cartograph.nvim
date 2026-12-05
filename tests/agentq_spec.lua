@@ -132,10 +132,18 @@ test('alibi: a refusal is never masked by the generic occurrence premise', funct
     -- and it is a QUESTION, not a wall (CART-0576): the sites are named, so the
     -- caller can go and look instead of guessing what "candidates existed" meant
     local ev = v.blockers[1].evidence
-    ok(#ev.sites >= 2, 'the refusal names WHERE the candidates were')
+    -- ★ DISTINCT SITES, not a count (CART-0579): `#ev.sites >= 2` passed on a list that held each of the two call sites
+    -- twice (once per route) and a `why` saying "4 site(s)". The fixture has exactly two refused calls, lines 2 and 3.
+    local lines = {}
+    for _, s in ipairs(ev.sites) do lines[#lines + 1] = s.line end
+    table.sort(lines)
+    eq({ 2, 3 }, lines, 'one row per call site')
+    ok(v.blockers[1].why:find('at 2 site(s)', 1, true), 'and the why counts sites: ' .. v.blockers[1].why)
     for _, s in ipairs(ev.sites) do
         ok(type(s.line) == 'number' and s.line > 0, 'each site carries a line')
         ok(s.candidates and s.candidates > 1, 'and how many candidates the rule saw')
+        eq('candidate-list', s.matched, 'the strongest route that found it')
+        eq({ 'candidate-list', 'name-in-file' }, s.ways, 'and every route — matching both ways is kept, not destroyed')
     end
     local rest = {}
     for i = 2, #v.blockers do rest[#rest + 1] = v.blockers[i].kind end

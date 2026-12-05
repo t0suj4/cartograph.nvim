@@ -1962,13 +1962,26 @@ function M.alibi(store)
             --                   name with 9+ definitions was handed `absent`.)
             -- ⚠ THE FIRST TWO ARE FILE-SCOPED AND THE THIRD IS NOT, so the `why`
             -- states the scope PER ROUTE rather than claiming one for all three.
-            local sites = {}
+            -- ★ ONE ROW PER CALL SITE (CART-0579). A refused call commonly matches BOTH file-scoped routes, and each
+            -- route appended its own row: two sites read as "4 site(s)" — a fabricated count on the agent-facing
+            -- evidence, invisible to a reader who cannot see the lines repeat. refusal_sites hands every route the SAME
+            -- site record for one call, so identity is the key; `matched` stays the strongest route that found it
+            -- (candidate-list, then name-in-file, then truncated-tail) and `ways` keeps EVERY route — that a site
+            -- matched two ways is real information the de-dup must not destroy.
+            local sites, row_of = {}, {}
             local function add(list, matched)
                 for _, s in ipairs(list or {}) do
-                    sites[#sites + 1] = { file = s.file, line = s.line, callee = s.callee,
-                        rule = s.rule, candidates = s.candidates,
-                        candidates_total = s.candidates_total, truncated = s.truncated,
-                        matched = matched }
+                    local row = row_of[s]
+                    if row then
+                        row.ways[#row.ways + 1] = matched
+                    else
+                        row = { file = s.file, line = s.line, callee = s.callee,
+                            rule = s.rule, candidates = s.candidates,
+                            candidates_total = s.candidates_total, truncated = s.truncated,
+                            matched = matched, ways = { matched } }
+                        row_of[s] = row
+                        sites[#sites + 1] = row
+                    end
                 end
             end
             add(by_id, 'candidate-list')

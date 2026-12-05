@@ -2,6 +2,13 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-05 — alibi's refusal evidence lists each call site once (CART-0579)
+
+- The `refusal-shadow` blocker (alibi / edges_callers' absence evidence) emitted a refused call site once per route
+  that found it, so a site matched both by candidate list and by name in file appeared twice and the `why` said
+  "4 site(s)" for two. Each site is now one row: `matched` is the strongest route (candidate-list, then
+  name-in-file, then truncated-tail) and the new `ways` lists every route that found it.
+
 ## 2026-12-05 — a broken ecosystem or profile module is an error naming it, not an absence (CART-2379)
 
 - The ecosystem loader (`spec/ecosystem`) and the profile loader (`spec/profile`) read a module that RAISED while
