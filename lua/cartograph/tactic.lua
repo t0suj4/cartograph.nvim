@@ -880,13 +880,44 @@ end
 --- -> { status = 'done' | 'previewed' | 'stopped' | 'failed', class?, why?, where?, options?, fixes?,
 ---      completed = { { where, verb, effect, rerun, journal } }, resumable, residue, work_orders, applied,
 ---      rolled_back, rollback_refused?, rollback_failed?, trace }
+--- ★ THE OPTIONS A RUN TAKES, DECLARED ONCE (CART-1189). tactic.run copied a HAND-LISTED subset into the evaluator's
+--- options and toolbelt.run a smaller hand-listed subset into tactic.run's, so an option a layer did not list was
+--- SILENTLY DROPPED — `approvals` reached neither until both lists were edited, and the run read as a uniform "stopped",
+--- indistinguishable from a correct refusal. Now each key is declared here with its route: `eval` = the evaluator reads
+--- it, `run` = only this function does (the oracle and the stop policy act after the evaluation). An undeclared key is
+--- REFUSED by name (an ignored argument is an unguarded interface), and toolbelt.run forwards this set, not a copy of it.
+---   apply        preview (false, default) or apply           verbs        the verb table (default compose.VERBS)
+---   correct      did-you-mean policy for a stale ref         toolbelt_dir a toolbelt directory for `use`
+---   ns           the namespace a `use` resolves in           remembered   the user's remembered decisions
+---   approvals    signed approval tokens (CART-1183): a directory store, a list of tokens, or a list of directories
+---   oracle       fn(store, result) -> ok, why: the kernel after a finished APPLY run
+---   on_stop      'keep' (default) | 'rollback'
+M.RUN_OPTS = { apply = 'eval', verbs = 'eval', correct = 'eval', toolbelt_dir = 'eval', ns = 'eval', remembered = 'eval',
+    approvals = 'eval', oracle = 'run', on_stop = 'run' }
+
+--- the undeclared keys of a caller's options, sorted (empty: all declared) — `extra` admits a caller's own keys
+function M.unknown_opts(opts, extra)
+    local bad = {}
+    for k in pairs(opts or {}) do
+        if not M.RUN_OPTS[k] and not (extra and extra[k]) then bad[#bad + 1] = tostring(k) end
+    end
+    table.sort(bad)
+    return bad
+end
+
 function M.run(store, term, opts)
     opts = opts or {}
-    local eopts = { apply = opts.apply and true or false, verbs = opts.verbs, depth = 0, correct = opts.correct,
-        tail_can_stop = opts.oracle ~= nil, -- (the oracle runs after everything: it can stop the run)
-        toolbelt_dir = opts.toolbelt_dir, ns = opts.ns, remembered = opts.remembered,
-        -- signed approvals (CART-1183): a directory store, a list of tokens, or a list of directories
-        approvals = opts.approvals }
+    local bad = M.unknown_opts(opts)
+    if #bad > 0 then
+        return { status = 'failed', class = 'ill-posed', where = 'options',
+            why = ('unknown run option(s): %s — tactic.RUN_OPTS declares what a run takes'):format(table.concat(bad, ', ')),
+            residue = {}, trace = {}, completed = {}, resumable = true, applied = 0, rolled_back = 0, corrections = {},
+            work_orders = {}, worlds = 0 }
+    end
+    local eopts = { depth = 0,
+        tail_can_stop = opts.oracle ~= nil } -- (the oracle runs after everything: it can stop the run)
+    for k, route in pairs(M.RUN_OPTS) do if route == 'eval' then eopts[k] = opts[k] end end
+    eopts.apply = opts.apply and true or false
     -- ★ the static check first: a malformed term is refused before ANYTHING runs, dry or not (CART-1187)
     local nr = M.no_return_check(term, opts.verbs, opts.oracle ~= nil)
     if nr then

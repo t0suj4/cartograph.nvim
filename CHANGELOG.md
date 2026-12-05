@@ -2,6 +2,14 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-05 — a run option is declared once; an unknown one is refused, never dropped (CART-1189)
+
+- `tactic.run` and `toolbelt.run` rebuilt their options from hand-listed subsets, so an option a layer did not list
+  was silently dropped: `toolbelt.run` never forwarded `toolbelt_dir`, `ns`, `remembered` or a caller's `oracle`, and
+  `approvals` once reached neither (the run read as a plain "stopped"). `tactic.RUN_OPTS` now declares every run
+  option once; `toolbelt.run` forwards that set (plus its own `dir` / `entry`), and an undeclared key is refused by
+  name (`tactic.run`: a failed result of class ill-posed; `toolbelt.run`: nil, why, 'ill-posed').
+
 ## 2026-12-05 — alibi's refusal evidence lists each call site once (CART-0579)
 
 - The `refusal-shadow` blocker (alibi / edges_callers' absence evidence) emitted a refused call site once per route

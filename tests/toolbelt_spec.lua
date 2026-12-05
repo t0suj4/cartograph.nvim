@@ -650,3 +650,35 @@ test('contrast-families hole rows: a closed hole lists its values; an alt with a
     eq(nil, rows[2].values, 'a partly open domain lists no values')
     ok(rows[2].domain:find('{lit}', 1, true), rows[2].domain)
 end)
+
+-- CART-1189: tactic.run and toolbelt.run each rebuilt their options from a HAND-LISTED subset, so an option a layer
+-- did not list was silently dropped (approvals reached neither; toolbelt.run never forwarded toolbelt_dir, ns,
+-- remembered or a caller's oracle). tactic.RUN_OPTS declares the set once; an undeclared key is refused by name.
+test('run options: an UNKNOWN key is refused by name at both layers, never dropped (CART-1189)', function ()
+    local tactic = require 'cartograph.tactic'
+    local tb = require 'cartograph.toolbelt'
+    local r = tactic.run(require('cartograph.store'), tactic.T.seq(), { apply = false, aprovals = '/tmp/x' })
+    eq('failed', r.status); eq('ill-posed', r.class)
+    ok(r.why:find('aprovals', 1, true), 'the misspelled key is named: ' .. r.why)
+    local res, why, class = tb.run(require('cartograph.store'), 'zz', {}, { entry = { name = 'zz', kind = 'write', throwaway = true,
+        build = function () return tactic.T.seq() end }, remebered = {} })
+    eq(nil, res); eq('ill-posed', class)
+    ok(tostring(why):find('remebered', 1, true), tostring(why))
+end)
+
+test('run options: toolbelt.run forwards EVERY declared run option to tactic.run (CART-1189)', function ()
+    local tactic = require 'cartograph.tactic'
+    local tb = require 'cartograph.toolbelt'
+    local real, seen = tactic.run, nil
+    tactic.run = function (_, _, o) seen = o; return { status = 'previewed', completed = {}, trace = {} } end
+    local oracle = function () return true end
+    local okc, err = pcall(tb.run, require('cartograph.store'), 'zz', {}, {
+        entry = { name = 'zz', kind = 'write', throwaway = true, build = function () return tactic.T.seq() end },
+        apply = false, verbs = { x = 1 }, correct = 'off', toolbelt_dir = '/d', ns = 'q', remembered = { 1 }, approvals = '/a',
+        oracle = oracle, on_stop = 'rollback' })
+    tactic.run = real
+    ok(okc, tostring(err))
+    for k in pairs(tactic.RUN_OPTS) do ok(seen[k] ~= nil or k == 'apply', 'forwarded: ' .. k) end
+    eq('/d', seen.toolbelt_dir); eq('q', seen.ns); eq('/a', seen.approvals); eq('rollback', seen.on_stop)
+    eq(oracle, seen.oracle, 'the caller\'s oracle, when the entry declares none')
+end)

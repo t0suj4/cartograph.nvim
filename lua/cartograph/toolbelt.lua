@@ -812,6 +812,14 @@ end
 --- run an entry by name — or opts.entry, an entry already in hand (a throwaway) -> result | nil, why, class
 function M.run(store, name, params, opts)
     opts = opts or {}
+    -- (this layer's own keys — `dir`, `entry` — and every key a tactic run takes; anything else is refused by name, never
+    -- dropped: CART-1189)
+    local tactic = require 'cartograph.tactic'
+    local bad = tactic.unknown_opts(opts, { dir = true, entry = true })
+    if #bad > 0 then
+        return nil, ('unknown option(s): %s — toolbelt.run takes dir, entry and tactic.RUN_OPTS'):format(table.concat(bad, ', ')),
+            'ill-posed'
+    end
     local e, why, why_class = opts.entry, nil, nil
     if not e then e, why, why_class = M.load(name, opts.dir, store.data and store.data.root) end
     if not e then return nil, why, why_class or 'ill-posed' end
@@ -838,10 +846,13 @@ function M.run(store, name, params, opts)
             work_orders = bclass == 'unbuilt' and { { where = 'build', why = tostring(bwhy) } } or {}, worlds = 0 }
     end
     -- (an entry may declare its own `on_stop`: the optimize loop ROLLS BACK a rewrite its A/B check rejects)
-    local ropts = { apply = opts.apply, on_stop = opts.on_stop or e.on_stop, correct = opts.correct, verbs = opts.verbs,
-        approvals = opts.approvals }
+    -- every option a tactic run takes, forwarded (CART-1189: this was a hand-listed five, and toolbelt_dir / ns /
+    -- remembered / a caller's oracle never reached the run)
+    local ropts = {}
+    for k in pairs(tactic.RUN_OPTS) do ropts[k] = opts[k] end
+    ropts.on_stop = opts.on_stop or e.on_stop
     if e.oracle then ropts.oracle = function (st, res) return e.oracle(st, res, params or {}) end end
-    return require('cartograph.tactic').run(store, term, ropts)
+    return tactic.run(store, term, ropts)
 end
 
 --- ★ THE EXECUTES FENCE (CART-1915): run every example of `e` with the lua and process doors RECORDED. -> {
