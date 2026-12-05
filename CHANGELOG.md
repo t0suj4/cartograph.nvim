@@ -2,6 +2,15 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-05 — a broken ecosystem or profile module is an error naming it, not an absence (CART-2379)
+
+- The ecosystem loader (`spec/ecosystem`) and the profile loader (`spec/profile`) read a module that RAISED while
+  loading — or lacked its own dependency — as "no such module": no layout rules for that ecosystem, and a hand
+  profile silently replaced by its distilled `.mpack` or a derived profile. Now only the module's own not-found takes
+  today's path (nil / the `.mpack` / the derivation, unchanged); a broken one raises `module <name> is broken: <error>`.
+  The schema-1 check, the module-cache eviction and the fallback order are unchanged. One discriminator,
+  `cartograph.modload`, shared with `expr.spec_module` (CART-1156).
+
 ## 2026-12-05 — journal entries are ordered by a per-root sequence, not the clock (CART-2378)
 
 - A journal entry id is now `s` + a monotonic per-root sequence (`s000000000007`), reserved atomically; each entry

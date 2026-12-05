@@ -2793,12 +2793,9 @@ function M.lang_of(file) return lang_of_file(file) end
 ---@return table|nil spec
 function M.spec_module(lang)
     if not lang or lang == '' then return nil end
-    local mod = 'cartograph.spec.' .. lang
-    local ok, sp = pcall(require, mod)
-    if ok then return type(sp) == 'table' and sp or nil end
-    -- (the not-found message is about THIS module; a missing dependency of the spec names that one instead)
-    if tostring(sp):find(("module '%s' not found"):format(mod), 1, true) then return nil end
-    error(sp, 0)
+    -- (the discriminator is cartograph.modload's, shared with the profile / ecosystem loaders — CART-2379)
+    local sp = require('cartograph.modload').require('cartograph.spec.' .. lang)
+    return type(sp) == 'table' and sp or nil
 end
 
 --- The statement sequence of the FIRST function in a source STRING — the same

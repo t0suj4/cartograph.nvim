@@ -20,8 +20,11 @@ local DIR = debug.getinfo(1, 'S').source:sub(2):match('^(.*)/init%.lua$')
 local validity = require 'cartograph.validity'
 
 --- Load an ecosystem spec by name (e.g. 'lua-factorio'). Memoized. nil when
---- absent or malformed — a half-loaded layout spec would be worse than none,
+--- absent or malformed (no schema 1) — a half-loaded layout spec would be worse than none,
 --- since callers would silently resolve against half the rules.
+--- ★ A MODULE THAT RAISES IS BROKEN, NOT ABSENT (CART-2379, the user's ruling: "not-found keeps today's behavior and
+--- fallbacks, broken surfaces as an error … naming the module"): only the module's own not-found is nil; one that
+--- raises while loading, or lacks its own dependency, raises naming it (cartograph.modload).
 --- KEYED ON THE ARTIFACT STAMP (see profile/init.lua for why caching forever was
 --- wrong: it returned a stale spec while the manifest recorded the fresh stamp).
 M.load = validity.memo {
@@ -32,8 +35,8 @@ M.load = validity.memo {
         -- actually re-read the artifact, and `require` would return the stale table
         local modname = 'cartograph.spec.ecosystem.' .. name
         package.loaded[modname] = nil
-        local ok, mod = pcall(require, modname)
-        if ok and type(mod) == 'table' and mod.schema == 1 then return mod end
+        local mod = require('cartograph.modload').require(modname)
+        if type(mod) == 'table' and mod.schema == 1 then return mod end
         return nil
     end,
 }
@@ -60,8 +63,8 @@ function M.for_profile(profile)
     end
     -- a DERIVED profile (CART-1938: lua-factorio-21 over an on-demand api) DECLARES its ecosystem — by a field the
     -- derivation sets, never by its spelling
-    local ok, pm = pcall(require, 'cartograph.spec.profile')
-    local dr = ok and pm.derive_rule and pm.derive_rule(profile)
+    local pm = require('cartograph.modload').require('cartograph.spec.profile') -- (broken raises, CART-2379)
+    local dr = pm and pm.derive_rule and pm.derive_rule(profile)
     if dr and dr.ecosystem then
         local eco = M.load(dr.ecosystem)
         if eco then return eco, dr.ecosystem end

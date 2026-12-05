@@ -116,8 +116,10 @@ M.load = validity.memo {
     -- per call.
     local modname = 'cartograph.spec.profile.' .. runtime
     package.loaded[modname] = nil
-    local ok_lua, mod = pcall(require, modname)
-    if ok_lua and type(mod) == 'table' and mod.schema == 1 then
+    -- (a hand module that RAISES is broken, not absent: it raises naming the module, never falls through to a distilled
+    -- blob or a derived profile in its place — only its own not-found takes the fallbacks, CART-2379)
+    local mod = require('cartograph.modload').require(modname)
+    if type(mod) == 'table' and mod.schema == 1 then
         prof = mod
     else
         local fd = io.open(DIR .. '/' .. runtime .. '.mpack', 'rb')
