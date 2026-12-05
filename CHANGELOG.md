@@ -2,6 +2,14 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-05 — k8s: a debug / JMX listener started from a ConfigMap is found (CART-1392)
+
+- The JDWP / unauthenticated-JMX listener findings (`k8s_findings`: debug-listener, debug-listener-jdk-dependent,
+  jmx-unauthenticated) read only a container's literal command / args items and env values. The JVM options it
+  takes from a ConfigMap — `envFrom: [{configMapRef}]` (every key) and `env[].valueFrom.configMapKeyRef` (that key
+  only) — are now scanned too, against the ConfigMaps of the workload's own variant, and reported at the ConfigMap's
+  line with the hop named (`… container app via envFrom (ConfigMap jvm, key JAVA_TOOL_OPTIONS) starts …`).
+
 ## 2026-12-05 — arity decides a chained Java call on an inferred receiver; refusal evidence carries argc and arities (CART-1385)
 
 - `Beans.getBean(AttachmentChecker.class).isValid(file)`: the receiver's type was inferred (class-literal), but

@@ -335,3 +335,33 @@ test('k8s: DEBUG and MANAGEMENT LISTENERS a container is started with — JDWP o
     for _, r in ipairs(d.result) do if r.finding == 'debug-listener' or r.finding == 'jmx-unauthenticated' then got[#got + 1] = r.file .. ':' .. r.line end end
     eq({ 'all.yaml:16', 'all.yaml:21', 'all.yaml:22' }, got)
 end)
+
+-- CART-1392: the JVM options a container takes from a CONFIGMAP — `envFrom: [{configMapRef}]` (every key) and
+-- `env[].valueFrom.configMapKeyRef` (that key only) — were never scanned; CART-1388 read only literal command / args
+-- items and literal env values. Reported at the ConfigMap's line (where the option is written), naming the hop.
+test('k8s: a JDWP / JMX listener started from a CONFIGMAP (envFrom, configMapKeyRef) is found at the ConfigMap\'s line; another key and a localhost bind are not (CART-1392)', function ()
+    if not ready() then skip 'no yaml parser' end
+    local text = table.concat({
+        'apiVersion: v1', 'kind: ConfigMap', 'metadata:', '  name: jvm', 'data:',                          -- 1-5
+        '  JAVA_TOOL_OPTIONS: "-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:8000"',       -- 6
+        '  JMX_OPTS: "-Dcom.sun.management.jmxremote.port=9010 -Dcom.sun.management.jmxremote.authenticate=false"', -- 7
+        '---', 'apiVersion: v1', 'kind: ConfigMap', 'metadata:', '  name: local', 'data:',                 -- 8-13
+        '  JAVA_TOOL_OPTIONS: "-agentlib:jdwp=transport=dt_socket,server=y,address=localhost:5005"',        -- 14
+        '---', 'apiVersion: apps/v1', 'kind: Deployment', 'metadata:', '  name: a', 'spec:',              -- 15-20
+        '  template:', '    metadata:', '      labels:', '        app: a', '    spec:',                   -- 21-25
+        '      containers:', '      - name: app', '        image: a', '        envFrom:',               -- 26-29
+        '        - configMapRef:', '            name: jvm', '        - configMapRef:', '            name: local', -- 30-33
+        '---', 'apiVersion: apps/v1', 'kind: Deployment', 'metadata:', '  name: b', 'spec:',              -- 34-39
+        '  template:', '    metadata:', '      labels:', '        app: b', '    spec:',                   -- 40-44
+        '      containers:', '      - name: svc', '        image: b', '        env:',                    -- 45-48
+        '        - name: JDK_JAVA_OPTIONS', '          valueFrom:', '            configMapKeyRef:',         -- 49-51
+        '              name: jvm', '              key: JMX_OPTS' }, '\n') .. '\n'                         -- 52-53
+    local data = { root = tmproot({ ['all.yaml'] = text }), nodes = {}, edges = {}, pos_base = require('cartograph.at').BASE }
+    local s = K.attach(data)
+    eq({
+        { 'debug-listener', 6, 'Deployment/a container app via envFrom (ConfigMap jvm, key JAVA_TOOL_OPTIONS) starts a JDWP debugger listening on all interfaces (*:8000): remote code execution for anything that reaches the pod' },
+        { 'jmx-unauthenticated', 7, 'Deployment/a container app via envFrom (ConfigMap jvm, key JMX_OPTS) opens remote JMX on port 9010 with authentication off: anything that reaches the pod can invoke MBeans' },
+        { 'jmx-unauthenticated', 7, 'Deployment/b container svc via env JDK_JAVA_OPTIONS (ConfigMap jvm, key JMX_OPTS) opens remote JMX on port 9010 with authentication off: anything that reaches the pod can invoke MBeans' },
+    }, vim.tbl_map(function (x) return { x.finding, x.line, x.message } end, s.exposed),
+        'b takes ONE key (JMX_OPTS), not the JDWP one beside it; the localhost bind of ConfigMap `local` is none')
+end)

@@ -164,6 +164,18 @@ local function textual(chunk, d)
     end
     d.workload = d.kind == 'Deployment'
 end
+--- the DEBUG / MANAGEMENT LISTENERS a JVM option string starts (CART-1388; shared with the ConfigMap leg, CART-1392):
+--- each `-agentlib:jdwp=…` / `-Xrunjdwp:…` agent and a remote JMX port with authentication off -> push({ jdwp = opts }
+--- | { jmx = port, ssl_off })
+local function scan_listeners(all, push)
+    for opts in all:gmatch('%-agentlib:jdwp=([^%s"\']+)') do push({ jdwp = opts }) end
+    for opts in all:gmatch('%-Xrunjdwp:([^%s"\']+)') do push({ jdwp = opts }) end
+    if all:find('com%.sun%.management%.jmxremote%.authenticate=false') then
+        local port = all:match('com%.sun%.management%.jmxremote%.port=(%d+)')
+        if port then push({ jmx = port, ssl_off = all:find('com%.sun%.management%.jmxremote%.ssl=false') ~= nil }) end
+    end
+end
+
 local function from_value(v, d)
     d.kind = str(get(v, 'kind'))
     d.name = str(get(v, 'metadata', 'name'))
@@ -215,15 +227,23 @@ local function from_value(v, d)
             end
             local all = table.concat(strings, ' ')
             local cname = str(get(c, 'name')) or '?'
-            for opts in all:gmatch('%-agentlib:jdwp=([^%s"\']+)') do d.debug = d.debug or {}; table.insert(d.debug, { jdwp = opts, container = cname, init = init }) end
-            for opts in all:gmatch('%-Xrunjdwp:([^%s"\']+)') do d.debug = d.debug or {}; table.insert(d.debug, { jdwp = opts, container = cname, init = init }) end
-            if all:find('com%.sun%.management%.jmxremote%.authenticate=false') then
-                local port = all:match('com%.sun%.management%.jmxremote%.port=(%d+)')
-                if port then
-                    d.debug = d.debug or {}
-                    table.insert(d.debug, { jmx = port, ssl_off = all:find('com%.sun%.management%.jmxremote%.ssl=false') ~= nil, container = cname, init = init })
-                end
+            scan_listeners(all, function (x)
+                x.container, x.init = cname, init
+                d.debug = d.debug or {}; table.insert(d.debug, x)
+            end)
+            -- ★ AND THE OPTIONS IT TAKES FROM A CONFIGMAP (CART-1392): `envFrom: [{configMapRef}]` (every key) and
+            -- `env[].valueFrom.configMapKeyRef` (one key). The ConfigMap is another document, read later — recorded here,
+            -- resolved where the listeners are reported, against the ConfigMaps of this workload's own variant
+            local ref = { container = cname, init = init, envfrom = {}, keyrefs = {} }
+            for _, ef in ipairs(list(get(c, 'envFrom'))) do
+                local cm = str(get(ef, 'configMapRef', 'name'))
+                if cm then ref.envfrom[#ref.envfrom + 1] = cm end
             end
+            for _, e in ipairs(list(get(c, 'env'))) do
+                local cm, key = str(get(e, 'valueFrom', 'configMapKeyRef', 'name')), str(get(e, 'valueFrom', 'configMapKeyRef', 'key'))
+                if cm and key then ref.keyrefs[#ref.keyrefs + 1] = { cm = cm, key = key, env = str(get(e, 'name')) } end
+            end
+            if #ref.envfrom > 0 or #ref.keyrefs > 0 then d.debug_refs = d.debug_refs or {}; table.insert(d.debug_refs, ref) end
         end
         d.init_images = {}
         for _, c in ipairs(list(get(pod, 'initContainers'))) do
@@ -542,7 +562,7 @@ function M.attach(data, opts)
                         stats.probes = stats.probes or {}
                         stats.probes[#stats.probes + 1] = { rel = rel, node = d.node, at = M.site(d, pr.path), variant = variant, name = d.name, kind = pr.kind, port = pr.port, service = pr.service, route = pr.route, path = pr.path }
                     end
-                    if (d.refs and #d.refs > 0) or d.podlabels or d.debug then
+                    if (d.refs and #d.refs > 0) or d.podlabels or d.debug then -- (a ConfigMap reference is a ref already: debug_refs implies refs)
                         stats.docs_soft = stats.docs_soft or {}
                         table.insert(stats.docs_soft, { rel = rel, variant = variant, d = d })
                     end
@@ -551,6 +571,9 @@ function M.attach(data, opts)
                     if d.kind == 'ConfigMap' and d.name and d.data then
                         stats.configmaps = stats.configmaps or {}
                         stats.configmaps[variant .. '\31' .. d.name] = d.data
+                        -- (and its DOCUMENT: a listener a ConfigMap starts is reported at the ConfigMap's line, CART-1392)
+                        stats.configmap_docs = stats.configmap_docs or {}
+                        stats.configmap_docs[variant .. '\31' .. d.name] = { rel = rel, d = d }
                     end
                     local key = d.name or d.app
                     -- (every POD-TEMPLATE kind is a workload — StatefulSet, DaemonSet, Job, CronJob — not
@@ -731,23 +754,57 @@ function M.attach(data, opts)
             end
             return (d.line0 or 0) + 1
         end
-        for _, x in ipairs(d.debug or {}) do
-            local where = ('%s/%s %scontainer %s'):format(d.kind, d.name or '?', x.init and 'init ' or '', x.container)
+        -- (a listener from a CONFIGMAP, CART-1392: the finding sits at the ConfigMap's line, which is where the option is
+        -- written; `via` names the hop)
+        local items = {}
+        for _, x in ipairs(d.debug or {}) do items[#items + 1] = { x = x, rel = e.rel, line_of = line_of } end
+        for _, ref in ipairs(d.debug_refs or {}) do
+            local function from_cm(cm, keys, via)
+                local data = (stats.configmaps or {})[e.variant .. '\31' .. cm]
+                if not data then return end
+                local doc = (stats.configmap_docs or {})[e.variant .. '\31' .. cm]
+                local function cm_line(needle)
+                    local l = 0
+                    for line in (((doc and doc.d.chunk) or '') .. '\n'):gmatch('([^\n]*)\n') do
+                        l = l + 1
+                        if line:find(needle, 1, true) then return ((doc and doc.d.line0) or 0) + l end
+                    end
+                    return line_of(cm)
+                end
+                local ks = keys
+                if not ks then ks = {}; for k in pairs(data) do ks[#ks + 1] = k end; table.sort(ks) end
+                for _, k in ipairs(ks) do
+                    local val = data[k]
+                    if val then
+                        scan_listeners(val, function (x)
+                            x.container, x.init, x.via = ref.container, ref.init, ('%s (ConfigMap %s, key %s)'):format(via, cm, k)
+                            items[#items + 1] = { x = x, rel = doc and doc.rel or e.rel, line_of = doc and cm_line or line_of }
+                        end)
+                    end
+                end
+            end
+            for _, cm in ipairs(ref.envfrom) do from_cm(cm, nil, 'envFrom') end
+            for _, kr in ipairs(ref.keyrefs) do from_cm(kr.cm, { kr.key }, ('env %s'):format(tostring(kr.env))) end
+        end
+        for _, it in ipairs(items) do
+            local x, line_of = it.x, it.line_of
+            local where = ('%s/%s %scontainer %s%s'):format(d.kind, d.name or '?', x.init and 'init ' or '', x.container,
+                x.via and (' via ' .. x.via) or '')
             if x.jdwp then
                 local o = {}
                 for k, v in x.jdwp:gmatch('([%w_]+)=([^,]*)') do o[k] = v end
                 local host = (o.address or ''):match('^(.*):%d+$')
                 if o.server == 'y' and host and (host == '*' or host == '0.0.0.0' or host == '::' or host == '[::]') then
-                    stats.exposed[#stats.exposed + 1] = { finding = 'debug-listener', file = e.rel, line = line_of(x.jdwp),
+                    stats.exposed[#stats.exposed + 1] = { finding = 'debug-listener', file = it.rel, line = line_of(x.jdwp),
                         message = ('%s starts a JDWP debugger listening on all interfaces (%s): remote code execution for anything that reaches the pod'):format(where, o.address) }
                 elseif o.server == 'y' and (o.address or ''):match('^%d+$') then
                     -- (a BARE port: all interfaces on JDK 8 and earlier, localhost on JDK 9+ — and a manifest names an image,
                     -- not its JDK; reported HEDGED, the premise named, never read as clean)
-                    stats.exposed[#stats.exposed + 1] = { finding = 'debug-listener-jdk-dependent', file = e.rel, line = line_of(x.jdwp),
+                    stats.exposed[#stats.exposed + 1] = { finding = 'debug-listener-jdk-dependent', file = it.rel, line = line_of(x.jdwp),
                         message = ('%s starts a JDWP debugger on bare port %s: all interfaces on JDK 8 and earlier, localhost only on JDK 9+ — the manifest does not say which JDK the image runs'):format(where, o.address) }
                 end
             elseif x.jmx then
-                stats.exposed[#stats.exposed + 1] = { finding = 'jmx-unauthenticated', file = e.rel, line = line_of('jmxremote.port=' .. x.jmx),
+                stats.exposed[#stats.exposed + 1] = { finding = 'jmx-unauthenticated', file = it.rel, line = line_of('jmxremote.port=' .. x.jmx),
                     message = ('%s opens remote JMX on port %s with authentication off%s: anything that reaches the pod can invoke MBeans'):format(where, x.jmx, x.ssl_off and ' and SSL off' or '') }
             end
         end
