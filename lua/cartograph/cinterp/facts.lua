@@ -364,6 +364,80 @@ function M.run_c(text, unit, opts)
     return out.stdout
 end
 
+--- ★ ONE COMPILER PROBE (CART-1254): the unit's own text with `char __cart_<tag>_<i>[<expr>];` appended per expression,
+--- compiled with the unit's own flags to assembly (`gcc -S`: nothing linked, a unit-local type answered too), each
+--- value read back from its `.size` / `.comm` line. An expression the compiler refuses is DROPPED — by the line its
+--- declaration is on — and the rest compiled again. sizes-compiler and layouts-compiler each carried this loop, and its
+--- first-declaration line was one off in BOTH (fixed twice): the line now comes from the text actually written.
+---   M.probe(u, exprs, opts) -> p;  p:launch() starts one compile (asynchronous), p:collect() waits for it ->
+---     'done', { [i] = value } (a dropped expression has none) | 'retry' (some were dropped: launch again) | 'fail'
+---   M.probe_sync(u, exprs, opts) -> { [i] = value } | nil
+--- u = a compdb unit { file, flags, cwd }. opts: tag ('q'), raw (the unit's text; read when absent), prefix (text written
+--- BEFORE it, e.g. an #include), tries (4), env, depfile (true: `-MD` into the probe's directory, handed to on_ok),
+--- on_ok = fn(depfile, probe_path) after a compile that succeeded, before its directory goes.
+function M.probe(u, exprs, opts)
+    opts = opts or {}
+    local tag, prefix = opts.tag or 'q', opts.prefix or ''
+    local raw = opts.raw or readfile(u.file) or ''
+    local live = {}
+    for i, e in ipairs(exprs) do live[i] = e end
+    local p = { tries = 0 }
+    function p:launch()
+        local tmp = vim.fn.tempname()
+        vim.fn.mkdir(tmp, 'p')
+        local c = tmp .. '/' .. vim.fn.fnamemodify(u.file, ':t')
+        -- (the declarations follow the unit's text and one blank line; the FIRST one's line is one past the newlines
+        -- written before it — prefix included — whether or not the text ends with a newline)
+        local head = prefix .. raw .. '\n\n'
+        local line = select(2, head:gsub('\n', '\n')) + 1
+        local decls, lineof = {}, {}
+        for i = 1, #exprs do
+            if live[i] then
+                decls[#decls + 1] = ('char __cart_%s_%d[%s];'):format(tag, i, live[i])
+                lineof[line] = i
+                line = line + 1
+            end
+        end
+        local fd = assert(io.open(c, 'w')); fd:write(head, table.concat(decls, '\n'), '\n'); fd:close()
+        local cmd = { 'gcc', '-S', '-w', '-o', '-' }
+        if opts.depfile then vim.list_extend(cmd, { '-MD', '-MF', tmp .. '/deps.d' }) end
+        vim.list_extend(cmd, u.flags or {})
+        vim.list_extend(cmd, { '-I' .. vim.fn.fnamemodify(u.file, ':h'), c })
+        self.h, self.tmp, self.c, self.lineof = vim.system(cmd, { text = true, cwd = u.cwd, env = opts.env }), tmp, c, lineof
+    end
+    function p:collect()
+        local r = self.h:wait()
+        self.tries = self.tries + 1
+        if r.code == 0 and opts.on_ok then opts.on_ok(self.tmp .. '/deps.d', self.c) end
+        vim.fn.delete(self.tmp, 'rf')
+        if r.code == 0 then
+            local out = {}
+            local pat = '__cart_' .. tag .. '_(%d+),%s*(%d+)'
+            for i, n in (r.stdout or ''):gmatch('%.size%s+' .. pat) do out[tonumber(i)] = tonumber(n) end
+            for i, n in (r.stdout or ''):gmatch('%.comm%s+' .. pat) do out[tonumber(i)] = tonumber(n) end
+            return 'done', out
+        end
+        local dropped = false
+        for ln in (r.stderr or ''):gmatch(':(%d+):%d+: error') do
+            local i = self.lineof[tonumber(ln)]
+            if i and live[i] then live[i] = nil; dropped = true end
+        end
+        if dropped and self.tries < (opts.tries or 4) then return 'retry' end
+        return 'fail'
+    end
+    return p
+end
+
+function M.probe_sync(u, exprs, opts)
+    local p = M.probe(u, exprs, opts)
+    while true do
+        p:launch()
+        local st, out = p:collect()
+        if st == 'done' then return out end
+        if st == 'fail' then return nil end
+    end
+end
+
 --- the first file among `files` whose text matches `pat` -> path, text, the capture
 function M.find(files, pat)
     for _, p in ipairs(files) do

@@ -71,42 +71,12 @@ return {
             end
             depslog.put(us, deps)
         end
+        -- (one compiler probe — cinterp.facts.probe, CART-1254 — behind `#include <stddef.h>` for offsetof, recording the
+        -- include closure it compiled against; a question the compiler refuses is dropped and the rest asked again)
         local function ask(u, qs)
             raw[u.file] = raw[u.file] or F.readfile(u.file) or ''
-            local text = raw[u.file]
-            local first = select(2, text:gsub('\n', '\n')) + 3 -- (as sizes-compiler: the third line after text's last newline)
-            local live = {}
-            for i, q in ipairs(qs) do live[i] = q end
-            for _ = 1, 6 do
-                local lines, lineof = { text, '' }, {}
-                for i, q in ipairs(qs) do
-                    if live[i] then lines[#lines + 1] = ('char __cart_q_%d[%s];'):format(i, q); lineof[first + #lines - 3] = i end
-                end
-                local tmp = vim.fn.tempname()
-                vim.fn.mkdir(tmp, 'p')
-                local c = tmp .. '/' .. vim.fn.fnamemodify(u.file, ':t')
-                local fd = assert(io.open(c, 'w')); fd:write('#include <stddef.h>\n', table.concat(lines, '\n'), '\n'); fd:close()
-                local cmd = { 'gcc', '-S', '-w', '-o', '-', '-MD', '-MF', tmp .. '/deps.d' }
-                vim.list_extend(cmd, u.flags)
-                vim.list_extend(cmd, { '-I' .. vim.fn.fnamemodify(u.file, ':h'), c })
-                local r = vim.system(cmd, { text = true, cwd = u.cwd, env = db.env }):wait()
-                if r.code == 0 then record_deps(u, tmp .. '/deps.d', c) end
-                vim.fn.delete(tmp, 'rf')
-                if r.code == 0 then
-                    local out = {}
-                    for i, n in (r.stdout or ''):gmatch('%.size%s+__cart_q_(%d+),%s*(%d+)') do out[tonumber(i)] = tonumber(n) end
-                    for i, n in (r.stdout or ''):gmatch('%.comm%s+__cart_q_(%d+),%s*(%d+)') do out[tonumber(i)] = tonumber(n) end
-                    return out
-                end
-                -- (+1: the prepended #include <stddef.h> is one line more)
-                local dropped = false
-                for ln in (r.stderr or ''):gmatch(':(%d+):%d+: error') do
-                    local i = lineof[tonumber(ln) - 1]
-                    if i and live[i] then live[i] = nil; dropped = true end
-                end
-                if not dropped then return nil end
-            end
-            return nil
+            return F.probe_sync(u, qs, { tag = 'q', raw = raw[u.file], prefix = '#include <stddef.h>\n', env = db.env,
+                tries = 6, depfile = true, on_ok = function (depfile, probe) record_deps(u, depfile, probe) end })
         end
         local function ty(sz, cls, u)
             if cls == 1 then return sz and { k = 'i', w = sz * 8, u = u == 2 } end

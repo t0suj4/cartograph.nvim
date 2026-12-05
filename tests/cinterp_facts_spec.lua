@@ -188,3 +188,33 @@ test('facts cache: a derivation that CHANGES its need (numbers-tvis adds variant
     T, runs = counted(dir, tree)
     eq({ { n = 1, c = 1 }, 2 }, { runs, T.rows.c.value }, 'the change is part of r for c: c, needing only r, re-derives')
 end)
+
+-- CART-1254: sizes-compiler and layouts-compiler each carried the compiler-probe loop (append `char __cart_*[expr];`,
+-- gcc -S, read .size / .comm, drop the refused by their LINE and retry) — and the first declaration's line was one off
+-- in BOTH. One probe now, its line arithmetic from the text actually written.
+test('facts.probe: a refused expression is dropped BY ITS LINE and the rest answered — with or without a final newline, behind a prefix (CART-1254)', function ()
+    if vim.fn.executable('gcc') ~= 1 then skip 'no gcc' end
+    local F = require 'cartograph.cinterp.facts'
+    local dir = vim.fn.tempname(); vim.fn.mkdir(dir, 'p')
+    local exprs = { 'sizeof(struct S)', 'sizeof(no_such_t)', 'sizeof(int)', 'offsetof(struct S, b) + 1' }
+    for _, body in ipairs({ 'struct S { long a; int b; char c[3]; };\n', 'struct S { long a; int b; char c[3]; };' }) do
+        local fd = assert(io.open(dir .. '/u.c', 'w')); fd:write(body); fd:close()
+        local u = { file = dir .. '/u.c', flags = {}, cwd = dir }
+        local got = F.probe_sync(u, exprs, { prefix = '#include <stddef.h>\n', tries = 6 })
+        eq({ [1] = 16, [3] = 4, [4] = 9 }, got, 'the refused one alone is gone (final newline: ' .. tostring(body:sub(-1) == '\n') .. ')')
+    end
+    -- launch / collect: a refusal asks for a retry, then the answer
+    local p = F.probe({ file = dir .. '/u.c', flags = {}, cwd = dir }, { 'sizeof(int)', 'sizeof(nope_t)' }, { tag = 'sz' })
+    p:launch(); eq('retry', (p:collect()))
+    p:launch(); local st, out = p:collect()
+    eq('done', st); eq({ 4 }, out)
+    -- the retry BUDGET: with one try, a refusal is the end — no second compile
+    local p1 = F.probe({ file = dir .. '/u.c', flags = {}, cwd = dir }, { 'sizeof(int)', 'sizeof(nope_t)' }, { tries = 1 })
+    p1:launch(); eq('fail', (p1:collect()), 'tries = 1: the budget is spent')
+    -- every expression refused: all dropped, an empty answer
+    eq({}, F.probe_sync({ file = dir .. '/u.c', flags = {}, cwd = dir }, { 'sizeof(nope_t' }, {}))
+    -- an error in the UNIT's own text is on no declaration's line: nothing to drop -> no answer
+    local fd = assert(io.open(dir .. '/bad.c', 'w')); fd:write('int x = ;\n'); fd:close()
+    eq(nil, F.probe_sync({ file = dir .. '/bad.c', flags = {}, cwd = dir }, { 'sizeof(int)' }, {}), 'a unit that does not compile answers nothing')
+    vim.fn.delete(dir, 'rf')
+end)
