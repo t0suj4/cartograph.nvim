@@ -312,6 +312,29 @@ test('width: the budget, not a hardcoded bound, decides the fit', function ()
     config.symbols_width = saved
 end)
 
+--- The PROSE rows of the files + ws altitudes over this file's tree: rows wider than 30 columns that are not a file row.
+--- ★ IT MEASURES ITS OWN FIXTURE (CART-1255). A parallel worker runs many specs in one process, and the count reads
+--- the WORKING SET, which is process state. A working set another spec left under the same root `/x` survives this
+--- tree's ingest (a refresh of the same root keeps the set: CART-1293), and each of its unresolved refs is a
+--- `? name file — unresolved` prose row that also replaces the empty note: 2 leaked refs read 2, one short one read 0.
+--- So the count pins an empty set and puts the found one back. (The pane budget and the files mode were measured too:
+--- a leaked 50 or `layers` leaves this count unchanged — the empty note is not fitted and every files row is a file row.)
+local function prose_rows()
+    local saved = store.workset
+    tree()
+    store.workset = { ids = {}, refs = {}, pending = {}, last = nil }
+    local rows = {}
+    for _, level in ipairs({ 'files', 'ws' }) do
+        for i, l in ipairs(render(level)) do
+            -- (an IDENTITY row may overflow by design since CART-0453 — whole for `/`, marked by the window — so the
+            -- ratchet counts PROSE rows: those that are not a file row)
+            if vim.fn.strdisplaywidth(l) > 30 and not symbols.line_file[i] then rows[#rows + 1] = level .. ': ' .. l end
+        end
+    end
+    store.workset = saved
+    return rows
+end
+
 test('width: PROSE rows are the known overflow class, and it does not grow',
     function ()
     -- Notes and empty-state sentences ("(no callers found — entry point, or
@@ -319,16 +342,21 @@ test('width: PROSE rows are the known overflow class, and it does not grow',
     -- columns and shrinking a name to make room would be the worse trade. They
     -- are DEBT with a home already designed (hover / virt_lines), so this counts
     -- them and refuses growth rather than pretending the pane is clean.
-    tree()
-    local over = 0
-    for _, level in ipairs({ 'files', 'ws' }) do
-        for i, l in ipairs(render(level)) do
-            -- (an IDENTITY row may overflow by design since CART-0453 — whole for `/`, marked by the window — so the
-            -- ratchet counts PROSE rows: those that are not a file row)
-            if vim.fn.strdisplaywidth(l) > 30 and not symbols.line_file[i] then over = over + 1 end
-        end
-    end
-    eq(1, over) -- the ws empty note: "(empty — 'm' on a symbol marks it)"
+    local rows = prose_rows()
+    eq(1, #rows, vim.inspect(rows)) -- the ws empty note: "(empty — 'm' on a symbol marks it)"
+end)
+
+test('width: the PROSE count is the fixture\'s, whatever working set an earlier spec in the worker left (CART-1255)',
+    function ()
+    -- what a co-tenant spec under the same root can leave behind: two marked members that did not resolve here
+    local saved = store.workset
+    store.workset = { ids = {}, refs = {}, last = nil, pending = {
+        { name = 'a_member_another_spec_marked', file = RB2 },
+        { name = 'and_a_second_one', file = DEEP } } }
+    local rows = prose_rows()
+    eq(1, #rows, vim.inspect(rows))
+    eq(2, #store.workset.pending, 'and the set it found is put back')
+    store.workset = saved
 end)
 
 -- ── LISTS: packed, with the remainder COUNTED ─────────────────────────────────
