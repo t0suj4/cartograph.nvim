@@ -2,6 +2,13 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-05 — an LSP oracle reports how many of its items were answered (CART-0749)
+
+- The shared oracle pool (clangd, lua-ls, fieldharvest) dropped an item whose query threw and counted nothing, so an
+  oracle could compare fewer items and read clean. Every oracle's stats now carry `pool = { items, started,
+  completed, dropped, errors }` (a deadline that cuts the pool short shows as started/completed below items); the
+  same table is `on_done`'s third value, and fieldharvest attaches it to its own stats.
+
 ## 2026-12-05 — a bounded fixpoint that runs out of rounds says so (CART-0748)
 
 - The two interface fixpoints of resolution (service markers, implementers pushed up the extends chain) and the

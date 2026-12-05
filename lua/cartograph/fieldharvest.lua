@@ -117,7 +117,7 @@ function M.harvest(store, opts, on_done)
             end)
             if not ok then stats.silent = stats.silent + 1; done1() end
         end,
-    }, function (_, why) if on_done then on_done(stats, why) end end)
+    }, function (_, why, pool) stats.pool = pool; if on_done then on_done(stats, why) end end) -- (pool: CART-0749)
 end
 
 --- Render the harvest stats as report lines. The agreement RATE is the north-star

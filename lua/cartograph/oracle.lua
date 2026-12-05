@@ -11,6 +11,41 @@
 
 local M = {}
 
+--- ★ THE BOUNDED REQUEST POOL (CART-0749): keep `max` items in flight, refill as each completes, `on_finish()` when the
+--- last returns. A query that THROWS drops its item — one bad item must not stall the pool — and the pool COUNTS it, because
+--- an oracle earns its keep by disagreeing and a dropped item is one that cannot: the quieter oracle reads as a clean
+--- one. A dropped item never touches the session, so no spec's finalize could know; the count lives here, once.
+--- -> the tally { items, started, completed, dropped, errors = { first few messages } } (live: it grows as items return)
+function M._pool(items, query, max, on_finish)
+    local tally = { items = #items, started = 0, completed = 0, dropped = 0, errors = {} }
+    if #items == 0 then on_finish(); return tally end
+    local i, inflight = 0, 0
+    local function pump()
+        while inflight < max and i < #items do
+            i = i + 1
+            inflight = inflight + 1
+            tally.started = tally.started + 1
+            local it = items[i]
+            local stepped = false
+            local function step(dropped)
+                if stepped then return end -- a query must step exactly once
+                stepped = true
+                inflight = inflight - 1
+                if not dropped then tally.completed = tally.completed + 1 end
+                if i >= #items and inflight == 0 then on_finish() else pump() end
+            end
+            local ok, err = pcall(query, it, step)
+            if not ok and not stepped then
+                tally.dropped = tally.dropped + 1
+                if #tally.errors < 5 then tally.errors[#tally.errors + 1] = tostring(err) end
+                step(true)
+            end
+        end
+    end
+    pump()
+    return tally
+end
+
 --- spec = {
 ---   name, cmd = {bin,...}, root, settings?,      -- the server
 ---   files = { rel, ... }, lang_id = fn(rel)->id, -- what to didOpen
@@ -22,9 +57,17 @@ local M = {}
 ---   init_timeout? = 8000, deadline? = 90000,
 --- }
 --- session = { client, texts = {rel->content}, root, indexing, index_done }
+--- on_done(stats|nil, why?, pool?) — pool = { items, started, completed, dropped, errors } (CART-0749; also stats.pool)
 function M.run(spec, on_done)
+    local tally -- (the pool's count of what it asked, what came back and what a throwing query dropped, CART-0749)
+    local function pool_of()
+        return tally and { items = tally.items, started = tally.started, completed = tally.completed,
+            dropped = tally.dropped, errors = tally.errors } or nil
+    end
+    -- (the pool's tally also rides as on_done's third value: a spec whose finalize returns no table still reports it)
     local function done(stats, why)
-        if on_done then vim.schedule(function () on_done(stats, why) end) end
+        local pool = pool_of()
+        if on_done then vim.schedule(function () on_done(stats, why, pool) end) end
     end
     if not (spec.cmd and spec.cmd[1]) then return done(nil, 'no server binary') end
     local root = spec.root
@@ -39,6 +82,9 @@ function M.run(spec, on_done)
         stopped = true
         local ok, stats = pcall(spec.finalize, session)
         stop()
+        -- (every oracle reports how many of its items were ANSWERED — a deadline cuts the pool short, a throwing query
+        -- drops its item — whether or not its spec counted: `stats.pool`)
+        if ok and type(stats) == 'table' and tally then stats.pool = pool_of() end
         if ok then done(stats) else done(nil, 'finalize error: ' .. tostring(stats)) end
     end
 
@@ -46,27 +92,7 @@ function M.run(spec, on_done)
     -- each completes, finish when the last one returns
     local function run_pool()
         if stopped then return end
-        local items = spec.items
-        if #items == 0 then return finish() end
-        local i, inflight = 0, 0
-        local MAX = spec.concurrency or 32
-        local function pump()
-            while inflight < MAX and i < #items do
-                i = i + 1
-                inflight = inflight + 1
-                local it = items[i]
-                local stepped = false
-                local function step()
-                    if stepped then return end -- a query must step exactly once
-                    stepped = true
-                    inflight = inflight - 1
-                    if i >= #items and inflight == 0 then finish() else pump() end
-                end
-                local ok = pcall(spec.query, session, it, step)
-                if not ok then step() end -- a throwing query drops its item
-            end
-        end
-        pump()
+        tally = M._pool(spec.items, function (it, step) return spec.query(session, it, step) end, spec.concurrency or 32, finish)
     end
 
     local function after_open()
