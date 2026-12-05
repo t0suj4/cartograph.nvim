@@ -173,3 +173,37 @@ test('stringrecv (CART-1150): the ambiguity gate is NARROW — self:m() and a no
         end
     end
 end)
+
+-- CART-1083's exact shape: string-API delegates as FIELDS of an inline `mt.__index = { … }` constructor (hazard.lua's
+-- row metatable) mint BARE-named defs (`hazard.lua::sub@N`, no `M.` prefix), a different key from the `M.gsub` /
+-- `M:gsub` defs above. `s:sub(i, i)` on a parameter and `ch:gsub(…)` on its result were joined to them by name (the
+-- self graph showed dozens: annot.lua, ansible.lua …); the CART-1150 gate refuses them as `vocab`, naming the delegate.
+test('stringrecv (CART-1083): string methods on untyped receivers never join a metatable __index table\'s same-named field', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local st = ingest {
+        ['hazard.lua'] = table.concat({
+            'local M = {}', 'local mt = {}', 'mt.__index = {',
+            '    find = function (self, pat, init, plain) return self.reason:find(pat, init, plain) end,',
+            '    sub = function (self, i, j) return self.reason:sub(i, j) end,',
+            '    gsub = function (self, pat, rep, n) return self.reason:gsub(pat, rep, n) end,',
+            '}', 'function M.row(r) return setmetatable({ reason = r }, mt) end', 'return M', '' }, '\n'),
+        ['annot.lua'] = table.concat({
+            'local A = {}',
+            'function A.scan(s) local out = {}; for i = 1, #s do local ch = s:sub(i, i); out[#out + 1] = ch:gsub("x", "y") end; return out end',
+            'function A.lit() local t = tostring(1); return t:find("a", 1, true), ("lit"):sub(1, 2) end',
+            'return A', '' }, '\n'),
+    }
+    local delegates = {}
+    for _, n in ipairs(st.data.nodes) do if n.file == 'hazard.lua' and n.kind == 'function' then delegates[n.name] = n.id end end
+    ok(delegates.sub and delegates.gsub and delegates.find, 'the delegates are defs a name join COULD reach: ' .. vim.inspect(delegates))
+    -- (each delegate's own body, `self.reason:sub(…)`, is an untyped receiver too: refused, never a self-loop)
+    eq({ ['A.scan'] = 'vocab', ['A.lit'] = 'string', sub = 'vocab' }, outcomes(st, 'sub'), 'a parameter refuses; a literal is the stdlib\'s')
+    eq({ ['A.scan'] = 'vocab', gsub = 'vocab' }, outcomes(st, 'gsub'), 'the untyped local refuses')
+    eq({ ['A.lit'] = 'string', find = 'vocab' }, outcomes(st, 'find'), 'tostring() is a string')
+    for _, c in ipairs(st.data.calls) do
+        if c.file == 'annot.lua' then
+            ok(not tostring(c.to or ''):find('hazard.lua', 1, true), ('%s reached a delegate: %s'):format(tostring(c.full), tostring(c.to)))
+            if c.refused then eq({ delegates[c.callee] }, c.refused.cands, 'the refusal names the delegate it declined') end
+        end
+    end
+end)
