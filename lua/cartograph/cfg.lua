@@ -19,7 +19,7 @@
 -- (successor edges: joins, loop back-edges) is a separate cut for liveness /
 -- resource-pairing.
 --
--- @langs lua ruby python php c javascript typescript
+-- @langs lua ruby python php c javascript typescript java — java since CART-0379 (FN_BOUND's constructors, cfg_spec), declared by CART-2386
 --
 -- Per-grammar: covers if/elseif/while, php/c/JS/python ternaries, python
 -- comprehension if-clauses, ruby's if/unless/elsif/while/until + their statement
@@ -358,6 +358,7 @@ end
 ---      heads = { [id] = true } (targets of a back edge: where a fixpoint widens) }
 function M.graph(fnnode, src)
     local nodes, labels, gotos = {}, {}, {}
+    -- @langs-ok M.graph is C ONLY (its own `@langs c` above), and a C comment is `comment`
     local function kids(n) local o = {} for _, c in tsutil.inext, n, -1 do if c:named() and c:type() ~= 'comment' then o[#o + 1] = c end end return o end
     local function new(k, ast) local id = #nodes + 1; nodes[id] = { k = k, ast = ast, succ = {} }; return id end
     local function edge(a, b, on, val) table.insert(nodes[a].succ, { to = b, on = on or 'always', val = val }) end
