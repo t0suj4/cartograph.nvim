@@ -3,7 +3,7 @@
 -- and tools/specaudit.lua: the subject is our OWN source, not user code, so it
 -- lives in tools/ rather than behind a :Cartograph verb.
 --
---   nvim --headless -u NONE -l tools/langaudit.lua [--all]
+--   nvim --headless -u NONE -l tools/langaudit.lua [--all] [--table-ratchet N]
 --
 -- WHY IT EXISTS. Four instances in one arc, every one found by reading the code,
 -- none by a gate, and one silently UNSOUND:
@@ -56,8 +56,12 @@ vim.opt.rtp:prepend(vim.fn.expand('~/.local/share/nvim/lazy/nvim-treesitter'))
 package.path = repo .. '/lua/?.lua;' .. repo .. '/lua/?/init.lua;' .. package.path
 local ts = require 'cartograph.providers.treesitter'
 
-local ALL = false
-for i = 1, #(arg or {}) do if arg[i] == '--all' then ALL = true end end
+local ALL, RATCHET_ARG = false, nil
+for i = 1, #(arg or {}) do
+    if arg[i] == '--all' then ALL = true end
+    -- (oracle 4's ratchet for THIS run: the spec runs the real tree one below it, which must fail, CART-0451)
+    if arg[i] == '--table-ratchet' then RATCHET_ARG = tonumber(arg[i + 1]) end
+end
 
 -- ── oracle 1: the grammar vocabularies ──────────────────────────────────────
 -- Every language the repo ships a spec for, when its parser is installed. A
@@ -249,6 +253,69 @@ local function lang_names(src)
     return out
 end
 
+-- ── ORACLE 4: A TABLE OF NODE TYPES (CART-0451) ────────────────────────────
+-- A per-language table is the CORRECT pattern (the rule above), and that is exactly why it rots unseen: it is still
+-- a grammar claim, and nobody re-reads `{ for_numeric_statement = true }` when a grammar renames a node. Found adding
+-- SUBSTMT_CASES & co. to the extractor (CART-0449): 20-odd new node-type names, and the waived count did not move.
+--
+-- WHICH TABLES. A table constructor that is a SET (every keyed field `= true`) or a LIST of strings, whose
+-- compound entries are MOSTLY (a strict majority) named node types in some installed grammar — that majority is the
+-- evidence the table is about node types. A config table (`{ max = 3 }`) is neither shape; a vocabulary that merely
+-- shares words with grammars (`{ self = true, super = true, binder = true }`) has no compound entries to judge.
+-- WHICH ENTRIES. Compound snake_case names only (`for_numeric_statement`, not `class` / `name` / `all`): a single word
+-- is a node type in SOME grammar by accident far too often (measured on this tree: every single-word hit outside the
+-- declared grammars was a field name, a keyword or a vocabulary word). That is a deliberate blind spot, said here.
+-- THE FINDING. An entry that is a named node type in NONE of the module's declared grammars: in no installed grammar
+-- at all (a typo, a name a grammar moved away from, or a grammar the repo does not ship) or only in undeclared ones
+-- (the module serves a grammar its @langs does not claim). A deliberate one is waived in place, as everywhere here.
+local function is_compound(name)
+    return name:match('^%l[%l%d_]*$') ~= nil and name:find('_', 1, true) ~= nil
+end
+local function node_tables(src)
+    local root = vim.treesitter.get_string_parser(src, 'lua'):parse()[1]:root()
+    local out = {}
+    local function walk(n)
+        for c in n:iter_children() do
+            if c:named() then
+                if c:type() == 'table_constructor' then
+                    local ents, set, list, nf = {}, true, true, 0
+                    for fld in c:iter_children() do
+                        if fld:type() == 'field' then
+                            nf = nf + 1
+                            local nm, val = fld:field('name')[1], fld:field('value')[1]
+                            if nm and val then
+                                list = false
+                                local k = vim.treesitter.get_node_text(nm, src)
+                                if nm:type() == 'string' then k = k:match('^["\'](.-)["\']$') end
+                                if vim.treesitter.get_node_text(val, src) ~= 'true' then set = false end
+                                if k then ents[#ents + 1] = { name = k, line = fld:start() + 1 } end
+                            elseif val then
+                                set = false
+                                local str = val:type() == 'string'
+                                    and vim.treesitter.get_node_text(val, src):match('^["\'](.-)["\']$')
+                                if str then ents[#ents + 1] = { name = str, line = fld:start() + 1 } else list = false end
+                            end
+                        end
+                    end
+                    if nf > 0 and (set or list) then
+                        local comp, nt = {}, 0
+                        for _, e in ipairs(ents) do
+                            if is_compound(e.name) then
+                                comp[#comp + 1] = e
+                                if #grammars_with(e.name) > 0 then nt = nt + 1 end
+                            end
+                        end
+                        if #comp > 0 and nt * 2 > #comp then out[#out + 1] = { line = c:start() + 1, ents = comp } end
+                    end
+                end
+                walk(c)
+            end
+        end
+    end
+    walk(root)
+    return out
+end
+
 -- an inline waiver on the finding's line or the line above: `@langs-ok <reason>`.
 -- The reason must be non-empty — a bare marker would let the audit be silenced
 -- without anyone having to say what makes the assumption deliberate.
@@ -321,7 +388,26 @@ local function audit(src, decl, rel)
             end
         end
     end
-    return findings, waived, named
+    -- ── oracle 4 over a DECLARED module ─────────────────────────────────────
+    local stale = {}
+    for _, tb in ipairs(node_tables(src)) do
+        for _, e in ipairs(tb.ents) do
+            local has, indecl = grammars_with(e.name), false
+            for _, g in ipairs(has) do if decl[g] then indecl = true break end end
+            if not indecl then
+                local rec = { file = rel, line = e.line, lit = e.name, has = has, text = e.name }
+                local why = waiver(lines, e.line)
+                if why and why ~= '' then
+                    rec.why = why
+                    waived[#waived + 1] = rec
+                else
+                    if why then rec.text = rec.text .. '   [@langs-ok with NO reason]' end
+                    stale[#stale + 1] = rec
+                end
+            end
+        end
+    end
+    return findings, waived, named, stale
 end
 
 -- ── SELFTEST: a zero is meaningless from an audit that cannot fire ──────────
@@ -377,13 +463,34 @@ local SELFTEST = table.concat({
     'local function waived_name(src)',
     "    return vim.treesitter.get_string_parser(src, 'go')  -- @langs-ok the payload is always Go",
     'end',
+    -- ORACLE 4. A node-type SET with one name in no grammar and one only in an undeclared grammar: BOTH MUST fire;
+    -- its declared names stay silent, a waived entry stays silent, and a config table / a vocabulary sharing words
+    -- with grammars are not node-type tables at all.
+    'local CTRL = { if_statement = true, while_statement = true,',
+    '    for_numeric_statement = true,',                                    -- MUST fire: in no grammar
+    '    lexical_declaration = true,',                                      -- MUST fire: javascript, undeclared
+    '    repeat_statement = true }',
+    "local LISTED = { 'function_declaration', 'function_call', 'method_declaration_zz' }", -- MUST fire (a list)
+    'local WAIVED = { if_statement = true, elseif_statement = true,',
+    '    tuple_expression_zz = true } -- @langs-ok a grammar the repo does not ship',
+    'local CONF = { max_rounds = 3, if_statement = 1 }',                    -- not a set: silent
+    'local HOW = { self = true, super = true, binder = true }',             -- no compound entries: silent
     'return { planted, tabled, typecheck, waived_case, disjunction, half_disjunction,',
-    '    names_undeclared, names_declared, compares_undeclared, PARSE, waived_name }',
+    '    names_undeclared, names_declared, compares_undeclared, PARSE, waived_name, CTRL, LISTED, WAIVED, CONF, HOW }',
 }, '\n') .. '\n'
+
+-- the run's verdict: any finding, unclaimed name or malformed declaration fails; oracle 4 fails only ABOVE its ratchet
+local function failing(nfind, nout, nmal, nstale, ratchet)
+    return nfind > 0 or nout > 0 or nmal > 0 or nstale > ratchet
+end
 
 local function selftest()
     local fails = {}
-    local f, w, nm = audit(SELFTEST, { lua = true, ruby = true }, 'selftest')
+    -- (the ratchet, both sides: at it is a pass, one over is a fail — the tree sits AT it, so only this can tell)
+    if failing(0, 0, 0, 5, 5) then fails[#fails + 1] = 'a stale count AT the ratchet failed the run' end
+    if not failing(0, 0, 0, 6, 5) then fails[#fails + 1] = 'a stale count OVER the ratchet passed the run' end
+    if not failing(1, 0, 0, 0, 5) then fails[#fails + 1] = 'a vocabulary finding passed the run' end
+    local f, w, nm, st = audit(SELFTEST, { lua = true, ruby = true }, 'selftest')
     local hit = {}
     for _, x in ipairs(f) do hit[x.lit] = x end
     if not hit['assignment_statement'] then
@@ -440,6 +547,26 @@ local function selftest()
     if #nm ~= 2 then
         fails[#fails + 1] = ('expected exactly 2 unclaimed language names, got %d'):format(#nm)
     end
+    -- ── oracle 4 ────────────────────────────────────────────────────────────
+    local stl = {}
+    for _, x in ipairs(st or {}) do stl[x.lit] = x end
+    if not stl['for_numeric_statement'] then
+        fails[#fails + 1] = 'the planted table entry in NO grammar (`for_numeric_statement`) was NOT found'
+    end
+    if not (stl['lexical_declaration'] and #stl['lexical_declaration'].has > 0) then
+        fails[#fails + 1] = 'the planted entry only in an UNDECLARED grammar (`lexical_declaration`) was NOT found'
+    end
+    if not stl['method_declaration_zz'] then
+        fails[#fails + 1] = 'a stale entry in a LIST of node types was NOT found'
+    end
+    if stl['if_statement'] or stl['repeat_statement'] or stl['elseif_statement'] then
+        fails[#fails + 1] = 'a table entry in a DECLARED grammar was reported'
+    end
+    if stl['tuple_expression_zz'] then fails[#fails + 1] = 'a waived table entry was still reported' end
+    if stl['max_rounds'] then fails[#fails + 1] = 'a config table (not a set) was read as a node-type table' end
+    if #(st or {}) ~= 3 then
+        fails[#fails + 1] = ('expected exactly 3 stale table entries, got %d'):format(#(st or {}))
+    end
     return fails
 end
 
@@ -454,7 +581,8 @@ end
 print('  ok — the historical bug, a half-covering or-chain and an unclaimed language'
     .. ' named BOTH WAYS (an argument and a comparison) are found; a tabled fix, a lua'
     .. ' type-check, two waivers, a fully-covering or-chain, a declared name and a'
-    .. ' dispatch table stay silent')
+    .. ' dispatch table stay silent; node-type table entries outside the declared grammars (a set and a list) are found,'
+    .. ' declared ones, a waived one, a config table and a word vocabulary stay silent')
 print('')
 
 -- ── WHAT THIS FENCE MAY NOT ANNOTATE ────────────────────────────────────────
@@ -490,6 +618,7 @@ local findings, waived, declared_n, undeclared, agnostic = {}, {}, 0, {}, 0
 -- oracle 3's two lists: languages NAMED by a declared module outside its claim,
 -- and undeclared modules that name one at all
 local outside, undeclared_lang = {}, {}
+local stale = {} -- oracle 4
 local malformed = {}
 for _, path in ipairs(files) do
     local src = read(path)
@@ -530,7 +659,8 @@ for _, path in ipairs(files) do
             end
         else
             declared_n = declared_n + 1
-            local f, w, nm = audit(src, decl, rel)
+            local f, w, nm, st = audit(src, decl, rel)
+            for _, x in ipairs(st) do stale[#stale + 1] = x end
             for _, x in ipairs(f) do findings[#findings + 1] = x end
             for _, x in ipairs(w) do waived[#waived + 1] = x end
             for _, x in ipairs(nm) do outside[#outside + 1] = x end
@@ -610,6 +740,27 @@ if ALL or #undeclared_lang > 0 then
     end
 end
 
+-- ORACLE 4's RATCHET (CART-0451). The tree carried these entries before the oracle existed, and telling a dead name
+-- from a deliberate alias for a grammar the repo does not ship is a per-entry review (filed with the list), not this
+-- fence's call. So the count may FALL, never RISE: a new stale table entry fails the run today, and each reviewed
+-- one lowers it. Lower it whenever the run says it can.
+local TABLE_RATCHET = RATCHET_ARG or 25
+print('')
+print(('== A NODE-TYPE TABLE ENTRY IN NONE OF THE DECLARED GRAMMARS (oracle 4) — %d (ratchet: %d) =='):format(#stale, TABLE_RATCHET))
+if #stale == 0 then
+    print('  (none)')
+else
+    for _, f in ipairs(stale) do
+        print(('  %s:%d  %s  — %s'):format(f.file, f.line, f.text,
+            #f.has == 0 and 'a node type in NO installed grammar'
+                or ('only in undeclared [' .. table.concat(f.has, ' ') .. ']')))
+    end
+    print('      -> fix the name, drop a dead one, widen the @langs claim, or waive the entry with a reason')
+end
+if #stale < TABLE_RATCHET then
+    print(('  the ratchet can drop: %d < %d — lower TABLE_RATCHET in tools/langaudit.lua'):format(#stale, TABLE_RATCHET))
+end
+
 if #malformed > 0 then
     print('')
     print('== MALFORMED @langs: not an installed grammar, so the module is NOT audited ==')
@@ -619,9 +770,10 @@ if #malformed > 0 then
 end
 
 print('')
-if #findings > 0 or #outside > 0 or #malformed > 0 then
+if failing(#findings, #outside, #malformed, #stale, TABLE_RATCHET) then
     print(('langaudit: %d FINDING(S), %d language(s) named but not claimed,'
-        .. ' %d malformed declaration(s)'):format(#findings, #outside, #malformed))
+        .. ' %d malformed declaration(s), %d stale table entr(ies) against a ratchet of %d')
+        :format(#findings, #outside, #malformed, #stale, TABLE_RATCHET))
     os.exit(1)
 end
 print('langaudit: ok')
