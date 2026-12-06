@@ -744,7 +744,7 @@ end
 -- from a deliberate alias for a grammar the repo does not ship is a per-entry review (filed with the list), not this
 -- fence's call. So the count may FALL, never RISE: a new stale table entry fails the run today, and each reviewed
 -- one lowers it. Lower it whenever the run says it can.
-local TABLE_RATCHET = RATCHET_ARG or 25
+local TABLE_RATCHET = RATCHET_ARG or 7
 print('')
 print(('== A NODE-TYPE TABLE ENTRY IN NONE OF THE DECLARED GRAMMARS (oracle 4) — %d (ratchet: %d) =='):format(#stale, TABLE_RATCHET))
 if #stale == 0 then
@@ -752,7 +752,7 @@ if #stale == 0 then
 else
     for _, f in ipairs(stale) do
         print(('  %s:%d  %s  — %s'):format(f.file, f.line, f.text,
-            #f.has == 0 and 'a node type in NO installed grammar'
+            #f.has == 0 and 'a node type in no SPEC language\'s grammar (other installed parsers are not read)'
                 or ('only in undeclared [' .. table.concat(f.has, ' ') .. ']')))
     end
     print('      -> fix the name, drop a dead one, widen the @langs claim, or waive the entry with a reason')

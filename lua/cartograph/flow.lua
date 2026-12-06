@@ -41,7 +41,6 @@ local BODY = { block = true, compound_statement = true, statement_block = true,
 local STMT_LIST = { statement_list = true }
 -- control statements: recurse into their sub-regions
 local CTRL = { if_statement = true, while_statement = true, for_statement = true,
-    for_numeric_statement = true, for_generic_statement = true,
     foreach_statement = true, repeat_statement = true, do_statement = true,
     switch_statement = true, match_expression = true, try_statement = true,
     expression_switch_statement = true, type_switch_statement = true,
@@ -85,7 +84,6 @@ local POST = { do_statement = true, repeat_statement = true }
 -- PRE-condition loops (test FIRST → a zero-trip skip is feasible). do/repeat are
 -- POST (tested above the back-edge); lua `do...end` is NEITHER — a plain block.
 local PRELOOP = { while_statement = true, for_statement = true,
-    for_numeric_statement = true, for_generic_statement = true,
     foreach_statement = true, while_expression = true, for_expression = true,
     loop_expression = true, -- rust `loop {}` = infinite (const-true, no zero-trip)
     -- CART-0363: both iterate a collection, so an EMPTY one is a zero-trip skip
@@ -126,7 +124,7 @@ local CASELABEL = { switch_label = true }
 -- init: java try-with-resources' `resources` (it defines the resource variables)
 local PREFIELD = { try_with_resources_statement = 'resources' }
 local CLAUSE = { else_statement = true, elseif_statement = true,
-    else_clause = true, elseif_clause = true, else_if_clause = true,
+    else_clause = true, else_if_clause = true,
     elif_clause = true, -- python elif
     case_statement = true, default_statement = true,
     expression_case = true, default_case = true,
@@ -137,7 +135,7 @@ local CLAUSE = { else_statement = true, elseif_statement = true,
     catch_clause = true, except_clause = true, finally_clause = true,
     -- cpp conditional-compilation alternatives (CART-0380), c/cpp-unique spellings
     preproc_elif = true, preproc_else = true }
-local ELSEIF = { elseif_statement = true, elseif_clause = true,
+local ELSEIF = { elseif_statement = true,
     else_if_clause = true, elif_clause = true,
     -- cpp conditional-compilation chain links (CART-0380): `#elif` carries the next
     -- link in its own `alternative`, exactly like ruby's nested `elsif`, and `#else`

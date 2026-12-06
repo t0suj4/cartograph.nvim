@@ -36,6 +36,7 @@ local ASSIGN = {
     assignment_statement = true,                    -- lua
     assignment = true, operator_assignment = true,  -- ruby
     -- for whoever adds them next; harmless until the language is in EXT_LANG
+    -- @langs-ok js/ts/c-family/php assignment forms, kept ON PURPOSE for the next EXT_LANG language (the line above)
     assignment_expression = true, augmented_assignment_expression = true,
 }
 local function mutated_of(store_node)

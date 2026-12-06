@@ -759,10 +759,10 @@ local compound_tok -- (defined beside assign_sides below; forward-declared becau
 -- erlang (CART-0957), tabled because this module's @langs does not include it:
 --   PATMATCH  `Pat = Expr`: the pattern side BINDS (flow.pattern_names, the rule du uses), the value side reads
 --   RECFIELD  `X#rec.f`: a field read that also names its record
-local PATMATCH = { match_expr = true }
-local RECFIELD = { record_field_expr = true }
+local PATMATCH = { match_expr = true } -- @langs-ok erlang, tabled ON PURPOSE: this module does not declare erlang (the comment above, CART-0957)
+local RECFIELD = { record_field_expr = true } -- @langs-ok erlang, tabled ON PURPOSE: this module does not declare erlang (the comment above, CART-0957)
 --   RECCONS   `#r{f = V}` / `X#r{f = V}` in a VALUE position: a constructed record (CART-1112)
-local RECCONS = { record_expr = true, record_update_expr = true }
+local RECCONS = { record_expr = true, record_update_expr = true } -- @langs-ok erlang, tabled ON PURPOSE: this module does not declare erlang (the comment above, CART-0957)
 --   WILDCARD  a name node whose text `_` is the wildcard (erlang `var`; `_` is an ordinary name elsewhere)
 local WILDCARD = { var = true }
 
@@ -1555,7 +1555,7 @@ local function list_children(node) -- the named exprs of a *_list (or the node i
     return { node }
 end
 
-local LOCALDECL = { variable_declaration = true, local_declaration = true,
+local LOCALDECL = { variable_declaration = true,
     local_variable_declaration = true,
     -- js/ts `let`/`const`. Its absence had the same effect as the missing
     -- expression_statement unwrap one line up: `let y = x` harvested whole, so the
@@ -1596,7 +1596,7 @@ local RET = { return_statement = true }
 -- sub-region boundaries harvest must NOT descend from a control HEAD (mirrors du's
 -- stop_body: the head owns its condition/clause, not the body or sibling clauses).
 local BODY = { block = true, compound_statement = true, statement_block = true }
-local CLAUSE = { else_statement = true, elseif_statement = true, elseif_clause = true,
+local CLAUSE = { else_statement = true, elseif_statement = true,
     else_clause = true, else_if_clause = true, elif_clause = true,
     case_statement = true, default_statement = true, expression_case = true,
     default_case = true, catch_clause = true, except_clause = true, finally_clause = true }

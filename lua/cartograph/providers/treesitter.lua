@@ -7288,11 +7288,12 @@ local PARAM_SKIP = { block_parameters = true, block_label = true,
     statement_identifier = true, label_name = true }
 local SUBSTMT_CLAUSES = {
     else_statement = true, elseif_statement = true, else_clause = true,
-    elif_clause = true, elseif_clause = true, catch_clause = true,
+    elif_clause = true, catch_clause = true,
     finally_clause = true, do_statement = true,
-    case_statement = true, switch_case = true, when_entry = true,
+    case_statement = true, switch_case = true,
     -- php AND odin spell the `elseif` KEYWORD `else_if_clause`, one underscore
-    -- away from the `elseif_clause` above; ruby spells it `elsif`. Both were
+    -- away from the `elseif_clause` this table once held (no installed grammar has it, dropped by CART-2384);
+    -- ruby spells it `elsif`. Both were
     -- absent, so those branches' bodies had no descent route, and both were found
     -- by navcensus (CART-0458) rather than by reading the table — which is the
     -- point: a name set is only as complete as the last person to edit it.
@@ -7302,6 +7303,8 @@ local SUBSTMT_CLAUSES = {
     -- under names it happens to SHARE with other grammars, so a try statement showed
     -- its body, its else and its finally and silently dropped every HANDLER — the one
     -- and only python cause in the census (CART-0460).
+    -- @langs-ok except_group_clause: a tree-sitter-python VERSION's name for `except*` (probed then); the installed
+    -- python parses `except*` as except_clause, so it is an alias for another grammar version, not a dead name
     except_clause = true, except_group_clause = true,
 }
 -- A CASE is a place you GO, not a wrapper to see through: it stays ONE form of
@@ -7942,7 +7945,7 @@ local function string_lit_value(a, src, spec)
     out[#out + 1] = src:sub(at + 1, hi)
     return table.concat(out)
 end
-local STR_PARTS = { string_content = true, string_value = true,
+local STR_PARTS = { string_content = true,
     string_fragment = true, string_start = true, string_end = true,
     escape_sequence = true, heredoc_start = true, heredoc_end = true,
     interpreted_string_literal_content = true, raw_string_literal_content = true } -- (go's, CART-0826)
