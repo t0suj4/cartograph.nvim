@@ -166,7 +166,20 @@ local function ruby_synth_defs(tsroot, src)
             local mode = m and RB_ATTR[node_text(m, src)]
             local args = mode and n:field('arguments')[1]
             if args then
-                local owner, inst = owner_kind(n)
+                -- THE RECEIVER DECIDES WHOSE METHOD IT IS (CART-1126): none / `self` is the enclosing owner;
+                -- `singleton_class.attr_*` defines a SINGLETON method `Owner.x`; a constant receiver
+                -- (`Thread.attr_accessor`) defines an instance method of THAT class, `Thread#x`; any other
+                -- receiver (`base.attr_accessor`) is a value we do not know, so it mints nothing
+                local recv = n:field('receiver')[1]
+                local rt = recv and recv:type()
+                local owner, inst
+                if not recv or rt == 'self' then
+                    owner, inst = owner_kind(n)
+                elseif rt == 'identifier' and node_text(recv, src) == 'singleton_class' then
+                    owner = owner_kind(n); inst = false
+                elseif rt == 'constant' or rt == 'scope_resolution' then
+                    owner, inst = node_text(recv, src), true
+                end
                 if owner then
                     local sep = inst and '#' or '.'
                     for _, c in tsutil.inext, args, -1 do
@@ -220,7 +233,7 @@ local ruby_attr_generator = {
     lang = 'ruby',
     forms = (function ()
         -- per verb, the three receivers as SOURCE: bare (the owner, `#` or `.` from context), `singleton_class.`
-        -- (a singleton method, `Owner.x` — ruby_synth_defs gets this wrong, CART-1126) and a constant
+        -- (a singleton method, `Owner.x`; ruby_synth_defs reads the receiver too since CART-1126) and a constant
         -- (`Thread.attr_accessor :x` defines `Thread#x`)
         local fs, verbs = {}, {}
         for v in pairs(RB_ATTR) do verbs[#verbs + 1] = v end

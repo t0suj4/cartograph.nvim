@@ -2,6 +2,14 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-06 — a ruby attr_* belongs to its receiver (CART-1126)
+
+- `singleton_class.attr_accessor :x` now defines the singleton accessors `Owner.x` / `Owner.x=`, no longer the phantom
+  instance methods `Owner#x`; `Thread.attr_accessor :x` (a constant receiver) defines `Thread#x`, no longer one on the
+  enclosing class; a value receiver (`base.attr_accessor :x`) defines nothing. Node names change for these accessors,
+  and reads such as `ActiveSupport.error_reporter` now resolve (activesupport/lib: 40 accessors renamed, 32 reads newly
+  resolved). Cache VERSION 442.
+
 ## 2026-12-05 — an LSP oracle reports how many of its items were answered (CART-0749)
 
 - The shared oracle pool (clangd, lua-ls, fieldharvest) dropped an item whose query threw and counted nothing, so an

@@ -102,3 +102,46 @@ test('R3: an explicit def overrides attr_accessor (no false ambiguity)', functio
         'bare `size` resolves to the explicit def (synth accessor shadowed)')
     vim.fn.delete(root, 'rf')
 end)
+
+-- CART-1126: the RECEIVER of attr_* decides whose method it is. `singleton_class.attr_accessor :x` defines the singleton
+-- method Owner.x (activesupport's `ActiveSupport.test_order`), `Thread.attr_accessor :x` defines Thread#x, and a value
+-- receiver (`base.attr_accessor`) is a class we do not know. The reader minted `Owner#x` for all three.
+test('R3: attr_* reads its receiver: singleton_class. -> Owner.x, Constant. -> Constant#x, a value -> nothing (CART-1126)', function ()
+    if not ready() then skip 'no ruby parser' end
+    local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
+    write(root, 'e.rb', {
+        'module Settings',
+        '  singleton_class.attr_accessor :test_order',
+        'end',
+        'module State',
+        '  Thread.attr_accessor :exec_state',
+        '  Foo::Bar.attr_reader :deep',
+        '  self.attr_reader :own',
+        '  def self.included(base)',
+        '    base.attr_accessor :mixed',
+        '  end',
+        'end',
+    })
+    write(root, 'f.rb', {
+        'class Runner',
+        '  def go',
+        '    Settings.test_order',
+        '  end',
+        'end',
+    })
+    local byname, calls = extract(root)
+    ok(byname['Settings.test_order'] and byname['Settings.test_order='], 'singleton_class. defines the singleton pair')
+    ok(not byname['Settings#test_order'], 'and no phantom instance method')
+    ok(byname['Thread#exec_state'] and byname['Thread#exec_state='], 'a constant receiver owns the accessor')
+    ok(not byname['State#exec_state'], 'not the enclosing module')
+    ok(byname['Foo::Bar#deep'], 'a scoped constant receiver, by its text')
+    ok(byname['State#own'], '`self.` is the enclosing owner, as bare')
+    local mixed = {}
+    for name in pairs(byname) do if name:find('mixed', 1, true) then mixed[#mixed + 1] = name end end
+    eq(0, #mixed, 'a value receiver mints nothing, under no owner: ' .. table.concat(mixed, ' '))
+    local c
+    for _, x in ipairs(calls) do if x.callee == 'Settings.test_order' or (x.callee or ''):match('test_order$') then c = x end end
+    ok(c, 'the read `Settings.test_order` is captured')
+    eq(byname['Settings.test_order'].id, c and c.to, 'and resolves to the singleton accessor')
+    vim.fn.delete(root, 'rf')
+end)
