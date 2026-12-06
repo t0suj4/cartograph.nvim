@@ -45,7 +45,8 @@
 -- snippet, and a snippet that parses only through error recovery refuses. `holes` gives domains: a list of kinds
 -- (`{ 'simple_symbol' }`, for a repeated hole each element's); no entry is open. (No least count: an empty argument
 -- list converts to a LEAF, so no site ever offers a repeated hole zero elements — a knob no input could reach.)
--- An OUTPUT is a text template, `'$owner#$assoc='` (a `def` whose name is the parts joined), or
+-- An OUTPUT is a text template, `'$owner#$assoc='` (a `def` whose name is the parts joined; `${assoc}` where a name
+-- character follows), or
 -- `{ kind = 'registration', parts = { '$key', '$mod', '$fn' } }`. Options on either: `each` generates once per
 -- element of a repeated hole (bound as `as`), `only` keeps elements of those kinds (`delegate :a, to: :x` — the pair
 -- is an option, not a method), `ok` filters on the element's projected name, or on hole `check`'s without `each`.
@@ -155,7 +156,10 @@ end
 local function out_kids(A, text)
     local kids, i = {}, 1
     while i <= #text do
+        -- `$name`, or `${name}` where a name character follows (`${assoc}_changed?`, CART-1127)
         local s, e, name = text:find('%$([%a_][%w_]*)', i)
+        local bs, be, bname = text:find('%${([%a_][%w_]*)}', i)
+        if bs and (not s or bs < s) then s, e, name = bs, be, bname end
         if not s then kids[#kids + 1] = A.lit(text:sub(i)); break end
         if s > i then kids[#kids + 1] = A.lit(text:sub(i, s - 1)) end
         kids[#kids + 1] = A.hole(name)

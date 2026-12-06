@@ -218,3 +218,72 @@ test('rails pack: compose_spec unions vocab and chains def-emitters (pure)', fun
     ok(ts.compose_spec('ruby', base, { { lang = 'python' } }) == nil,
         'a non-matching-lang pack yields no composition')
 end)
+
+-- CART-1127: an association defines what ActiveRecord's builders define (activerecord/.../associations/builder/,
+-- rails @ ed0f92c), not only `x` / `x=`: belongs_to and has_one add reload_x / reset_x and, unless POLYMORPHIC, the
+-- constructors build_x / create_x / create_x!; belongs_to adds x_changed? / x_previously_changed?. has_many's
+-- <singular>_ids needs the inflector and is not minted yet.
+test('rails pack: associations define the builders\' whole method set; a call to a ? or ! name resolves (CART-1127)', function ()
+    if not ready() then skip 'no ruby parser' end
+    local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
+    write(root, 'post.rb', {
+        'class Post < ApplicationRecord',
+        '  belongs_to :author, optional: true',
+        '  has_one :cover',
+        '  has_many :comments',
+        '  def build_cover(*args)',            -- an explicit def beats the generated constructor
+        '    super',
+        '  end',
+        '  def touch_all',
+        '    reload_author',
+        '    author_changed?',
+        '    create_author!(name: "x")',
+        '    build_cover',
+        '  end',
+        'end',
+    })
+    local by, data = names(root, { 'rails' })
+    for _, n in ipairs({ 'author', 'author=', 'reload_author', 'reset_author', 'author_changed?',
+            'author_previously_changed?', 'build_author', 'create_author', 'create_author!' }) do
+        ok(by['Post#' .. n] and by['Post#' .. n].synth, 'belongs_to -> Post#' .. n)
+    end
+    for _, n in ipairs({ 'cover', 'cover=', 'reload_cover', 'reset_cover', 'create_cover', 'create_cover!' }) do
+        ok(by['Post#' .. n], 'has_one -> Post#' .. n)
+    end
+    ok(not by['Post#cover_changed?'], 'change tracking is belongs_to only')
+    ok(not by['Post#reload_comments'] and not by['Post#build_comments'], 'has_many: the collection set only')
+    local to = {}
+    for _, c in ipairs(data.calls or {}) do if c.to then to[c.callee] = c.to end end
+    local idof = {}
+    for _, n in ipairs(data.nodes) do idof[n.name .. (n.synth and '' or '!def')] = n.id end
+    eq(idof['Post#reload_author'], to['reload_author'], 'reload_author resolves to the generated method')
+    eq(idof['Post#author_changed?'], to['author_changed?'], 'a ? name resolves')
+    eq(idof['Post#create_author!'], to['create_author!'], 'a ! name resolves')
+    eq(idof['Post#build_cover!def'], to['build_cover'], 'the explicit def wins over the generated constructor')
+    vim.fn.delete(root, 'rf')
+end)
+
+test('rails pack: a POLYMORPHIC belongs_to defines no constructors; only a literal false/nil or no option proves it is not (CART-1127)', function ()
+    if not ready() then skip 'no ruby parser' end
+    local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
+    write(root, 'link.rb', {
+        'class Link < ApplicationRecord',
+        '  belongs_to :target, polymorphic: true',
+        '  belongs_to :owner, :polymorphic => true',
+        '  belongs_to :plain, polymorphic: false',
+        '  belongs_to :nilled, polymorphic: nil',
+        '  belongs_to :maybe, polymorphic: POLY',
+        '  belongs_to :splat, **OPTS',
+        'end',
+    })
+    local by = names(root, { 'rails' })
+    for _, a in ipairs({ 'target', 'owner', 'maybe', 'splat' }) do
+        ok(by['Link#' .. a] and by['Link#reload_' .. a] and by['Link#' .. a .. '_changed?'], a .. ': the rest is defined')
+        ok(not by['Link#build_' .. a] and not by['Link#create_' .. a] and not by['Link#create_' .. a .. '!'],
+            a .. ': no constructor (polymorphic, or may be)')
+    end
+    for _, a in ipairs({ 'plain', 'nilled' }) do
+        ok(by['Link#build_' .. a] and by['Link#create_' .. a .. '!'], a .. ': provably not polymorphic, constructors defined')
+    end
+    vim.fn.delete(root, 'rf')
+end)

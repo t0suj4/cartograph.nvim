@@ -2,6 +2,15 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-06 — a rails association defines what ActiveRecord defines (CART-1127)
+
+- With the rails pack, `belongs_to :x` and `has_one :x` now also define `reload_x`, `reset_x` and — unless the
+  association may be polymorphic (`polymorphic:` with any value but a literal `false`/`nil`, or a `**opts` splat) —
+  `build_x`, `create_x`, `create_x!`; `belongs_to` adds `x_changed?` and `x_previously_changed?`. They were missing, so
+  a call to one stayed unresolved (discourse app/models: 2,503 new methods, 9 calls newly resolved). `has_many`'s
+  `<singular>_ids` accessors are not defined yet. Generator output templates accept `${name}` where a name character
+  follows. Cache VERSION 443.
+
 ## 2026-12-06 — a ruby attr_* belongs to its receiver (CART-1126)
 
 - `singleton_class.attr_accessor :x` now defines the singleton accessors `Owner.x` / `Owner.x=`, no longer the phantom

@@ -97,12 +97,39 @@ test('generators/rails.dsl (the THIRD reader): an association names itself first
     }, '\n') .. '\n'
     local facts, refusals, selected = G.read(gen, tree(src, 'ruby'), src, 'post.rb')
     eq(6, selected)
-    eq({ 'Post#author', 'Post#author=', 'Post#comments', 'Post#comments=', 'Post#email', 'Post#name' }, names(facts))
+    -- (a belongs_to defines what ActiveRecord's builders define, CART-1127: the constructors too, `optional:` is no
+    -- `polymorphic:`)
+    eq({ 'Post#author', 'Post#author=', 'Post#author_changed?', 'Post#author_previously_changed?', 'Post#build_author',
+        'Post#comments', 'Post#comments=', 'Post#create_author', 'Post#create_author!', 'Post#email', 'Post#name',
+        'Post#reload_author', 'Post#reset_author' }, names(facts))
     eq({ 'hole', 'hole' }, reasons(refusals))
     -- `check`: a single-hole output is filtered by name too, and points at that hole's node
     local by = {}
     for _, f in ipairs(facts) do by[f.name] = f end
     eq(1, by['Post#author'].at[1])
+end)
+
+test('generators/rails.dsl: the constructors only where the association is provably not polymorphic (CART-1127)', function ()
+    if not parser_available('ruby') then skip 'no ruby parser' end
+    local gen = require('cartograph.providers.treesitter').packs.rails.generators[1]
+    local src = table.concat({
+        'class L',
+        '  belongs_to :a, polymorphic: true',
+        '  belongs_to :b, :polymorphic => true',
+        '  belongs_to :c, polymorphic: false',
+        '  belongs_to :d, polymorphic: nil',
+        '  belongs_to :e, polymorphic: POLY',
+        '  belongs_to :f, **opts',
+        '  has_one :g',
+        'end',
+    }, '\n') .. '\n'
+    local facts = G.read(gen, tree(src, 'ruby'), src, 'l.rb')
+    local ctor = {}
+    for _, f in ipairs(facts) do
+        local a = f.name:match('^L#build_(%a)$'); if a then ctor[#ctor + 1] = a end
+    end
+    table.sort(ctor)
+    eq({ 'c', 'd', 'g' }, ctor)
 end)
 
 test("generators.snippet: a source snippet is a template in the grammar's own shape, placeholders as holes", function ()

@@ -779,10 +779,49 @@ end
 -- accessors (`Model#posts`, `Model#posts=`); `delegate :name, :email, to: …`
 -- defines a delegating reader per method. These are Rails DSL, not base Ruby —
 -- so they live in the pack, composed on only for a Rails corpus.
-local RB_ASSOC = { belongs_to = true, has_one = true, has_many = true,
-    has_and_belongs_to_many = true }
+--
+-- WHAT AN ASSOCIATION DEFINES is read off ActiveRecord's own builders (rails @ ed0f92c,
+-- activerecord/lib/active_record/associations/builder/), `%s` the association's name (CART-1127):
+--   every association      x, x=                                  association.rb:102-120 (define_readers/_writers)
+--   belongs_to, has_one    reload_x, reset_x                      singular_association.rb:18-30
+--                          build_x, create_x, create_x!           singular_association.rb:34-53, `unless polymorphic?`
+--   belongs_to             x_changed?, x_previously_changed?      belongs_to.rb:165-178
+--   has_many               <singular>_ids, <singular>_ids=        collection_association.rb:58-80 — NOT MINTED: the name
+--                          goes through the inflector (`singularize`), which nothing here has yet
+--   habtm                  `has_many name` (associations.rb:2042): the collection set
+-- `ctor`: the constructors, defined unless the association is polymorphic.
+-- (one module-level local: this chunk is at Lua's 200-local ceiling)
+local RB_ASSOC = (function ()
+    local ctor = { 'build_%s', 'create_%s', 'create_%s!' }
+    return {
+        belongs_to = { '%s', '%s=', 'reload_%s', 'reset_%s', '%s_changed?', '%s_previously_changed?', ctor = ctor },
+        has_one = { '%s', '%s=', 'reload_%s', 'reset_%s', ctor = ctor },
+        has_many = { '%s', '%s=' },
+        has_and_belongs_to_many = { '%s', '%s=' },
+    }
+end)()
 local function ruby_rails_synth(tsroot, src)
     local out = {}
+    -- may the association be POLYMORPHIC? (then ActiveRecord defines no constructors). Only a literal answers no: no
+    -- `polymorphic:` option, or one whose value is `false` / `nil`; `polymorphic: true`, any other value, or a `**opts`
+    -- splat that could carry it answers yes — a constructor that may not exist is not minted.
+    -- @langs-ok ruby `pair` / `hash_splat_argument` / `hash_key_symbol` — the rails pack's own option harvest
+    local function rails_maybe_polymorphic(args, src)
+        for _, c in tsutil.inext, args, -1 do
+            local t = c:type()
+            if t == 'hash_splat_argument' then return true end
+            if t == 'pair' then
+                local k, v = c:field('key')[1], c:field('value')[1]
+                local kt = k and k:type()
+                if (kt == 'hash_key_symbol' or kt == 'simple_symbol') and k:named_child_count() == 0 then
+                    local text = node_text(k, src):gsub('^:', '')
+                    -- @langs-ok ruby `false` / `nil` literals of a ruby option pair (the rails pack is ruby-only)
+                    if text == 'polymorphic' and not (v and (v:type() == 'false' or v:type() == 'nil')) then return true end
+                end
+            end
+        end
+        return false
+    end
     local function owner(callnode)
         local p = callnode:parent()
         while p do
@@ -803,14 +842,19 @@ local function ruby_rails_synth(tsroot, src)
             if args and RB_ASSOC[mn] then
                 local C = owner(n)
                 if C then
-                    -- the FIRST symbol is the association name → reader + writer
+                    -- the FIRST symbol is the association name → every method RB_ASSOC[mn] lists
                     for _, c in tsutil.inext, args, -1 do
                         -- @langs-ok ruby `simple_symbol` (`:sym`) — ruby-only literal, no analogue to mirror
                         if c:type() == 'simple_symbol' then
                             local sym = node_text(c, src):sub(2)
                             if sym:match('^[%a_][%w_]*$') then
-                                out[#out + 1] = { name = C .. '#' .. sym, node = c }
-                                out[#out + 1] = { name = C .. '#' .. sym .. '=', node = c }
+                                local tpls = { unpack(RB_ASSOC[mn]) }
+                                if RB_ASSOC[mn].ctor and not rails_maybe_polymorphic(args, src) then
+                                    vim.list_extend(tpls, RB_ASSOC[mn].ctor)
+                                end
+                                for _, t in ipairs(tpls) do
+                                    out[#out + 1] = { name = C .. '#' .. t:format(sym), node = c }
+                                end
                             end
                             break
                         end
@@ -853,9 +897,32 @@ local rails_generator = {
         local IDENT, fs, verbs = '^[%a_][%w_]*$', {}, {}
         for v in pairs(RB_ASSOC) do verbs[#verbs + 1] = v end
         table.sort(verbs)
+        local function outs(tpls)
+            local o = {}
+            for _, t in ipairs(tpls) do o[#o + 1] = { '$owner#' .. t:gsub('%%s', '${assoc}'), check = 'assoc', ok = IDENT } end
+            return o
+        end
+        -- (read INDEPENDENTLY of rails_maybe_polymorphic, over the site's terms: the join tests it)
+        local G = require 'cartograph.generators'
+        local function monomorphic(V)
+            for _, k in ipairs((V.rest and V.rest.kids) or {}) do
+                if k.k == 'hash_splat_argument' then return 'no', 'a **splat may carry polymorphic:' end
+                if k.k == 'pair' and k.kids and k.kids[1] and k.kids[2]
+                        and G.text(k.kids[1]):gsub('^:', '') == 'polymorphic'
+                        and k.kids[2].k ~= 'false' and k.kids[2].k ~= 'nil' then
+                    return 'no', 'polymorphic: ' .. G.text(k.kids[2])
+                end
+            end
+            return 'yes'
+        end
         for _, v in ipairs(verbs) do
-            fs[#fs + 1] = { name = v, site = v .. ' __assoc, __rest__', holes = { assoc = { 'simple_symbol' } },
-                out = { { '$owner#$assoc', check = 'assoc', ok = IDENT }, { '$owner#$assoc=', check = 'assoc', ok = IDENT } } }
+            local site, holes = v .. ' __assoc, __rest__', { assoc = { 'simple_symbol' } }
+            local base = { unpack(RB_ASSOC[v]) }
+            if RB_ASSOC[v].ctor then -- (the constructors only where the association is provably not polymorphic)
+                fs[#fs + 1] = { name = v .. '+ctor', site = site, holes = holes, guard = monomorphic,
+                    out = outs(vim.list_extend({ unpack(base) }, RB_ASSOC[v].ctor)) }
+            end
+            fs[#fs + 1] = { name = v, site = site, holes = holes, out = outs(base) }
         end
         fs[#fs + 1] = { name = 'delegate', site = 'delegate __args__',
             out = { { '$owner#$s', each = 'args', as = 's', only = { 'simple_symbol' }, ok = IDENT } } }
