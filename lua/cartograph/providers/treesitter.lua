@@ -786,18 +786,20 @@ end
 --   belongs_to, has_one    reload_x, reset_x                      singular_association.rb:18-30
 --                          build_x, create_x, create_x!           singular_association.rb:34-53, `unless polymorphic?`
 --   belongs_to             x_changed?, x_previously_changed?      belongs_to.rb:165-178
---   has_many               <singular>_ids, <singular>_ids=        collection_association.rb:58-80 — NOT MINTED: the name
---                          goes through the inflector (`singularize`), which nothing here has yet
+--   has_many               <singular>_ids, <singular>_ids=        collection_association.rb:58-80 (`sing`: `%s` is the
+--                          name SINGULARIZED, by ActiveSupport's own distilled rules — cartograph.inflect; a name the
+--                          inflector refuses mints neither)
 --   habtm                  `has_many name` (associations.rb:2042): the collection set
--- `ctor`: the constructors, defined unless the association is polymorphic.
+-- `ctor`: the constructors, defined unless the association is polymorphic. (The rails.dsl declaration below reads
+-- `sing` NOT: the generator engine has no output transform, so generatorjoin reports those rows as a known difference.)
 -- (one module-level local: this chunk is at Lua's 200-local ceiling)
 local RB_ASSOC = (function ()
     local ctor = { 'build_%s', 'create_%s', 'create_%s!' }
     return {
         belongs_to = { '%s', '%s=', 'reload_%s', 'reset_%s', '%s_changed?', '%s_previously_changed?', ctor = ctor },
         has_one = { '%s', '%s=', 'reload_%s', 'reset_%s', ctor = ctor },
-        has_many = { '%s', '%s=' },
-        has_and_belongs_to_many = { '%s', '%s=' },
+        has_many = { '%s', '%s=', sing = { '%s_ids', '%s_ids=' } },
+        has_and_belongs_to_many = { '%s', '%s=', sing = { '%s_ids', '%s_ids=' } },
     }
 end)()
 local function ruby_rails_synth(tsroot, src)
@@ -854,6 +856,10 @@ local function ruby_rails_synth(tsroot, src)
                                 end
                                 for _, t in ipairs(tpls) do
                                     out[#out + 1] = { name = C .. '#' .. t:format(sym), node = c }
+                                end
+                                local one = RB_ASSOC[mn].sing and require('cartograph.inflect').singularize(sym)
+                                for _, t in ipairs(one and RB_ASSOC[mn].sing or {}) do
+                                    out[#out + 1] = { name = C .. '#' .. t:format(one), node = c }
                                 end
                             end
                             break

@@ -287,3 +287,35 @@ test('rails pack: a POLYMORPHIC belongs_to defines no constructors; only a liter
     end
     vim.fn.delete(root, 'rf')
 end)
+
+-- CART-1127 part 2: has_many / habtm define `#{name.to_s.singularize}_ids` and `_ids=` (collection_association.rb), the
+-- name singularized by ActiveSupport's own rules (cartograph.inflect, distilled from the running inflector).
+test('rails pack: a collection association defines <singular>_ids / _ids=, singularized as ActiveSupport does (CART-1127)', function ()
+    if not ready() then skip 'no ruby parser' end
+    local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
+    write(root, 'group.rb', {
+        'class Group < ApplicationRecord',
+        '  has_many :categories',
+        '  has_many :statuses',
+        '  has_and_belongs_to_many :people',
+        '  has_many :sheep',
+        '  has_many :Weird',                    -- a name the translated subset refuses (uppercase): no _ids at all
+        '  belongs_to :owner',
+        '  def sync',
+        '    self.category_ids = category_ids',
+        '    person_ids',
+        '  end',
+        'end',
+    })
+    local by, data = names(root, { 'rails' })
+    for _, n in ipairs({ 'category_ids', 'category_ids=', 'status_ids', 'person_ids', 'person_ids=', 'sheep_ids' }) do
+        ok(by['Group#' .. n] and by['Group#' .. n].synth, 'Group#' .. n)
+    end
+    ok(not by['Group#categories_ids'] and not by['Group#people_ids'], 'never the plural name')
+    ok(by['Group#Weird'] and not by['Group#Weird_ids'], 'a refused name still defines its reader, and no _ids')
+    ok(not by['Group#owner_ids'], 'belongs_to defines no _ids')
+    local to = {}
+    for _, c in ipairs(data.calls or {}) do if c.to then to[c.callee] = c.to end end
+    eq(by['Group#person_ids'].id, to['person_ids'], 'a call to person_ids resolves to the generated reader')
+    vim.fn.delete(root, 'rf')
+end)

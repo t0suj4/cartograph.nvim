@@ -3886,6 +3886,15 @@ nvim --headless -u NONE -l tools/erldistill.lua
 #   from 57.8% to 81.6% resolution by minting 560 external nodes — every one of
 #   which was verified to exist by asking the runtime. Re-run after an OTP upgrade.
 
+# DISTIL ACTIVESUPPORT'S INFLECTOR FROM A RUNNING ONE — the rails pack names what
+# `has_many :categories` defines (`category_ids`), and that goes through singularize.
+nvim --headless -u NONE -l tools/inflectdistill.lua ~/git/rails ~/git/discourse/app/models
+#   writes spec/inflect_en.lua (the :en singular rules in application order + the
+#   uncountables, read off the checkout's own ActiveSupport) and the frozen oracle rows
+#   tests/inflect_spec.lua diffs cartograph.inflect against (325 of 325 at rails
+#   ed0f92c5e779). Needs ruby; two gem stubs in tools/inflect/ruby-stub, no
+#   ActiveSupport file replaced. Re-run after a rails upgrade.
+
 # DOES THIS CORPUS PRODUCE THE SAME GRAPH TWICE? LuaJIT randomises its string hash
 # seed PER PROCESS, so any pairs-order dependence reaching an output differs between
 # runs — and an in-process A/B shares one seed and is blind to all of it.

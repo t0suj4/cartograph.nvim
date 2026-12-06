@@ -282,7 +282,21 @@ local function main()
     local D = R.diff
     io.write(('JOIN: %d rows on both sides, %d only in the original, %d only in the generator\n')
         :format(D.both, #D.only_a, #D.only_b))
-    for i = 1, math.min(show, #D.only_a) do io.write('  original only:  ', D.only_a[i], '\n') end
+    local only_a = D.only_a
+    if which == 'rails' then
+        -- KNOWN: has_many's <singular>_ids / _ids= — the hand reader singularizes (cartograph.inflect), the engine has
+        -- no output transform (CART-1127). Counted and shown apart, never folded into the agreement.
+        local known, rest = {}, {}
+        for _, r in ipairs(only_a) do
+            if r:match('#[%w_]+_ids=?$') then known[#known + 1] = r else rest[#rest + 1] = r end
+        end
+        if #known > 0 then
+            io.write(('  of the original-only rows, %d are KNOWN: <singular>_ids / _ids= (no output transform in the engine), e.g. %s\n')
+                :format(#known, table.concat(vim.list_slice(known, 1, 3), ' | ')))
+        end
+        only_a = rest
+    end
+    for i = 1, math.min(show, #only_a) do io.write('  original only:  ', only_a[i], '\n') end
     for i = 1, math.min(show, #D.only_b) do io.write('  generator only: ', D.only_b[i], '\n') end
 end
 
