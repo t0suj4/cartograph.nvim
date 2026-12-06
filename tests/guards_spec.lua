@@ -137,6 +137,26 @@ test('guards: php isset/empty/coalesce forms and the || trap', function ()
     eq(2, gw_of(data, 'ortrap', 'g'), '|| must NOT claim set-once')
 end)
 
+-- CART-2385: the guard climb stops at a FUNCTION boundary (PHP_GUARDS.fn). It named the closure by an old grammar's
+-- `anonymous_function_creation_expression`; the installed grammar says `anonymous_function`, so a write inside a closure
+-- climbed out into its DEFINER's `if (!isset(...))` and read as set-once — but a closure runs whenever it is called.
+test('guards: php — a write inside a closure is not guarded by the if around the closure (CART-2385)', function ()
+    if not ready('php') then skip 'no php parser' end
+    local root = mkroot('m.php', table.concat({
+        '<?php',
+        '$h = array();',
+        '$k = array();',
+        '$m = array();',
+        'function lazy() { if (!isset($h["k"])) { $cb = function() { $h["k"] = 1; }; } }',
+        'function lazyarrow() { if (!isset($k["k"])) { $cb = fn() => $k["k"] = 1; } }',
+        'function inner() { $cb = function() { if (!isset($m["k"])) { $m["k"] = 1; } }; }', -- a guard INSIDE still counts
+    }, '\n'))
+    local data = ts.extract(root)
+    eq(1, gw_of(data, 'lazy', 'h'), 'a closure write: unguarded, not set-once')
+    eq(1, gw_of(data, 'lazyarrow', 'k'), 'an arrow fn write: unguarded (already right)')
+    eq(3, gw_of(data, 'inner', 'm'), 'the closure\'s OWN guard is still set-once')
+end)
+
 test('guards: javascript / typescript — ??= ||= and the coalesce forms, !X / == null / typeof, else arms; || and other-field traps (CART-1573)', function ()
     for _, case in ipairs({ { 'javascript', 'm.js' }, { 'typescript', 'm.ts' } }) do
         if not ready(case[1]) then skip('no ' .. case[1] .. ' parser') end

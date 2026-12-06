@@ -2,6 +2,13 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-06 — a PHP closure's writes are not guarded by the `if` around it (CART-2385)
+
+- PHP's guard analysis stopped at a closure only under an old grammar's node name, so a write inside
+  `function () { … }` was credited with the guards of the `if` around the closure's DEFINITION. That made it read as
+  set-once (`gw` 3), or as guarded by a parameter (`gp`), though a closure runs whenever it is called. It now stops at the
+  closure, as it already did at an arrow function (mantis: one edge loses a `gp`). Cache VERSION 446.
+
 ## 2026-12-06 — a rails scope is a class method (CART-0369)
 
 - With the rails pack, `scope :published, -> { … }` now defines the class method `Post.published`, so

@@ -373,8 +373,10 @@ end
 local PHP_GUARDS = {
     cond = { if_statement = true, else_if_clause = true, while_statement = true },
     else_t = 'else_clause', elseif_t = 'else_if_clause',
+    -- (a closure is `anonymous_function` in the installed grammar, the name the rest of this file uses; the guard climb
+    -- stops here, and under the OLD spelling it climbed out of a closure into its definer's guards, CART-2385)
     fn = { function_definition = true, method_declaration = true,
-        anonymous_function_creation_expression = true, arrow_function = true },
+        anonymous_function = true, arrow_function = true },
     binop = 'binary_expression', andops = { ['&&'] = true, ['and'] = true },
     negop = 'unary_op_expression', negtok = '!', pfield = 'parameters',
     -- `!isset(X)` / `empty(X)` / `!X` / `X === null` / `null === X`
