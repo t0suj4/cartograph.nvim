@@ -183,6 +183,7 @@ M.EDGE_FIELDS = {
     -- made it for the pin and nothing else joined it), what a finding's supplied premise is judged by
     decl = true, declonly = true,
     encl = true, -- (CART-2319) a ref from an enclosing function / region to an anonymous callable it lexically holds
+    cond = true, -- (CART-2383) a `reg` edge via = 'callback' whose every site is an if: / unless: CONDITION symbol
     xdisc = true, -- (CART-0725) minted by a DISCOVERED registry binding: a key match that is itself a hypothesis,
                   -- so the edge stays `inferred` and never claims `xlang`
     stdlib = true, -- stdlib tier: resolved to a minted external std node via an

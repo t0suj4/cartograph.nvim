@@ -10701,6 +10701,7 @@ function M.extract(root, opts)
     local mentions = {}        -- file -> packed mention buffer (Stage B)
     local pending = {}         -- unresolved references, matched after all files
     local funrefs = {}         -- `fun f/N` values (spec.fun_refs, CART-1132), minted after resolution
+    local cbrefs = {}          -- callback symbols (spec.callback_refs, CART-2383), minted after resolution
 
     -- ids are file::name@line — two same-name defs on ONE line (minified
     -- bundles, same-line C++ prototypes) must not silently ALIAS in every
@@ -12642,6 +12643,11 @@ local MATCH_OPTS = { match_limit = 65536 }
                 funrefs[#funrefs + 1] = { file = file, key = r.key, at = pos_of(r.node) }
             end
         end
+        if spec.callback_refs then
+            for _, r in ipairs(spec.callback_refs(tsroot, src)) do
+                cbrefs[#cbrefs + 1] = { file = file, name = r.name, at = pos_of(r.node), cond = r.cond }
+            end
+        end
         -- R4 `super` keyword: emit a call resolved by resolve_ruby_ancestors
         -- (superx path) to the ANCESTOR's same-named method. full=nil so the
         -- main loop leaves it unresolved (and sets c.fn); it never self-matches
@@ -13826,6 +13832,39 @@ local MATCH_OPTS = { match_limit = 65536 }
                 local from = fn_at(r.file, r.at.start.line, r.at.start.char)
                 if from and from ~= t.id then addref(from, t.id, r.at, true)
                 elseif not from then addreg(r.file, t.id, r.at) end
+            end
+        end
+    end
+
+    -- ★ CALLBACK SYMBOLS (CART-2383, the user's decision): `before_save :normalize_title` registers the method with a
+    -- framework's callback chain. The target is the SAME FILE's def of `Owner#sym` (the class the declaration sits in —
+    -- same-file, so a worker's slice mints it exactly as the whole-tree extract does); a symbol naming no def there
+    -- (an inherited or a generated method) mints nothing. The edge is a REGISTRATION, not a call: `reg`, from the
+    -- declaration's owner (the enclosing fn, else the module, as every load-time registration here) to the method,
+    -- `via = 'callback'`, the symbol's site in `at`. `cond`: an `if:` / `unless:` symbol — the framework evaluates it
+    -- as the callback's condition; one pair reached both ways keeps cond only when EVERY site is a condition.
+    if #cbrefs > 0 then
+        local byn = {}
+        for _, n in ipairs(nodes) do
+            if (n.kind == 'function' or n.kind == 'method') and n.file and n.name then byn[n.file .. '\0' .. n.name] = n end
+        end
+        local mine = {} -- (pair -> { e, plain }): the edges this pass minted
+        for _, r in ipairs(cbrefs) do
+            local t = byn[r.file .. '\0' .. r.name]
+            if t then
+                local from = fn_at(r.file, r.at.start.line, r.at.start.char) or r.file
+                if from ~= t.id then
+                    local k = from .. '\31' .. t.id
+                    local fresh = not regEdge[k]
+                    addreg(from, t.id, r.at)
+                    local e = regEdge[k]
+                    if fresh then mine[k] = { e = e }; e.via = 'callback' end
+                    local m = mine[k]
+                    if m then
+                        if not r.cond then m.plain = true end
+                        e.cond = (not m.plain) or nil
+                    end
+                end
             end
         end
     end

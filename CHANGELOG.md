@@ -2,6 +2,15 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-06 — a Ruby callback symbol registers its method (CART-2383)
+
+- `before_save :normalize_title`, `validate :sane` and the other declared callback verbs (ActiveRecord's model and
+  commit callbacks, `before_`/`after_`/`around_action`, ActiveJob's perform/enqueue callbacks, `validate`) now link the
+  declaration to the same file's `Owner#normalize_title`: a `reg` edge with `via = 'callback'`. An `if:` / `unless:`
+  symbol gets the same edge with `cond = true`. Those methods no longer read as unreferenced (discourse app/models:
+  235 registrations). `validates` (attributes), `prepend_`/`skip_*_action`, `on:` and callbacks given as a string, lambda
+  or object are not read. Cache VERSION 447.
+
 ## 2026-12-06 — while the index streams, references and call hierarchy say the answer is partial (CART-0564)
 
 - During a streaming open (a parallel extraction's chunks, a warm open's shards, the module stubs before them),

@@ -212,6 +212,87 @@ end
 -- form per verb: (call (identifier "attr_accessor") (argument_list <symbols…>)); what it generates is a reader
 -- `Owner#sym` and/or a writer `Owner#sym=`. ⚠ The owner walk below is written INDEPENDENTLY of owner_kind on
 -- purpose, so the join tests it rather than reading the same helper twice.
+-- ★ A CALLBACK SYMBOL NAMES A METHOD THE FRAMEWORK WILL CALL (CART-2383, the user's decision 2026-12-06: "a
+-- framework-invoked edge from the declaration to the method resolved in its class; verbs as a declared list in the Ruby
+-- spec (before_/after_/around_ callbacks and validate); if:/unless: symbols get the same edge tagged as a condition").
+-- `before_save :normalize_title` DEFINES nothing (that is the def-emitters' job) and CALLS nothing at its site: it
+-- registers Owner#normalize_title with a callback chain the framework runs. So the method has a caller the graph never
+-- saw, and read as dead. THE VERBS, declared (rails checkout @ ed0f92c, cited per line):
+--   activerecord callbacks.rb:280      CALLBACKS (the 19 model callbacks)
+--   activerecord transactions.rb:290-308   after_save_commit, after_create_commit, after_update_commit, after_destroy_commit
+--   actionpack abstract_controller/callbacks.rb:232   before_action, after_action, around_action
+--   activejob callbacks.rb:50-162      before/after/around_perform, before/after/around_enqueue
+--   activemodel validations            validate (singular: a METHOD; `validates` names attributes and is not here)
+-- NOT here, on purpose: prepend_/append_/skip_*_action (not the decision's before_/after_/around_ verbs; skip_ REMOVES a
+-- callback), before_commit (:nodoc:, internal). The emitter: (tsroot, src) -> { { name = 'Owner#sym', node, cond } }
+-- where cond = the symbol came from an `if:` / `unless:` option (a condition the framework evaluates). The owner is
+-- the nearest class or module; a call with a receiver other than `self`, or inside `class << self`, emits nothing.
+local RB_CALLBACKS = {}
+for _, v in ipairs({ 'after_initialize', 'after_find', 'after_touch', 'before_validation', 'after_validation',
+        'before_save', 'around_save', 'after_save', 'before_create', 'around_create', 'after_create',
+        'before_update', 'around_update', 'after_update', 'before_destroy', 'around_destroy', 'after_destroy',
+        'after_commit', 'after_rollback',
+        'after_save_commit', 'after_create_commit', 'after_update_commit', 'after_destroy_commit',
+        'before_action', 'after_action', 'around_action',
+        'before_perform', 'after_perform', 'around_perform', 'before_enqueue', 'after_enqueue', 'around_enqueue',
+        'validate' }) do
+    RB_CALLBACKS[v] = true
+end
+local RB_CB_COND = { ['if'] = true, unless = true }
+-- @langs-ok ruby `call` / `simple_symbol` / `pair` / `array` / `singleton_class` — the ruby spec's own harvest
+local function ruby_callback_refs(tsroot, src)
+    local out = {}
+    local function owner(n)
+        local p = n:parent()
+        while p do
+            local t = p:type()
+            if t == 'singleton_class' then return nil end
+            if t == 'class' or t == 'module' then
+                local nn = p:field('name')[1]
+                return nn and node_text(nn, src)
+            end
+            p = p:parent()
+        end
+    end
+    local function sym(c) -- a `:name` symbol's method name, or nil
+        if c:type() ~= 'simple_symbol' then return nil end
+        local s = node_text(c, src):sub(2)
+        return s:match('^[%a_][%w_]*[?!]?$') and s or nil
+    end
+    local function walk(n)
+        if n:type() == 'call' then
+            local m, recv = n:field('method')[1], n:field('receiver')[1]
+            local args = m and RB_CALLBACKS[node_text(m, src)] and n:field('arguments')[1]
+            local C = args and (not recv or recv:type() == 'self') and owner(n)
+            if C then
+                for _, c in tsutil.inamed, args, -1 do
+                    local s = sym(c)
+                    if s then
+                        out[#out + 1] = { name = C .. '#' .. s, node = c }
+                    elseif c:type() == 'pair' then
+                        local k, v = c:field('key')[1], c:field('value')[1]
+                        local kt = k and node_text(k, src):gsub('^:', ''):gsub(':$', '')
+                        if kt and RB_CB_COND[kt] and v then
+                            local vs = { v }
+                            if v:type() == 'array' then
+                                vs = {}
+                                for _, e in tsutil.inamed, v, -1 do vs[#vs + 1] = e end
+                            end
+                            for _, e in ipairs(vs) do
+                                local es = sym(e)
+                                if es then out[#out + 1] = { name = C .. '#' .. es, node = e, cond = true } end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        for _, ch in tsutil.inamed, n, -1 do walk(ch) end
+    end
+    walk(tsroot)
+    return out
+end
+
 local ruby_attr_generator = {
     name = 'ruby.attr', source = 'spec', why = 'Module#attr_* defines accessor methods (RB_ATTR)',
     context = function (node, src)
@@ -748,6 +829,7 @@ return {
         -- `attr_accessor :foo` creates (`Owner#foo` / `Owner#foo=`) so calls
         -- (esp. bare attribute reads) resolve. See ruby_synth_defs.
         synth_defs = ruby_synth_defs,
+        callback_refs = ruby_callback_refs, -- framework-invoked callback symbols (CART-2383)
         generators = { ruby_attr_generator }, -- CART-1125: the same DSL, declared for the shared engine
         -- R4 inheritance + mixins: ancestor edges (superclass / include / prepend
         -- / extend) so a keyed `C#m`/`C.m` that misses walks the chain. See

@@ -291,6 +291,10 @@ M.SLOTS = {
     -- A FUNCTION NAMED AS A VALUE, not called (erlang `fun f/N`): (tsroot, src) -> { {key = 'f/N', node} }; the target
     -- is the same file's function with that alt key, minted as the callback convention's hedged ref (CART-1132)
     fun_refs = 'EMITTERS',
+    -- A METHOD REGISTERED BY NAME WITH A FRAMEWORK'S CALLBACK CHAIN (ruby `before_save :m`): (tsroot, src) ->
+    -- { {name = 'Owner#m', node, cond} }; the target is the same file's def of that name, minted as a `reg` edge
+    -- via = 'callback' (cond: an if:/unless: condition) from the enclosing fn or the module (CART-2383)
+    callback_refs = 'EMITTERS',
     -- the KEY child that takes a dynamic callee BACK to static: `t['name']()`
     -- names its member in the source. Cross-language by construction — every
     -- bracket/subscript grammar has literal keys (CART-0345)
