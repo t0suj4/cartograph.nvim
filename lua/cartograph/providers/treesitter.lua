@@ -866,6 +866,22 @@ local function ruby_rails_synth(tsroot, src)
                         end
                     end
                 end
+            elseif args and mn == 'scope' then
+                -- `scope :name, body` defines the CLASS method Owner.name (activerecord scoping/named.rb:190,
+                -- `singleton_class.define_method(name, …)`, rails @ ed0f92c); the body must be callable or rails
+                -- raises, so a second positional argument of a callable SHAPE is required (a lambda, a `lambda {…}` /
+                -- `proc {…}` call, a name holding one) — a routes.rb `scope "/admin" do` has no owner anyway (CART-0369)
+                local C = owner(n)
+                local kids = {}
+                for _, c in tsutil.inamed, args, -1 do -- (NAMED kids: the commas are children too)
+                    if not tsutil.is_comment(c) then kids[#kids + 1] = c end
+                end
+                -- @langs-ok ruby `simple_symbol` / callable shapes — the rails pack's own harvest
+                local SCOPE_BODY = { lambda = true, call = true, identifier = true, constant = true, scope_resolution = true }
+                if C and kids[1] and kids[1]:type() == 'simple_symbol' and kids[2] and SCOPE_BODY[kids[2]:type()] then
+                    local sym = node_text(kids[1], src):sub(2)
+                    if sym:match('^[%a_][%w_]*$') then out[#out + 1] = { name = C .. '.' .. sym, node = kids[1] } end
+                end
             elseif args and mn == 'delegate' then
                 local C = owner(n)
                 if C then
@@ -930,6 +946,10 @@ local rails_generator = {
             end
             fs[#fs + 1] = { name = v, site = site, holes = holes, out = outs(base) }
         end
+        -- `scope :name, body` -> the class method Owner.name; the body's domain is the callable shapes (CART-0369)
+        fs[#fs + 1] = { name = 'scope', site = 'scope __name, __body, __rest__',
+            holes = { name = { 'simple_symbol' }, body = { 'lambda', 'call', 'identifier', 'constant', 'scope_resolution' } },
+            out = { { '$owner.$name', check = 'name', ok = IDENT } } }
         fs[#fs + 1] = { name = 'delegate', site = 'delegate __args__',
             out = { { '$owner#$s', each = 'args', as = 's', only = { 'simple_symbol' }, ok = IDENT } } }
         return fs

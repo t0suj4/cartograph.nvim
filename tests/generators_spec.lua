@@ -132,6 +132,17 @@ test('generators/rails.dsl: the constructors only where the association is prova
     eq({ 'c', 'd', 'g' }, ctor)
 end)
 
+test('generators/rails.dsl: scope defines the class method, only with a callable-shaped body (CART-0369)', function ()
+    if not parser_available('ruby') then skip 'no ruby parser' end
+    local gen = require('cartograph.providers.treesitter').packs.rails.generators[1]
+    local src = 'class P\n  scope :a, -> { all }\n  scope :b, lambda { all }\n  scope :c, X\n  scope :d, k: 1\n  scope :e\nend\n'
+    local facts = G.read(gen, tree(src, 'ruby'), src, 'p.rb')
+    local got = {}
+    for _, f in ipairs(facts) do got[#got + 1] = f.name end
+    table.sort(got)
+    eq({ 'P.a', 'P.b', 'P.c' }, got)
+end)
+
 test("generators.snippet: a source snippet is a template in the grammar's own shape, placeholders as holes", function ()
     if not parser_available('erlang') then skip 'no erlang parser' end
     local A = require('cartograph.algebra').load()

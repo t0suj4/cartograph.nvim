@@ -319,3 +319,39 @@ test('rails pack: a collection association defines <singular>_ids / _ids=, singu
     eq(by['Group#person_ids'].id, to['person_ids'], 'a call to person_ids resolves to the generated reader')
     vim.fn.delete(root, 'rf')
 end)
+
+-- CART-0369: `scope :name, body` defines the CLASS method Owner.name (activerecord scoping/named.rb:190), not an
+-- instance method; rails raises unless the body is callable, so a scope with no callable second argument defines nothing.
+test('rails pack: scope defines a class method; Post.published resolves to it (CART-0369)', function ()
+    if not ready() then skip 'no ruby parser' end
+    local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
+    write(root, 'post.rb', {
+        'class Post < ApplicationRecord',
+        '  scope :published, -> { where(published: true) }',
+        '  scope :recent, lambda { order(:created_at) }',
+        '  scope :by_kind, RECENT_SCOPE',
+        '  scope :bodyless',                          -- rails raises: no body, no method
+        '  scope :hashed, kind: 1',                   -- a pair is no callable
+        '  scope "stringy", -> { all }',              -- not a symbol name
+        '  scope kind_name, -> { all }',              -- a computed name: not read
+        'end',
+        'class Feed',
+        '  def run',
+        '    Post.published',
+        '  end',
+        'end',
+    })
+    local by, data = names(root, { 'rails' })
+    for _, n in ipairs({ 'published', 'recent', 'by_kind' }) do
+        ok(by['Post.' .. n] and by['Post.' .. n].synth, 'Post.' .. n)
+        ok(not by['Post#' .. n], 'not an instance method: Post#' .. n)
+    end
+    local cls = {}
+    for name, n in pairs(by) do if n.synth and name:match('^Post%.') then cls[#cls + 1] = name end end
+    table.sort(cls)
+    eq({ 'Post.by_kind', 'Post.published', 'Post.recent' }, cls, 'and no other class method (bodyless, a pair, a string, a computed name)')
+    local to
+    for _, c in ipairs(data.calls or {}) do if c.callee == 'published' or c.callee == 'Post.published' then to = c.to end end
+    eq(by['Post.published'].id, to, 'Post.published resolves to the scope')
+    vim.fn.delete(root, 'rf')
+end)

@@ -2,6 +2,14 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-06 — a rails scope is a class method (CART-0369)
+
+- With the rails pack, `scope :published, -> { … }` now defines the class method `Post.published`, so
+  `Post.published` and a chained `….published` resolve to it (discourse app/models: 162 scopes, 133 calls newly
+  resolved). The body must look callable (a lambda, a `lambda {…}` / `proc {…}` call, or a name); `scope :x` alone
+  defines nothing, as in Rails. A call on an untyped receiver whose name several models' scopes share is now refused
+  as ambiguous, naming them, where it was unresolved. Cache VERSION 445.
+
 ## 2026-12-06 — a rails association defines what ActiveRecord defines (CART-1127)
 
 - With the rails pack, `belongs_to :x` and `has_one :x` now also define `reload_x`, `reset_x` and — unless the
