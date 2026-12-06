@@ -2,6 +2,15 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-06 — while the index streams, references and call hierarchy say the answer is partial (CART-0564)
+
+- During a streaming open (a parallel extraction's chunks, a warm open's shards, the module stubs before them),
+  `textDocument/references`, `callHierarchy/incomingCalls` and `callHierarchy/outgoingCalls` answered from an incomplete
+  call graph, and an empty list read as "no references / no callers". They now fail with LSP `RequestFailed` (-32803),
+  with a message naming the progress (`the index is still building (3/10)`) and `data.partial = true`; asked again once
+  the stream settles, they answer. Preparing the call-hierarchy item still serves. A handler's refusal keeps its error
+  code through both the in-process server and `tools/lspserve.lua`.
+
 ## 2026-12-06 — a PHP closure's writes are not guarded by the `if` around it (CART-2385)
 
 - PHP's guard analysis stopped at a closure only under an old grammar's node name, so a write inside

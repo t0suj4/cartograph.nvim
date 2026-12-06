@@ -127,7 +127,7 @@ local function write_message(obj)
 end
 
 local function reply(id, result) write_message { jsonrpc = '2.0', id = id, result = result } end
-local function fail(id, code, message) write_message { jsonrpc = '2.0', id = id, error = { code = code, message = message } } end
+local function fail(id, code, message, data) write_message { jsonrpc = '2.0', id = id, error = { code = code, message = message, data = data } } end
 
 -- ── serve loop ──────────────────────────────────────────────────────────
 local shutting_down = false
@@ -162,7 +162,7 @@ while true do
             route(msg.params)
             local hok, res = pcall(h, store, msg.params or {})
             if hok then reply(id, res == nil and vim.NIL or res)
-            else fail(id, -32603, tostring(res)) end
+            else fail(id, lsp.error_of(res)) end -- (a handler's refusal keeps its code and data, CART-0564)
             if method == 'shutdown' then shutting_down = true end
         end
     end

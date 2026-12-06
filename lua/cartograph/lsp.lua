@@ -185,6 +185,39 @@ local function node_at(store, file, line, char)
     return best
 end
 
+-- ── a handler may REFUSE with an LSP ResponseError ──────────────────────
+-- A refusal is raised as a table carrying the LSP error code, and every transport passes it through as that error
+-- (`M.error_of`); anything else a handler raises stays an internal error (-32603).
+local RESPONSE_ERROR = {}
+M.REQUEST_FAILED = -32803 -- LSP: "a request failed, the message says why" — shown, unlike ContentModified, which clients drop
+local function refuse(code, message, data)
+    error(setmetatable({ code = code, message = message, data = data }, RESPONSE_ERROR), 0)
+end
+--- what a transport replies for a raised handler error -> code, message, data
+function M.error_of(err)
+    if getmetatable(err) == RESPONSE_ERROR then return err.code, err.message, err.data end
+    return -32603, tostring(err), nil
+end
+
+-- ★ WHILE THE INDEX STREAMS, A CALL-GRAPH ANSWER IS PARTIAL, AND SAYS SO (CART-0564, the user's decision 2026-12-06:
+-- "mark in-window answers as partial now"). Between a stream's start and its authoritative full ingest the graph is
+-- missing whatever has not landed (store.data.partial = { done, total }: a parallel extraction's chunks, a warm open's
+-- shards, or the module stubs before either), and the Band's topology is folded from whatever had landed when it was
+-- first asked (store.topo's pinned fold). A references / callers / callees list from it is incomplete, and an EMPTY one
+-- is the fabricated negative the index-only rule above refuses to serve. Location[] and CallHierarchyCall[] have no
+-- channel for "partial", so the request FAILS with the reason, naming the progress, and the client says it; asked again
+-- after the stream settles, it answers. Checked BEFORE the topology is touched — before even the cursor is resolved,
+-- which reads the Band too: asking topo() mid-stream is what pins the fold, and a count read off a pinned fold would
+-- mislead as well. (Position answers — definition, hover, prepareCallHierarchy — still resolve through the Band and so
+-- can still pin it: that pin is CART-0564's own subject, measured separately.)
+local function refuse_partial(store, what)
+    local p = store.data and store.data.partial
+    if not p then return end
+    refuse(M.REQUEST_FAILED, ('cartograph: %s would be PARTIAL — the index is still building (%s/%s), so the call graph'
+        .. ' is incomplete; ask again when it settles'):format(what, tostring(p.done or '?'), tostring(p.total or '?')),
+        { partial = true, done = p.done, total = p.total })
+end
+
 -- ── handlers ──────────────────────────────────────────────────────────────
 M.handlers = {}
 
@@ -260,6 +293,7 @@ M.handlers['textDocument/definition'] = function (store, params)
 end
 
 M.handlers['textDocument/references'] = function (store, params)
+    refuse_partial(store, 'references') -- (before the cursor is resolved: call_at reads the Band too)
     local file = file_key(store, params.textDocument.uri)
     local p = in_pos(store, file, params.position)
     if not p then return vim.NIL end
@@ -445,6 +479,7 @@ local function item_id(params) return params.item and params.item.data and param
 
 M.handlers['callHierarchy/incomingCalls'] = function (store, params)
     local id = item_id(params); if not id then return {} end
+    refuse_partial(store, 'incoming calls')
     local out = {}
     for _, caller in ipairs(store.topo():callers(id)) do
         local from = item_of(store, caller)
@@ -460,6 +495,7 @@ end
 
 M.handlers['callHierarchy/outgoingCalls'] = function (store, params)
     local id = item_id(params); if not id then return {} end
+    refuse_partial(store, 'outgoing calls')
     local out = {}
     for _, callee in ipairs(store.topo():callees(id)) do
         local to = item_of(store, callee)
@@ -729,7 +765,10 @@ local function make_server(store)
                 end
                 local ok, res = pcall(h, store, params)
                 if ok then callback(nil, res)
-                else callback({ code = -32603, message = tostring(res) }, nil) end
+                else
+                    local code, message, data = M.error_of(res) -- (a handler's refusal keeps its code, CART-0564)
+                    callback({ code = code, message = message, data = data }, nil)
+                end
                 return true
             end,
             notify = function (method) if method == 'exit' then closing = true end return true end,

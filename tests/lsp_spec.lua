@@ -241,6 +241,41 @@ test('lsp: callHierarchy incoming/outgoing walk the call graph', function ()
     eq(1, #out); eq('bar', out[1].to.name) -- foo -> bar (the use edge foo->v is not a call)
 end)
 
+-- CART-0564 (the user's decision): while the index STREAMS (store.data.partial = { done, total }) a references or
+-- call-hierarchy list is incomplete, and an empty one would read as "no callers". The request FAILS with LSP
+-- RequestFailed naming the progress, through every transport; preparing the item (an identity answer) still serves.
+test('lsp: while the index streams, references and call hierarchy FAIL as partial, never an empty fact (CART-0564)', function ()
+    store.ingest(vim.deepcopy(DATA))
+    store.data.partial = { done = 3, total = 10 }
+    local function refusal(method, params)
+        local okc, err = pcall(H, method, params)
+        ok(not okc, method .. ' answered mid-stream: ' .. vim.inspect(err))
+        local code, msg, data = lsp.error_of(err)
+        eq(lsp.REQUEST_FAILED, code, method)
+        ok(msg:find('PARTIAL', 1, true) and msg:find('3/10', 1, true), msg)
+        eq(true, data and data.partial)
+        return msg
+    end
+    local base = at('a.lua', 1, 5); base.context = { includeDeclaration = false }
+    refusal('textDocument/references', base)
+    refusal('callHierarchy/incomingCalls', { item = { data = { id = 'a.lua::bar' } } })
+    refusal('callHierarchy/outgoingCalls', { item = { data = { id = 'a.lua::foo' } } })
+    ok(store._topo_gen ~= store.generation, 'refusing never built the topology (asking topo() mid-stream is what pins it)')
+    eq('bar', H('textDocument/prepareCallHierarchy', at('a.lua', 1, 5))[1].name, 'prepare still serves')
+    -- the in-process transport replies with the refusal's code, not an internal error
+    local srv = lsp.make_server(store)(nil)
+    local got
+    srv.request('callHierarchy/incomingCalls', { item = { data = { id = 'a.lua::bar' } } }, function (err) got = err end)
+    eq(lsp.REQUEST_FAILED, got and got.code)
+    eq(true, got and got.data and got.data.partial)
+    -- settled: the same requests answer
+    store.data.partial = nil
+    eq(1, #H('textDocument/references', base))
+    eq(1, #H('callHierarchy/incomingCalls', { item = { data = { id = 'a.lua::bar' } } }))
+    -- and a handler's ordinary error is still an internal error
+    eq(-32603, (lsp.error_of('boom')))
+end)
+
 test('lsp: cartograph/why is the honesty record, programmatic', function ()
     store.ingest(DATA)
     local resolved = H('cartograph/why', at('a.lua', 1, 5))
