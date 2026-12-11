@@ -1265,7 +1265,7 @@ function M.build(fnnode, src, cfg)
         arith = cfg.arith_reads, -- CART-0668
         patf = cfg.pattern and cfg.pattern.fields, patr = cfg.pattern and cfg.pattern.reads } -- CART-0957
     local stmts = {}
-    local emit, region, clause -- fwd
+    local emit, region, clause, bare -- fwd
 
     -- ★ ONE LINE PER du CALLER, AND THAT IS THE POINT (CART-0363 part B). du hands back the
     -- attached blocks it declined to walk (its fifth return), so every row that owns a
@@ -1357,7 +1357,23 @@ function M.build(fnnode, src, cfg)
         -- `resources` acquisition — same shape, same treatment (CART-0363)
         local finit = (CTRL_[t] and PRELOOP_[t]) and for_init(node) or nil
         if not finit and PREFIELD[t] then finit = node:field(PREFIELD[t])[1] end
+        local finit_from = #stmts
         if finit then emit(finit, parent, pol) end
+        -- ★ A LOOP-HEADER BINDING IS THE LOOP'S (CART-0362, the user's decision 2026-12-06). `for (let i = 0; …)` /
+        -- `for (int i = 0; …)` declares i for the LOOP: the init row stays an ordinary sibling BEFORE the head (CART-0359:
+        -- it runs once, and LICM must not read it as an iteration member), but its block-regime binding is scoped to
+        -- the head that follows it — regime 'loop', which reaching_cfg resolves to that head (a regime VALUE, so it rides
+        -- the row fold, the cache and worker chunks as every regime does). A `var` / plain-assignment init keeps its
+        -- regime: it outlives the loop, and `return i` after it reads the loop's i, correctly.
+        -- ONLY where the init really declares a block-scoped binding: a language with no block scoping (bash, php)
+        -- or a `var` / assignment init gains nothing from the narrower head, and its head keeps exactly the walk it
+        -- had (measured: re-walking bash's `for ((…))` head at its condition alone moved blesh's IR gate by 8)
+        local loophead = false
+        if finit and CTRL_[t] and PRELOOP_[t] then
+            for k = finit_from + 1, #stmts do
+                if stmts[k].parent == parent and stmts[k].regime == 'block' then stmts[k].regime = 'loop'; loophead = true end
+            end
+        end
         local idx = #stmts + 1
         local sb = CTRL_[t] and true or false
         -- ★ A HEAD-ONLY FORM IS WALKED AT ITS HEAD FIELD, NOT AT ITSELF (CART-0380).
@@ -1373,6 +1389,10 @@ function M.build(fnnode, src, cfg)
         -- as one: erlang's `case (case T of [C] -> C; _ -> T end) of` has a whole case in its SUBJECT, and the
         -- type-based stop dropped that inner case's arms from the head row while the IR kept them (45 of the
         -- 138 ejabberd/src self-gate rows, every one this shape).
+        -- (and a three-part loop's head is its CONDITION alone: the init and the increment are rows of their own, so a
+        -- head walked whole defined the loop variable a second time, at function scope — the `return i` that read the
+        -- loop's i after the loop, CART-0362)
+        if loophead then dunode = node:field('condition')[1] end
         if dunode ~= node then sb = false end
         local d, u, sus, rmw, blks
         if dunode then
@@ -1427,7 +1447,9 @@ function M.build(fnnode, src, cfg)
             -- du's stop_body); POST loops strip their cond onto a trailing 'cond' row
             -- (below), so their head carries no expr.
             if cfg.expr then
+                -- (a three-part loop's head expr is its condition's, as its du is: CART-0362)
                 stmts[idx].expr = POST[t] and { lhs = {}, rhs = {} }
+                    or (loophead and (cond and cfg.expr(cond, src, 'cond') or { lhs = {}, rhs = {} }))
                     or cfg.expr(node, src, 'ctrlhead')
             end
             -- POST-condition loops (do-while, lua repeat-until): the condition
@@ -1530,9 +1552,29 @@ function M.build(fnnode, src, cfg)
             local ct = c:type()
             if not COMMENT[ct] then
                 if STMT_LIST[ct] then region(c, parent, pol) -- go's wrapper: its children ARE this region's
-                elseif CLAUSE_[ct] then clause(c, parent) else emit(c, parent, pol) end
+                elseif CLAUSE_[ct] then clause(c, parent)
+                elseif BODY_[ct] then bare(c, parent, pol)
+                else emit(c, parent, pol) end
             end
         end
+    end
+    -- ★ A BARE BLOCK AT STATEMENT POSITION IS A REGION (CART-0401 / CART-0362, the user's decision 2026-12-06).
+    -- `{ int x = 2; g(x); }` in C, `{ let x = …; }` in js, a java/go `{ … }`: flow opened a body only as a CTRL node's,
+    -- so a block standing alone fell to emit() and folded into ONE row (regime 'function', def={x}) — a region with no
+    -- rows, and its inner declaration leaked: `return x` after it reached the inner x. Now the block is a head row of
+    -- kind 'block' that evaluates nothing (def = use = {}), its statements regioned under it as pol 'body', so a
+    -- block-regime declaration inside is scoped to it and dies at its exit (reaching_cfg's block-death), exactly as
+    -- lua's `do … end` (do_statement, already CTRL) always was. The successors wire it the same way (straight
+    -- through: head -> body -> what follows; break / continue / labels pass through). Only a block reached HERE, as a
+    -- region's statement: an attached ruby block arrives through emit_blocks, a control body (java's switch_block
+    -- included) through its head, and go's statement_list is flattened one branch above.
+    function bare(node, parent, pol)
+        local idx = #stmts + 1
+        stmts[idx] = { l = line(node), c = startcol(node), kind = 'block', parent = parent, pol = pol,
+            def = {}, use = {}, at = cfg.spans and rowspan(node) or nil, regime = 'function', t = node:type(),
+            expr = cfg.expr and { lhs = {}, rhs = {} } or nil }
+        region(node, idx, 'body')
+        return idx
     end
 
     -- a clause (else/elseif/case/catch): elseif is its own guard (control row);
@@ -2186,8 +2228,8 @@ function M.successors(flow)
                     end
                 end
                 if not hasfalse then add(r, nxt) end -- no else → condition may fall through
-            elseif kids and t == 'do_statement' then
-                add(r, wire(kids['body'], nxt, brk, cont, lbls)) -- lua `do...end`: plain block
+            elseif kids and (t == 'do_statement' or s.kind == 'block') then
+                add(r, wire(kids['body'], nxt, brk, cont, lbls)) -- lua `do...end` / a bare block (CART-0401): plain block
             elseif kids and SWITCH_OF(flow)[t] then
                 -- switch: cases fall through in order; break exits the switch, so
                 -- the case bodies are wired with brk = nxt (the switch join).
@@ -2344,11 +2386,21 @@ function M.reaching_cfg(flow)
     end
     -- block-declared vars per region (a BLOCK-regime def, keyed by its enclosing
     -- region S[d].parent) — the binding table an assignment resolves against.
+    -- the REGION a block-scoped binding lives in: a 'block' declaration's enclosing region; a 'loop' one (a three-part
+    -- loop's header declaration, CART-0362) the loop head emitted right after it — the next row at its own parent
+    local function bregion(d)
+        if S[d].regime == 'loop' then
+            -- (the head is the init's next SIBLING; the init emits one row in every grammar measured, so "the next row"
+            -- would agree today — the sibling test is what stays right if an init ever carries rows of its own)
+            for j = d + 1, #S do if S[j].parent == S[d].parent then return j end end
+        end
+        return S[d].parent
+    end
     local blockdecl = {}
     for d = 1, #S do
-        if S[d].regime == 'block' then
-            local set = blockdecl[S[d].parent]
-            if not set then set = {}; blockdecl[S[d].parent] = set end
+        if S[d].regime == 'block' or S[d].regime == 'loop' then
+            local set = blockdecl[bregion(d)]
+            if not set then set = {}; blockdecl[bregion(d)] = set end
             for _, v in ipairs(S[d].def) do set[v] = true end
         end
     end
@@ -2362,7 +2414,7 @@ function M.reaching_cfg(flow)
     -- nested in an inner loop ([[flow-precision-gaps]] #2, comprehensive fix).
     local function scope_of(r, v)
         if r == 0 then return 0 end
-        if S[r].regime == 'block' then return S[r].parent end
+        if S[r].regime == 'block' or S[r].regime == 'loop' then return bregion(r) end
         local R = S[r].parent
         while R ~= 0 do
             if blockdecl[R] and blockdecl[R][v] then return R end
@@ -2440,7 +2492,18 @@ function M.reaching_cfg(flow)
         end
         return S[dr].parent == 0
     end
+    -- a 'loop' binding is open at its head (the condition reads it) and everywhere inside the loop, closed after it
+    local function loop_encloses(dr, ur)
+        local h = bregion(dr)
+        local p = ur
+        while p ~= 0 do
+            if p == h then return true end
+            p = S[p].parent
+        end
+        return false
+    end
     local function visible(dr, ur)
+        if dr ~= 0 and S[dr].regime == 'loop' then return loop_encloses(dr, ur) end
         return dr == 0 or S[dr].regime ~= 'block' or region_encloses(dr, ur)
     end
     local edges = {} -- a use of v at u sees reach_in[u][v], scope-filtered; `hedged`
@@ -2450,6 +2513,10 @@ function M.reaching_cfg(flow)
         -- NEAREST-scope preference below
         local depth, d, p = {}, 0, S[u].parent
         while true do depth[p] = d; if p == 0 then break end; d = d + 1; p = S[p].parent end
+        -- (a head row is INSIDE the scope it owns for the bindings scoped to it — a three-part loop's condition reads
+        -- the loop's own i, nearer than any outer i — so u itself sits innermost; only a binding scoped TO u, and
+        -- visible at u, can land there, CART-0362)
+        depth[u] = -1
         -- reads = uses PLUS read-modify-write LHS names (`a = a + …`), whose self-read
         -- the df contract drops from `use` (kept in `rmw`) — [[flow-precision-gaps]] #1.
         local reads = S[u].use

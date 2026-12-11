@@ -340,6 +340,10 @@ end
 -- which is flat in COUNT and strictly better in KIND (a two-sided disagreement became
 -- one-sided). Every other pinned corpus unmoved.
 M.EXPECTED = {
+    -- recalib 2026-12-11 (CART-0401 / CART-0362, cache v448): synjs, cppmodern, libs re-pinned (STRENGTHENED: the bare
+    -- block's binder row gone); odin re-pinned (156 opaque `missing:block` rows now regioned, exposing more rows of its
+    -- EXISTING gap classes, +366 net); cpp PARTIALLY (its own classes only, total 1367 -> 1474) so its pre-existing
+    -- extra:ERROR 18 stays red. NOT re-pinned: go (binder:for_statement 8 -> 6, unexplained), blesh (red on the old code).
     -- recalib 2026-09-01 (AN INTERPOLATED STRING IS NOT A LITERAL, CART-0665): 5029 ->
     -- 1047, a 79% fall from ONE change. `"$prefix-${n}"` is a bash `string` whose kids are
     -- a simple_expansion and an expansion — two variable READS — and the literal branch
@@ -403,17 +407,16 @@ M.EXPECTED = {
     -- +4 at 817962b3 (CART-2220: src/OUNITAT.cpp no longer tears) and +2 at b8aa614c (CART-2222 part 2: src/OUNITA.cpp),
     -- counted per file with --file before and after each — the newly parsed code brings #define bodies, which the IR
     -- does not model (the class's existing 855).
-    cpp = { total = 1367, ['missing:preproc_def'] = 861, ['missing:declaration'] = 469, ['binder:if_statement'] = 6,
-        ['missing:preproc_function_def'] = 22, ['binder:compound_statement'] = 3, ['missing:expression_statement'] = 2,
-        ['binder:declaration'] = 1, ['binder:for_statement'] = 1, ['binder:pipeline'] = 1,
-        ['missing:if_statement'] = 1 },
+    cpp = { total = 1474, ['missing:preproc_def'] = 937, ['missing:declaration'] = 469, ['binder:if_statement'] = 6,
+        ['missing:preproc_function_def'] = 22, ['missing:expression_statement'] = 2,
+        ['binder:declaration'] = 1, ['binder:pipeline'] = 1,
+        ['missing:if_statement'] = 1, ['extra:declaration'] = 35 },
     -- ★ pinned from the FINAL state, not a mid-arc reading: my first attempt wrote 41,
     -- measured after the reference-declarator fix and BEFORE the modifier one, and the pin
     -- went red on its own next run. `binder:declaration` reaches 0 here — cppmodern is C++
     -- throughout, so both C++-only shapes were its whole residual.
-    cppmodern = { total = 40, ['binder:if_statement'] = 25,
-        ['missing:declaration'] = 12, ['missing:for_range_loop'] = 2,
-        ['binder:compound_statement'] = 1 },
+    cppmodern = { total = 39, ['binder:if_statement'] = 25,
+        ['missing:declaration'] = 12, ['missing:for_range_loop'] = 2 },
     -- recalib 2026-08-16 (CART-0422, A SPREAD IS NOT A VARARG): -2. go was NOT expected to
     -- move — the fix was described as js-only — but `VARARG` is a BASE set, so any grammar
     -- with a spread-ish node carrying an operand rides it. The direction settles it: two
@@ -458,11 +461,9 @@ M.EXPECTED = {
     -- method-local `class TestStruct` was binder:class_declaration (21 -> 20) and is now extra:class_declaration — du no
     -- longer reads the annotation name, and the IR's opaque `?` for a local class still reads every leaf in it
     -- (`SuppressWarnings`, `test`). du is the right side there; the opaque class row is the IR's.
-    libs = { total = 188, ['missing:declaration'] = 133, ['binder:class_declaration'] = 20,
-        ['extra:class_declaration'] = 1, ['binder:return_statement'] = 13,
-        ['binder:block'] = 6, ['missing:match_arm'] = 5,
-        ['binder:local_variable_declaration'] = 3, ['binder:call_expression'] = 2,
-        ['binder:for_statement'] = 1, ['extra:match_block'] = 2,
+    libs = { total = 181, ['missing:declaration'] = 133, ['binder:class_declaration'] = 20,
+        ['extra:class_declaration'] = 1, ['binder:return_statement'] = 13, ['missing:match_arm'] = 5,
+        ['binder:local_variable_declaration'] = 3, ['binder:call_expression'] = 2, ['extra:match_block'] = 2,
         ['extra:match_expression'] = 2 },
     -- (CART-0433: 17 -> 1 — the compound-assignment binders were all of it but one for_statement)
     mootools = { total = 1, ['binder:for_statement'] = 1 },
@@ -484,14 +485,14 @@ M.EXPECTED = {
     -- 834 -> 1055 — the newly visible procs carry the corpus's existing classes (the parent reads exactly 16585, 44fd4d3a
     -- 26496). Every move since is a fall: binder:expression_statement 16 -> 0 (CART-0433), the corpus's few bash files'
     -- classes gone (CART-0665), missing:assignment_statement -1.
-    odin = { total = 26471, ['missing:assignment_statement'] = 10261, ['missing:switch_case'] = 6787,
-        ['missing:member_expression'] = 5056, ['missing:return_statement'] = 1255, ['missing:if_statement'] = 816,
-        ['missing:call_expression'] = 689, ['missing:switch_statement'] = 315, ['missing:defer_statement'] = 296,
-        ['missing:when_statement'] = 208, ['missing:block'] = 156, ['both:switch_statement'] = 155,
-        ['extra:switch_statement'] = 142, ['missing:for_statement'] = 81, ['missing:label_statement'] = 74,
+    odin = { total = 26837, ['missing:assignment_statement'] = 10602, ['missing:switch_case'] = 6810,
+        ['missing:member_expression'] = 5156, ['missing:return_statement'] = 1255, ['missing:if_statement'] = 823,
+        ['missing:call_expression'] = 727, ['missing:switch_statement'] = 318, ['missing:defer_statement'] = 300,
+        ['missing:when_statement'] = 208, ['both:switch_statement'] = 157,
+        ['extra:switch_statement'] = 143, ['missing:for_statement'] = 85, ['missing:label_statement'] = 74,
         ['missing:update_statement'] = 72, ['missing:or_return_expression'] = 48, ['missing:struct_declaration'] = 28,
         ['missing:else_if_clause'] = 10, ['missing:const_declaration'] = 9, ['binder:else_if_clause'] = 4,
-        ['missing:binary_expression'] = 3, ['missing:or_break_expression'] = 2, ['binder:for_statement'] = 1,
+        ['missing:binary_expression'] = 3, ['missing:or_break_expression'] = 2,
         ['both:else_if_clause'] = 1, ['missing:range_expression'] = 1, ['missing:var_declaration'] = 1 },
     -- recalib 2026-11-22 (CART-1895, every move bisected): 857 -> 406. binder:expression_statement 437 -> 5 at c0f09283
     -- (CART-0433: `$i += 1` defs and reads its target); extra:expression_statement 0 -> 11 at e9316704 (CART-0947 made the
@@ -533,7 +534,7 @@ M.EXPECTED = {
         ['missing:match_block'] = 2, ['missing:match_expression'] = 2, ['both:match_arm'] = 1,
         ['both:match_block'] = 1, ['both:match_expression'] = 1, ['missing:struct_expression'] = 1 },
     synjava = { total = 0 },
-    synjs = { total = 10, ['binder:statement_block'] = 10 },
+    synjs = { total = 0 },
     -- recalib 2026-11-17 (CART-0403, spec.nonread_fields): 49 -> 0. EVERY ONE of the 49 was a table constructor's bare
     -- KEY (`{ k = 2 }`) that du counted as a read; the bracketed `{ [a] = 3 }` is still read on both sides.
     synlua = { total = 0 },

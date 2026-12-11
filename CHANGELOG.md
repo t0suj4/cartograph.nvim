@@ -2,6 +2,16 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-11 — a bare block and a loop's own declaration have their scope (CART-0401 / CART-0362)
+
+- A block standing alone as a statement (`{ int x = 2; … }` in C/C++, `{ let x = …; }` in JS/TS, a Java/Go/PHP/odin
+  `{ … }`, a bash `{ …; }` group) is now a region of its own (a row of kind `block`) instead of one folded row, so a
+  declaration inside it no longer reaches past it: `return x` after the block reads the outer `x`. A three-part loop
+  that declares its variable (`for (let i = 0; …)`, `for (int i = 0; …)`) scopes that declaration to the loop (row
+  regime `loop`), and its head is read at its condition; `var` and plain-assignment inits are unchanged. Lua and the
+  other languages are unchanged. Reaching-definitions answers (`why`, data flow, the IR) change accordingly. Cache
+  VERSION 448.
+
 ## 2026-12-06 — a Ruby callback symbol registers its method (CART-2383)
 
 - `before_save :normalize_title`, `validate :sane` and the other declared callback verbs (ActiveRecord's model and

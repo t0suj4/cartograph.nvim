@@ -115,6 +115,10 @@ end
 --- A deliberate flow change recalibrates the affected entry AFTER reviewing the delta —
 --- and here the review question is always the same: did a form's opened count go DOWN?
 M.EXPECTED = {
+    -- recalib 2026-12-11 (CART-0401 / CART-0362, cache v448: a bare block is a region): synjs, bash, cpp, cppmodern,
+    -- go re-pinned — every delta a bare-block class (statement_block / compound_statement / block now opened, with the
+    -- control statements inside them); libs PARTIALLY (its own share only: block 67, block:opaque 1, if +2, opaque +1,
+    -- opened +69, rows +287), so its pre-existing drift (if +2, opened +2, rows +390, red on the old code) stays red.
     -- Calibrated 2026-08-11 on arrival of this column, over the --quick tier. Every entry is
     -- a corpus with a pinned rev or a deterministic synthetic identity; the LIVING corpora
     -- (self, bnw, wow, desynced, factorio, se) deliberately have none, the same rule
@@ -135,24 +139,24 @@ M.EXPECTED = {
     -- recalib 2026-11-22 (CART-2263, bisected; the old 9439 reads 9422 under today's parsers at its own commit): 9422 -> 11144 at
     -- 9300970d (CART-0667: bash's case / elif / for become control and open) and -> 11320 at 69139be0 (CART-0668: the
     -- arithmetic for is a control loop — c_style_for_statement 88). Intended.
-    bash = { rows = 11320, opened = 2294, opaque = 23, c_style_for_statement = 88, case_item = 646,
+    bash = { rows = 11322, opened = 2296, opaque = 23, c_style_for_statement = 88, case_item = 646,
         ['case_item:opaque'] = 23, case_statement = 110, catch = 1, elif_clause = 290, for_statement = 69,
-        if_statement = 1057, try_statement = 1, while_statement = 32 },
+        if_statement = 1057, try_statement = 1, while_statement = 32, compound_statement = 2 },
     -- recalib 2026-11-22 (CART-2263, bisected): rows 81377 -> 81473 at 817962b3 (CART-2220: src/OUNITAT.cpp no longer tears) and
     -- -> 81537 at b8aa614c (CART-2222 part 2: src/OUNITA.cpp) — the un-torn files' rows. Intended.
-    cpp = { rows = 81537, opened = 20090, opaque = 260, case_statement = 1755, ['case_statement:opaque'] = 241,
-        ['cond:opaque'] = 12, do_statement = 12, for_statement = 2225, if_statement = 14922,
-        ['if_statement:opaque'] = 3, preproc_elif = 22, preproc_else = 86, preproc_if = 117, preproc_ifdef = 456,
-        ['preproc_ifdef:opaque'] = 4, switch_statement = 319, while_statement = 176 },
+    cpp = { rows = 81753, opened = 20152, opaque = 260, case_statement = 1755, ['case_statement:opaque'] = 241,
+        ['cond:opaque'] = 12, do_statement = 12, for_statement = 2232, if_statement = 14941,
+        ['if_statement:opaque'] = 3, preproc_elif = 22, preproc_else = 89, preproc_if = 122, preproc_ifdef = 456,
+        ['preproc_ifdef:opaque'] = 4, switch_statement = 319, while_statement = 178, compound_statement = 26 },
     -- recalib 2026-11-22 (CART-2263, bisected): rows 63383 -> 63386 in ONE step, 6c0d7ad0 (CART-1092: the parse view recovers a
     -- defaulted member with a return type; its rows appear). Intended.
     -- recalib 2026-11-28 (CART-2358, A CPP LAMBDA MINTS A NODE): rows 63386 -> 63559, opened 12999 -> 13025, if 11193 ->
     -- 11215, for_range_loop 259 -> 261, try / catch +1 — the 44 lambda bodies (named, and callback arguments) had no rows
     -- in any node; opaque unchanged. Intended.
-    cppmodern = { rows = 63559, opened = 13025, opaque = 364, case_statement = 651, ['case_statement:opaque'] = 355,
+    cppmodern = { rows = 63589, opened = 13032, opaque = 364, case_statement = 651, ['case_statement:opaque'] = 355,
         catch = 43, ['cond:opaque'] = 5, do_statement = 5, for_range_loop = 261, for_statement = 623,
-        if_statement = 11215, ['if_statement:opaque'] = 4, preproc_else = 3, preproc_if = 3, preproc_ifdef = 2,
-        switch_statement = 86, try_statement = 42, while_statement = 91 },
+        if_statement = 11218, ['if_statement:opaque'] = 4, preproc_else = 3, preproc_if = 3, preproc_ifdef = 2,
+        switch_statement = 86, try_statement = 42, while_statement = 91, compound_statement = 4 },
     -- go / mootools / synjs recalib @ CART-0390: js/ts SWITCH BODIES now open (they were
     -- one opaque `switch_body` row). switch_case/switch_default are NEW keys; if_statement
     -- also rises, which is control NESTED INSIDE the bodies that were folded. go moves
@@ -160,12 +164,12 @@ M.EXPECTED = {
     -- recalib 2026-11-22 (CART-2261): go's type switch and select are SWITCHES now — type_case 366 and communication_case
     -- 15 are case rows with their bodies opened (rows 59034 -> 59956, opened 12758 -> 13344; if_statement / for_statement
     -- rise by the control nested in bodies that used to fold into the case row); dfparity and the expr census agree.
-    go = { rows = 59956, opened = 13344, opaque = 73, catch = 18, ['catch:opaque'] = 6, communication_case = 15,
+    go = { rows = 59990, opened = 13361, opaque = 74, catch = 18, ['catch:opaque'] = 6, communication_case = 15,
         ['communication_case:opaque'] = 9, default_case = 269, ['default_case:opaque'] = 8, expression_case = 974,
         ['expression_case:opaque'] = 33, expression_switch_statement = 322, for_in_statement = 7,
-        for_statement = 2196, if_statement = 8945, ['if_statement:opaque'] = 1, select_statement = 12,
+        for_statement = 2196, if_statement = 8953, ['if_statement:opaque'] = 1, select_statement = 12,
         switch_case = 23, ['switch_case:opaque'] = 4, switch_default = 4, switch_statement = 8, try_statement = 29,
-        type_case = 366, ['type_case:opaque'] = 12, type_switch_statement = 140, while_statement = 16 },
+        type_case = 366, ['type_case:opaque'] = 12, type_switch_statement = 140, while_statement = 16, block = 9, ['block:opaque'] = 1 },
     grocy = { rows = 8844, opened = 1872, opaque = 3, case_statement = 15, catch = 83,
         ['catch:opaque'] = 2, else_if_clause = 39, ['else_if_clause:opaque'] = 1,
         for_statement = 5, foreach_statement = 73, if_statement = 1572, switch_statement = 3,
@@ -180,13 +184,13 @@ M.EXPECTED = {
     -- bodies arrived and not one of them opened a control form it then failed to region.
     -- recalib 2026-11-22 (CART-2263, bisected): rows 55182 -> 55211 in ONE step, e28da676 (CART-0379: a java record's compact
     -- constructor is a minted constructor — a function, so its body's rows appear). Intended.
-    libs = { rows = 55211, opened = 7557, opaque = 102, catch = 446, ['catch:opaque'] = 49, ['cond:opaque'] = 21,
+    libs = { rows = 55498, opened = 7626, opaque = 103, catch = 446, ['catch:opaque'] = 49, ['cond:opaque'] = 21,
         do_statement = 21, enhanced_for_statement = 442, for_statement = 1476, if_expression = 2,
-        if_statement = 3483, match_block = 2, match_expression = 2, preproc_elif = 3, preproc_else = 3,
+        if_statement = 3485, match_block = 2, match_expression = 2, preproc_elif = 3, preproc_else = 3,
         preproc_if = 2, preproc_ifdef = 1, switch_block_statement_group = 88,
         ['switch_block_statement_group:opaque'] = 10, switch_expression = 50, switch_rule = 162,
         synchronized_statement = 1, try_statement = 490, try_with_resources_statement = 649,
-        ['try_with_resources_statement:opaque'] = 21, while_statement = 234, ['while_statement:opaque'] = 1 },
+        ['try_with_resources_statement:opaque'] = 21, while_statement = 234, ['while_statement:opaque'] = 1, block = 67, ['block:opaque'] = 1 },
     mootools = { rows = 2100, opened = 513, opaque = 4, catch = 6, ['catch:opaque'] = 3,
         for_in_statement = 30, for_statement = 43, if_statement = 370, switch_case = 31,
         ['switch_case:opaque'] = 1, switch_default = 5, switch_statement = 11,
@@ -249,10 +253,10 @@ M.EXPECTED = {
         switch_block_statement_group = 3, switch_expression = 2, switch_rule = 3,
         synchronized_statement = 1, try_statement = 1, try_with_resources_statement = 1,
         while_statement = 1 },
-    synjs = { rows = 677, opened = 42, opaque = 1, catch = 1, ['cond:opaque'] = 1,
-        do_statement = 1, for_in_statement = 3, for_statement = 11, if_statement = 20,
+    synjs = { rows = 728, opened = 55, opaque = 1, catch = 1, ['cond:opaque'] = 1,
+        do_statement = 1, for_in_statement = 3, for_statement = 13, if_statement = 21,
         switch_case = 2, switch_default = 1, switch_statement = 1, try_statement = 1,
-        while_statement = 1 },
+        while_statement = 1, statement_block = 10 },
     synlua = { rows = 554, opened = 101, opaque = 19, ['cond:opaque'] = 19, do_statement = 20,
         elseif_statement = 10, for_statement = 14, if_statement = 23, repeat_statement = 19,
         while_statement = 15 },
