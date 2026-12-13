@@ -4739,6 +4739,9 @@ nvim --headless -u NONE -l tools/apifetch.lua 1.1        # resolve + fetch + dis
 # manifest declares the bare form — so a declared version is RESOLVED against the
 # published index first, which is what makes "if available" a check, not a guess.
 nvim --headless -u NONE -l tools/factoriodistill.lua <api.json> 11   # version-keyed
+nvim --headless -u NONE -l tools/effectsdistill.lua <runtime-api.json>   # effects/1, mechanical slice
+#   writes spec/profile/lua-factorio-effects-<major.minor>.json (engine globals, every event's payload fields,
+#   class names), read by cartograph.apieffects to seed flowtype's engine entries (CART-2396). 2.0.72 and 2.1.8 ship.
 nvim --headless -u NONE -l tools/luadistill.lua --show    # print, write nothing
 # and the same move for ruby: ask the interpreter on PATH, load the DEFAULT GEMS
 # (so URI.parse isn't wrongly reported absent), and record which were loaded.
