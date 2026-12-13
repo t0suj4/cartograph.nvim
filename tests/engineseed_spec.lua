@@ -84,16 +84,16 @@ test('flowtype: engine globals and registered handlers are seeded from effects/1
     -- a registration call's callee is no longer empty
     eq(' whole', callee(R0, 6, 'script.on_event'), 'off: an empty callee')
     eq(' whole+nonfn', callee(R, 6, 'script.on_event'), 'seeded: script is an outside value')
-    -- a remote interface's parameter holds what other mods pass: an outside value
+    -- a remote interface's parameter holds what other mods pass: an outside value (and only that — the registration
+    -- call no longer hands the function to unknown code, so nothing taints it besides)
     eq(' whole', callee(R0, 8, 'a.x'), 'off: an empty parameter')
-    eq(' partial+nonfn', callee(R, 8, 'a.x'), 'seeded: outside, so the answer is hedged')
-    -- a payload's CLASS field (LuaEntity) is an outside value; a field the payload does not declare is nothing
-    eq(' partial+nonfn', callee(R, 9, 'e.entity.destroy'), 'a class instance: outside until receiver typing')
-    -- (the handler ALSO escapes through the registration call — `script.on_event` is a member of an outside value, so
-    -- the call hands its arguments to unknown code — and its parameters hold EXT beside the payload: sound; whether a
-    -- registration verb should keep its handler from unknown code is CART-2396's open design point)
+    eq(' whole+nonfn', callee(R, 8, 'a.x'), 'seeded: a member of an outside value')
+    -- a payload's CLASS field (LuaEntity) is an outside value; a field the payload does not declare is nothing: the
+    -- handler's parameter holds the payload ALONE (Q1: the registration call is a contract, it hands nothing to unknown
+    -- code)
+    eq(' whole+nonfn', callee(R, 9, 'e.entity.destroy'), 'a class instance: outside until receiver typing')
     eq(' whole', callee(R0, 9, 'e.nosuchfield'), 'off: an empty parameter')
-    eq(' partial+nonfn', callee(R, 9, 'e.nosuchfield'), 'seeded: the parameter also holds an outside value')
+    eq(' whole', callee(R, 9, 'e.nosuchfield'), 'seeded: the payload holds only its declared fields')
     vim.fn.delete(root, 'rf')
 end)
 
@@ -112,5 +112,25 @@ test('flowtype: no seeding for a declared version with no artifact, a tree witho
     -- an info.json naming 2.0 but no control.lua: not the lua-factorio profile's shape, so not seeded
     root = mod('2.0', { ['init.lua'] = 'storage.cb = function () return 1 end\nreturn storage.cb()\n' })
     eq(false, solve(false).engineseed.seeded, 'info.json alone does not make a Factorio mod: ' .. vim.inspect(solve(false).engineseed))
+    vim.fn.delete(root, 'rf')
+end)
+
+test('flowtype: each engine registration site is a contract cited to effects/1 — met, no-write + no-callback; none on an unseeded tree (CART-2396 Q1)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local root = mod('2.0', { ['control.lua'] = CONTROL })
+    local R = solve(false)
+    local sites = {}
+    for _, c in ipairs(R.entry_contracts) do
+        if c.id:find('^engine%-registration:') then
+            sites[#sites + 1] = c.site .. (c.met and '' or ' UNMET')
+            eq({ 'no-write', 'no-callback' }, c.clauses, c.id)
+            ok(c.src:find('effects/1 (factorio 2.0.72', 1, true), c.src)
+        end
+    end
+    table.sort(sites)
+    eq({ 'control.lua:6:0', 'control.lua:7:0', 'control.lua:8:0', 'control.lua:9:0' }, sites, 'every registration call, each met at its own site')
+    vim.fn.delete(root, 'rf')
+    root = mod('1.1', { ['control.lua'] = CONTROL })
+    for _, c in ipairs(solve(false).entry_contracts) do ok(not c.id:find('^engine%-registration:'), 'a 1.1 mod is not seeded: no engine contract') end
     vim.fn.delete(root, 'rf')
 end)

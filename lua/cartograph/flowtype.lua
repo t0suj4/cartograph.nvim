@@ -206,6 +206,34 @@ function M.contracts(store, opts)
     end
     local tree = {}
     for _, c in ipairs(opts.contracts or {}) do tree[#tree + 1] = admit(c, 'opts.contracts') end
+    -- ★ AN ENGINE REGISTRATION IS A CONTRACT (CART-2396 Q1, the user's decision 2026-12-13: "Yes, fix it on cart-2396").
+    -- `script.on_event(ev, h)`, `remote.add_interface(name, t)` and the other registration idioms are calls of a member
+    -- of an outside value (`script` is EXT), so the call handed its handler to UNKNOWN code: the handler escaped, and its
+    -- parameters held EXT beside the payload the engine seeding gives them (BNW: tainted ports 2,485 -> 5,746). The
+    -- effects/1 artifact types these calls: the engine keeps what it is handed, writes none of it, and calls the handlers
+    -- itself with their declared payload — which flowtype's engine seeding already models. So each registration SITE
+    -- gets a contract, no-write + no-callback, cited to effects/1: nothing it is handed escapes, and no outside call
+    -- reaches the handler. Only where the seeding applies (apieffects: the lua-factorio profile and an artifact for the
+    -- tree's declared version), so a tree that is not seeded keeps today's sound reading.
+    do
+        local okE, EF = pcall(function () return require('cartograph.apieffects').for_store(store) end)
+        if okE and EF and store and store.data then
+            local prof = require('cartograph.spec.profile').load('lua-factorio')
+            local verbs = {}
+            for _, t in ipairs((prof or {}).templates or {}) do verbs[t.verb] = true end
+            local A, callrec = require 'cartograph.at', require 'cartograph.callrec'
+            for _, c in ipairs(store.data.calls or {}) do
+                local full = callrec.full(c) or callrec.callee(c)
+                if full and verbs[full] and c.file and c.at then
+                    local site = ('%s:%d:%d'):format(c.file, A.sl(c.at), A.sc(c.at))
+                    tree[#tree + 1] = admit({ id = 'engine-registration:' .. site, site = site,
+                        clauses = { 'no-write', 'no-callback' },
+                        src = ('effects/1 (factorio %s, tools/effectsdistill.lua): the engine keeps what %s is handed, writes none of it, and calls its handlers with their declared payload, which flowtype seeds (CART-2396)')
+                            :format(EF.application_version, full) }, 'effects/1')
+                end
+            end
+        end
+    end
     local scoped = false
     if type(cfg.scoped) == 'table' then
         for _, e in ipairs(cfg.scoped_entries()) do

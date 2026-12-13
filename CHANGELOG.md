@@ -11,6 +11,10 @@ Breaking or client-visible changes to cartograph's surfaces. Internal changes ar
   `on_configuration_changed` / `on_nth_tick`, `remote.add_interface`, `commands.add_command`): an `on_event` handler
   of a known event gets that event's payload object (scalar fields typed), others an outside value. They read empty
   before. A mod whose declared version has no artifact (1.1) is not seeded. `R.engineseed` reports what was seeded.
+- Each such registration call is an entry contract (no-write, no-callback, cited to effects/1; listed in
+  `R.entry_contracts` as `engine-registration:<site>`): the engine keeps the handler and calls it itself with its
+  payload, so the call no longer hands the handler to unknown code and its parameters hold only the payload (BNW:
+  handlers escaped 24/24 -> 1/24, tainted ports 5,746 -> 5,450 against 2,485 unseeded).
 
 ## 2026-12-13 — externals lists a base's busiest members, and says when it cut (CART-2393)
 
