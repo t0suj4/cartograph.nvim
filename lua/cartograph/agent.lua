@@ -3209,23 +3209,36 @@ end
 
 -- ── verb: externals ─────────────────────────────────────────────────────────
 
+-- ★ A BASE'S MEMBERS ARE SORTED BEFORE THEY ARE CUT, AND A CUT SAYS SO (CART-2393, the user's decision 2026-12-13; an
+-- instance of CART-0790's pairs-order sweep). The row kept the FIRST 8 members in pairs() order and sorted only those:
+-- not the busiest 8, a different 8 per process (hash order), and no note — Von-Neumann's `player` listed 8 of 13 members
+-- (18 of 32 calls) and a reader took it for the whole surface. Now every member is ordered (calls, then name — a total
+-- order, so the cut is the same in every process), the first `members` are kept, and a clipped row carries
+-- `members_clipped` plus a `members-clipped` note naming each clipped base with what was shown of how much.
+M.EXTERNAL_MEMBERS = 8
 local function v_externals(store, args)
     local s = require('cartograph.externals').surface(store)
     local limit = math.floor(tonumber(args.limit) or 100)
-    local rows = {}
+    local mlimit = math.max(1, math.floor(tonumber(args.members) or M.EXTERNAL_MEMBERS))
+    local rows, mclipped = {}, {}
     for base, b in pairs(s.bases) do
-        local members, nmem = {}, 0
-        for m, k in pairs(b.members or {}) do
-            nmem = nmem + 1
-            if #members < 8 then members[#members + 1] = { name = m, calls = k } end
-        end
-        table.sort(members, function (x, y) return x.calls > y.calls end)
+        local all, total = {}, 0
+        for m, k in pairs(b.members or {}) do all[#all + 1] = { name = m, calls = k }; total = total + k end
+        table.sort(all, function (x, y)
+            if x.calls ~= y.calls then return x.calls > y.calls end
+            return x.name < y.name
+        end)
+        local members, shown = {}, 0
+        for i = 1, math.min(#all, mlimit) do members[i] = all[i]; shown = shown + all[i].calls end
         local files = {}
         for f in pairs(b.files or {}) do files[#files + 1] = f end
         table.sort(files)
         rows[#rows + 1] = { base = base, calls = b.calls, members = members,
-            distinct_members = nmem, files = files, bare = b.bare or false,
-            known = b.known or false }
+            distinct_members = #all, files = files, bare = b.bare or false,
+            known = b.known or false, members_clipped = (#all > #members) or nil }
+        if #all > #members then
+            mclipped[#mclipped + 1] = { base = base, shown = #members, members = #all, shown_calls = shown, member_calls = total }
+        end
     end
     table.sort(rows, function (x, y)
         if x.calls ~= y.calls then return x.calls > y.calls end
@@ -3243,6 +3256,17 @@ local function v_externals(store, args)
         notes[#notes + 1] = { kind = 'not-the-boundary', premise = 'unread-file',
             why = ('%d call(s) bind to a file this graph knows about and never parsed (a bundle, a missing grammar). They are SILENT, not external — counting them as the boundary would claim a dependency that is really our own unread code'):format(s.unread),
             evidence = { unread = s.unread } }
+    end
+    if #mclipped > 0 then
+        table.sort(mclipped, function (x, y) return x.base < y.base end)
+        local parts = {}
+        for _, c in ipairs(mclipped) do
+            parts[#parts + 1] = ('%s %d of %d members (%d of %d member calls)'):format(c.base, c.shown, c.members, c.shown_calls, c.member_calls)
+        end
+        notes[#notes + 1] = { kind = 'members-clipped', why =
+            ('%d base(s) list only their %d busiest member(s) (by calls, then name): %s — raise `members` to see the rest')
+                :format(#mclipped, mlimit, table.concat(parts, '; ')),
+            evidence = { members_limit = mlimit, bases = mclipped } }
     end
     if #rows > limit then
         notes[#notes + 1] = { kind = 'clipped', why =
@@ -6273,6 +6297,7 @@ M.VERBS = {
         absences = { 'absent', 'frontier' },
         args = {
             { name = 'limit', type = 'integer', desc = 'max bases (default 100); a clip is reported as a note' },
+            { name = 'members', type = 'integer', desc = 'max members listed per base (default 8), the busiest first (by calls, then name); a clipped base is marked members_clipped and named in a note' },
         },
         run = v_externals,
     },

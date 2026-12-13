@@ -2,6 +2,14 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-13 — externals lists a base's busiest members, and says when it cut (CART-2393)
+
+- The `externals` verb kept the first 8 members of each base in hash-iteration order (not the busiest 8, and possibly a
+  different 8 per process) and said nothing when a base had more. Members are now ordered by call count, then name,
+  before the cut; a clipped row carries `members_clipped = true` beside `distinct_members`, and a `members-clipped` note
+  names each clipped base with what was shown of how much (e.g. `player 8 of 13 members (21 of 26 member calls)`).
+  The new `members` argument (default 8) raises the cut.
+
 ## 2026-12-11 — a bare block and a loop's own declaration have their scope (CART-0401 / CART-0362)
 
 - A block standing alone as a statement (`{ int x = 2; … }` in C/C++, `{ let x = …; }` in JS/TS, a Java/Go/PHP/odin
