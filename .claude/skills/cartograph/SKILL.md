@@ -290,7 +290,9 @@ ok  verb  graph  subject  result  tier  absence  absence_why  notes  refusal
 - `notes` — disclosures that are not refusals. `ref-caveat` (a ref resolved with
   drift), `headline-scope`, `tier-order-disputed`, `staged`, and on `edges_callers`
   `passed-by-value` (the hand-off sites behind those rows) and `passed-undecided` (hand-offs
-  spelling the name through a receiver the binding cannot decide: maybe callers, never rows).
+  spelling the name through a receiver the binding cannot decide: maybe callers, never rows), and
+  `unnamed-arm` / `dispatch-alias-unfollowed` / `dispatch-root-untyped` (dispatch-table reads that
+  may reach it, each with the `step` that would decide it: maybe callers, never rows).
 - Addressing: every verb taking an `id` also takes a durable `ref`
   (`{file, kind, name, ordinal?, witness?}`). A stale ref **refuses** with rule
   `stale-ref`. Prefer refs across edits; ids embed line numbers and move.

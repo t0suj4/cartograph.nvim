@@ -2,6 +2,18 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-15 — edges_callers names the dispatch reads it could not follow (CART-2345)
+
+- A function reached through a dispatch table that cartograph cannot follow answered `escapes` with no site. Three new
+  notes (premise `dispatch-gap`) name each such read, what is missing and the step that would decide it:
+  `unnamed-arm` (a table's arm is an import, or one of several same-named definitions), `dispatch-alias-unfollowed` (the
+  read goes through a local that is assigned again) and `dispatch-root-untyped` (the table is a parameter, a call's result
+  or a required module, where a table holding the function is seen to arrive). They are notes: no row, tier or absence
+  changes.
+- An `escapes` premise (on `edges_callers` and on a `cone` over callers) now carries evidence: each table literal that holds
+  the function, its key, and the sites that index the table (`reads`) or hand it on (`leaves`). Lua only; the evidence
+  stays null where no table literal holds it.
+
 ## 2026-12-13 — flowtype sees a Factorio mod's engine globals and engine-called handlers (CART-2396)
 
 - With the lua-factorio profile active and an `effects/1` artifact for the mod's declared `factorio_version` (2.0 and

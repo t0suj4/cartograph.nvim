@@ -1719,9 +1719,34 @@ local function per_gen(store, key, build)
     return c.v
 end
 
+--- WHERE AN ESCAPED FUNCTION IS STORED (CART-2345): the evidence of the `escapes` premise — each table literal of its
+--- file that holds it, the key, the sites that index that table and the sites its whole value leaves by. It had said
+--- "it can reach a dispatch table" and not which. nil (no evidence, as before) where no literal holds it.
+local ESCAPE_TABLES, ESCAPE_SITES = 8, 8
+local function escape_evidence(store, n)
+    local DG = require 'cartograph.dispatchgaps'
+    local hs = DG.holders(store.data, n, per_gen(store, '_gap_ctx', function (_, data) return DG.context(data) end))
+    if not hs or #hs == 0 then return nil end
+    local function sites(l)
+        local out = {}
+        for i = 1, math.min(#l, ESCAPE_SITES) do out[i] = { file = l[i].file, line = l[i].line + 1 } end
+        return out
+    end
+    local tables = {}
+    for i = 1, math.min(#hs, ESCAPE_TABLES) do
+        local h = hs[i]
+        tables[i] = { owner = h.owner, table = nn(h.table), key = h.key, file = n.file, line = h.line + 1,
+            reads = sites(h.reads), n_reads = #h.reads, leaves = sites(h.leaves), n_leaves = #h.leaves }
+    end
+    return { n = #hs, tables = tables }
+end
+
 local function callers_empty(store, n)
     local verdict = per_gen(store, '_alibi_ctx', function (st) return require('cartograph.lint').alibi(st) end)(n)
     local notes, decided = {}, nil
+    for _, b in ipairs(verdict.blockers) do
+        if b.kind == 'escapes' and b.evidence == nil then b.evidence = escape_evidence(store, n) end
+    end
     for _, b in ipairs(verdict.blockers) do
         if CALLER_BLOCKERS[b.kind] and not decided then
             decided = b
@@ -2010,6 +2035,52 @@ local function passed_rows(sites, cap)
     return out
 end
 
+--- THE DISPATCH READS THAT MAY REACH `n` AND NO ROW SHOWS (CART-2345): dispatchtab's gaps naming it, one note per
+--- kind, each site with what is missing there and the step that would decide it. Never a row, and no premise: an
+--- answer's absence stands on its own classifier.
+local GAP_WHY = {
+    ['unnamed-arm'] = '%d dispatch table arm(s) are spelled like this function and have no node in the table\'s file (an import, or several same-named definitions): the reads of those tables may call it, and none is a row',
+    ['dispatch-alias-unfollowed'] = '%d call(s) go through a local that holds a table\'s arm on some paths and another value on others: each may call this function, an arm of that table, and none is a row',
+    ['dispatch-root-untyped'] = '%d call(s) index a parameter, a call\'s result or a required module at which a table holding this function is seen to arrive: each may call it, and none is a row',
+}
+local GAP_ORDER = { 'unnamed-arm', 'dispatch-alias-unfollowed', 'dispatch-root-untyped' }
+local function gap_notes(store, n, notes)
+    local idx = per_gen(store, '_gaps_by_fn', function (_, data)
+        local t = {}
+        for _, g in ipairs(data.dispatchtab and data.dispatchtab.gaps or {}) do
+            for _, id in ipairs(g.to) do
+                local f = t[id]; if not f then f = {}; t[id] = f end
+                local l = f[g.kind]; if not l then l = {}; f[g.kind] = l end
+                l[#l + 1] = g
+            end
+        end
+        return t
+    end)
+    local mine = idx[n.id]
+    for _, kind in ipairs(mine and GAP_ORDER or {}) do
+        local l = mine[kind]
+        if l then
+            local sites = {}
+            for i = 1, math.min(#l, 8) do
+                local g = l[i]
+                local s = { file = g.file, line = (g.line or 0) + 1, call = g.call, table = g.tname, member = g.member, step = g.step }
+                if kind == 'unnamed-arm' then
+                    s.key, s.ref, s.decided, s.n_reads = g.key, g.ref, g.decided, #g.reads
+                    s.table_at = { file = g.tfile, line = (g.tline or 0) + 1 }
+                elseif kind == 'dispatch-alias-unfollowed' then
+                    s.name, s.reason, s.read_line, s.also_lines = g.name, g.why, g.read + 1, {}
+                    for j, x in ipairs(g.also) do s.also_lines[j] = x + 1 end
+                else
+                    s.root, s.bind = g.root, g.bind
+                    s.arrives = { file = g.from.file, line = (g.from.line or 0) + 1 }
+                end
+                sites[i] = s
+            end
+            notes[#notes + 1] = { kind = kind, premise = 'dispatch-gap', why = GAP_WHY[kind]:format(#l), evidence = { n = #l, sites = sites } }
+        end
+    end
+end
+
 local function v_edges_callers(store, args)
     local n, bad, refnote = subject_node(store, args)
     if not n then return bad end
@@ -2052,6 +2123,7 @@ local function v_edges_callers(store, args)
             why = ('%d site(s) hand a function spelled like this one BY VALUE to a builtin that calls it, through a receiver this answer cannot bind to this definition: each may be a caller, and none is a row'):format(#undecided),
             evidence = { n = #undecided, sites = passed_rows(undecided) } }
     end
+    gap_notes(store, n, pnotes)
     if #rows > 0 then
         local notes = { refnote }
         local d = disputed_note(ts)
@@ -6130,7 +6202,7 @@ M.VERBS = {
     edges_callers = {
         answers = 'who-uses-it',
         refuses = { 'ambiguous-file', 'no-address', 'no-subject', 'stale-ref', 'unknown-file', 'unknown-node' },
-        summary = 'who calls this — each row with its own resolution tier and `prov`, the resolvers that landed its edge (base = a name match, recv = the receiver TYPE keyed it, super, typed_receiver, … ; population:<rule> for a candidate of a dynamic call (an arm of a dispatch table, an implementer of a behaviour; :open when that set is a lower bound); not-a-call for a reference; passed-by-value for a caller that hands it to a builtin that calls it, `pcall(mod.f, …)`, with a passed-undecided note for a hand-off the binding cannot decide)',
+        summary = 'who calls this — each row with its own resolution tier and `prov`, the resolvers that landed its edge (base = a name match, recv = the receiver TYPE keyed it, super, typed_receiver, … ; population:<rule> for a candidate of a dynamic call (an arm of a dispatch table, an implementer of a behaviour; :open when that set is a lower bound); not-a-call for a reference; passed-by-value for a caller that hands it to a builtin that calls it, `pcall(mod.f, …)`, with a passed-undecided note for a hand-off the binding cannot decide; a dispatch read that may reach it and is no row is a note, unnamed-arm / dispatch-alias-unfollowed / dispatch-root-untyped, and an `escapes` absence names the tables that hold it)',
         subject = 'node',
         tier_basis = 'resolution', tier_headline = 'floor', needs_calls = true,
         absences = { 'absent', 'refused', 'frontier' },
