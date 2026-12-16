@@ -2,6 +2,15 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-16 — a loop over a table of functions reaches the functions it calls (CART-2340)
+
+- `for _, p in ipairs(M.PASSES) do p.run(x) end` (also `pairs`, `h(x)` over a list of functions, and `pcall(p.run, x)`) now
+  links the looping function to every arm the iterator visits: hedged rows on `edges_callers` / `edges_callees` with prov
+  `population:dispatch-table-all:open`. `ipairs` reaches the positional arms only. Those functions answered `refused` or
+  `frontier` before. Lua only.
+- `T[i].run(x)` over a positional table (`{ { run = f }, … }`) now reaches its arms too (`population:dispatch-table`); they
+  were counted as arms with no node.
+
 ## 2026-12-15 — edges_callers names the dispatch reads it could not follow (CART-2345)
 
 - A function reached through a dispatch table that cartograph cannot follow answered `escapes` with no site. Three new

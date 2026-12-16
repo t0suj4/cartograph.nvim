@@ -45,6 +45,12 @@
 -- PATH table (`M.FAMILIES[k]`: no var of its own) has only field-defined arms, and is OPEN — writes into it are not
 -- visible as fields of M. A literal TRUNCATED at LIT_ITEMS (the var's `dtrunc`) is no complete roster: OPEN.
 --
+-- ★ ITERATE AND CALL (CART-2340; the report's §4.4, FI): `for _, p in ipairs(M.PASSES) do p.run(x) end`, and `h(x)` /
+-- `pcall(p.run, x)` in such a loop. No key is chosen, so the population is EVERY arm the iterator visits — `pairs` all of
+-- them, `ipairs` the positional ones — under its own rule, `dispatch-table-all`. The loop is the nearest one around the
+-- call that binds the name as its VALUE; a name declared or assigned anywhere else in the function is not followed. The
+-- table is handed whole to the iterator, so by the rule above it reads OPEN.
+--
 -- ★ WHAT THIS PASS COULD NOT FOLLOW IS RECORDED, NOT ONLY COUNTED (CART-2345): `stats.gaps`, made by dispatchgaps.lua —
 -- an arm whose ref has no node here, a read through a local assigned again, a root that is a parameter / a call's
 -- result / a require. Each names the functions it MAY reach; none is an edge.
@@ -63,7 +69,7 @@ local function arms_of(v)
     if type(v.data) ~= 'table' then return out end
     for k, x in pairs(v.data) do
         if type(x) == 'table' and (x.ref or x.expr == 'function') then
-            out[#out + 1] = { key = tostring(k), ref = x.ref, fn = x.expr == 'function' or nil }
+            out[#out + 1] = { key = tostring(k), raw = k, ref = x.ref, fn = x.expr == 'function' or nil }
         end
     end
     table.sort(out, function (a, b) return a.key < b.key end)
@@ -77,7 +83,7 @@ function M.attach(data)
     if data.dispatchtab and data.edges then
         local keep = {}
         for _, e in ipairs(data.edges) do
-            if not ((e.pop and e.pop.rule == 'dispatch-table') or e.dkey) then keep[#keep + 1] = e end
+            if not ((e.pop and (e.pop.rule == 'dispatch-table' or e.pop.rule == 'dispatch-table-all')) or e.dkey) then keep[#keep + 1] = e end
         end
         data.edges = keep
     end
@@ -105,7 +111,7 @@ function M.attach(data)
             -- arm, `T[k].run(...)`; F0 never calls a table, CART-2339)
             if type(n.data) == 'table' then
                 local sub = {}
-                for k, x in pairs(n.data) do if type(x) == 'table' and not x.ref and not x.expr then sub[#sub + 1] = { key = tostring(k) } end end
+                for k, x in pairs(n.data) do if type(x) == 'table' and not x.ref and not x.expr then sub[#sub + 1] = { key = tostring(k), raw = k } end end
                 table.sort(sub, function (a, b) return a.key < b.key end)
                 if #sub >= 1 then tables2[n.id] = { var = n, arms = sub } end
             end
@@ -393,8 +399,40 @@ local function single_init(names, name)
     return r.init, nil
 end
 -- (a refused alias returns its name's record as a third value, CART-2345. `f0` = also the plain `T[k](...)` — the loop
--- above owns it; dispatchgaps asks for it)
-local function dispatch_expr(call, names, src, f0)
+-- above owns it; dispatchgaps asks for it. `fnode` = the function's node: also a loop over a table, CART-2340)
+local LUA_FOR = { for_statement = true }
+local LUA_FOR_IN = { for_generic_clause = true }
+local ITER = { ipairs = true, pairs = true }
+-- the table a loop hands the name `nm` out of, at `call` inside function node `fnode`: the nearest enclosing
+-- `for _, nm in ipairs(T)` -> T's node, the iterator's name, its node | nil. A nearer loop that binds nm any other way
+-- (its key, a numeric for, another iterator) stops the search: that loop is what nm is
+local function loop_table(call, nm, fnode, src)
+    local x = call:parent()
+    while x and not x:equal(fnode) do
+        if LUA_FOR[x:type()] then
+            local cl = x:field('clause')[1]
+            local generic = cl and LUA_FOR_IN[cl:type()]
+            local vars, exprs, at = generic and cl:named_child(0), generic and cl:named_child(1), nil
+            for i = 0, (vars and vars:named_child_count() or 0) - 1 do
+                if text(vars:named_child(i), src) == nm then at = i end
+            end
+            if at then
+                local it = exprs:named_child_count() == 1 and strip(exprs:named_child(0))
+                local f = at == 1 and it and LUA_CALL[it:type()] and it:field('name')[1]
+                local args = f and ITER[text(f, src)] and it:field('arguments')[1]
+                local t = args and args:named_child_count() == 1 and strip(args:named_child(0))
+                if t then return t, text(f, src), f end
+                return nil
+            elseif cl and not generic then
+                local v = cl:field('name')[1]
+                if v and text(v, src) == nm then return nil end
+            end
+        end
+        x = x:parent()
+    end
+    return nil
+end
+local function dispatch_expr(call, names, src, f0, fnode)
     local callee = call:field('name')[1]
     if not callee then return nil end
     local e, via = strip(callee), nil
@@ -415,6 +453,11 @@ local function dispatch_expr(call, names, src, f0)
     if e and e:type() == 'identifier' and names then
         -- (through a local: `local v = T[k]`, exactly once in this function, never assigned again)
         local nm = text(e, src)
+        local rec = names[nm]
+        if fnode and rec and rec.why == 'loop-variable' and rec.decls == 0 then
+            local t, each, f = loop_table(call, nm, fnode, src)
+            if t and not names[each] then return { base = t, member = member, via = 'each', each = each, iter = f } end
+        end
         local init, why = single_init(names, nm)
         if not init then return nil, why and ('alias:' .. why) or nil, why and { name = nm, member = member, rec = names[nm], why = why } end
         e, via = strip(init), (via and (via .. '+alias') or 'alias')
@@ -458,6 +501,28 @@ function M._forms(data, stats, st)
                 local k = pos_key(e.from, at)
                 if k then uses[k] = e end
             end
+        end
+    end
+    -- (and the functions that ITERATE one: `ipairs(T)` / `pairs(M.T)`, off the call records, where the file has a var or
+    -- a path of that name that can hold functions. The name only picks who is parsed: the loop joins by its use edge)
+    local argv, callable = require 'cartograph.argv', require('cartograph.dispatchgaps').callable
+    local iterable = {} -- file -> `T` / `M.T` -> true
+    local function may_iterate(v, path)
+        local f = iterable[v.file] or {}; iterable[v.file] = f
+        f[path] = true
+    end
+    for vid, v in pairs(st.vars) do
+        local t, t2 = st.tables[vid], st.tables2[vid]
+        if (t or t2) and callable(t, t2) then may_iterate(v, v.name) end
+        for f in pairs(filew[vid] or {}) do may_iterate(v, v.name .. '.' .. f) end
+        for own in pairs(st.owned[v.file] or {}) do
+            if own:sub(1, #v.name + 1) == v.name .. '.' then may_iterate(v, own) end
+        end
+    end
+    for _, c in ipairs(data.calls) do
+        if c.fn and ITER[c.full or c.callee] and not cand[c.fn] and iterable[c.file] then
+            local a = argv.at(c, 1)
+            if a and (a.k == 'local' or a.k == 'field') and iterable[c.file][a.name] then cand[c.fn] = true end
         end
     end
     local read = require('cartograph.source').text_reader(data)
@@ -526,7 +591,7 @@ function M._forms(data, stats, st)
             if pv then
                 arms = arms_of(pv)
                 for k, x in pairs(pv.data) do
-                    if type(x) == 'table' and not x.ref and not x.expr then arms2[#arms2 + 1] = { key = tostring(k) } end
+                    if type(x) == 'table' and not x.ref and not x.expr then arms2[#arms2 + 1] = { key = tostring(k), raw = k } end
                 end
             end
             for _, o in ipairs(st.owned[vn.file] and st.owned[vn.file][own] or {}) do
@@ -548,7 +613,8 @@ function M._forms(data, stats, st)
         local v = t.var
         local f = st.fns[v.file] or {}
         for _, a in ipairs(t.arms) do
-            local x = type(v.data) == 'table' and v.data[a.key]
+            -- (by the literal's OWN key: a positional arm's is a number, CART-2340)
+            local x = type(v.data) == 'table' and v.data[a.raw ~= nil and a.raw or a.key]
             local m = type(x) == 'table' and x[member]
             if type(m) == 'table' and m.ref then
                 local l = f[m.ref] or f[(m.ref:gsub('%.([%a_][%w_]*)$', ':%1'))]
@@ -572,13 +638,15 @@ function M._forms(data, stats, st)
                 local nl = n.range and atr.sl(n.range)
                 if nl and r and nl >= atr.sl(r) and nl <= atr.el(r) then out[#out + 1] = { key = member, to = n.id }; got = got + 1 end
             end
+            -- (a literal whose other arms were left out: which of its same-named functions are these? none is claimed)
+            if t.cut and got ~= lit then for _ = 1, got do out[#out] = nil end; got = 0 end
             if got ~= lit then unnamed = unnamed + math.abs(lit - got) end
         end
         return out, unnamed, unref
     end
     -- the table an indexed read's base names, in function `from` -> t, its id, its var's id, the root's text; `member`
-    -- = the field the call reaches on the arm (depth 2)
-    local function table_at(T, from, base, member)
+    -- = the field the call reaches on the arm (depth 2); `whole` = the base is the table handed whole to an iterator
+    local function table_at(T, from, base, member, whole)
         local root = base
         local path = {}
         while root and LUA_DOT[root:type()] do
@@ -590,7 +658,7 @@ function M._forms(data, stats, st)
         local ue = uses[pos_key(from, { start = { line = sr, char = sc } })]
         local vid = ue and ue.to
         local t, tid
-        if vid and #path == 0 and ue.flds['[]'] then
+        if vid and #path == 0 and ue.flds[whole and '' or '[]'] then
             -- (a call through the arm's FIELD reads the depth-2 roster, merged with field-defined arms)
             tid = vid
             if member then
@@ -611,6 +679,18 @@ function M._forms(data, stats, st)
         if t and (t.path or t.var.name == text(root, T.src)) and #t.arms >= 2 then return t, tid, vid end
         return nil
     end
+    -- (`ipairs` visits 1, 2, … up to the first gap: no `k = …`, no field-defined `function T.x`. A literal that mixes
+    -- the two keeps its integer keys as TEXT, the extractor's litval)
+    local function positional(t)
+        local arms, d, n = {}, type(t.var.data) == 'table' and t.var.data or {}, 0
+        while d[n + 1] ~= nil or d[tostring(n + 1)] ~= nil do n = n + 1 end
+        for _, a in ipairs(t.arms) do
+            local i = not a.node and a.key:match('^%d+$') and tonumber(a.key)
+            if i and i >= 1 and i <= n then arms[#arms + 1] = a end
+        end
+        if #arms == #t.arms then return t end
+        return { var = t.var, arms = arms, path = t.path, own = t.own, cut = true }
+    end
     st.arm_targets, st.tree_of, st.fn_node, st.byid, st.uses = arm_targets, tree_of, fn_node, byid, uses
     for _, c in ipairs(next(cand) and data.calls or {}) do
         local from = c.fn
@@ -623,7 +703,7 @@ function M._forms(data, stats, st)
             if call and fnode then
                 local names = T.scans[fnode:id()]
                 if not names then names = scan_names(fnode, T.src); T.scans[fnode:id()] = names end
-                local d, why, al = dispatch_expr(call, names, T.src)
+                local d, why, al = dispatch_expr(call, names, T.src, nil, fnode)
                 if why then
                     stats.alias_refused = stats.alias_refused + 1
                     -- (which table(s) the refused local reads: their arms MAY be what runs, CART-2345)
@@ -636,7 +716,15 @@ function M._forms(data, stats, st)
                     end
                 end
                 if d then
-                    local t, tid, vid = table_at(T, from, d.base, d.member)
+                    if d.iter then
+                        -- (the builtin, not the file's own: a module-level local or a function of its name)
+                        local l1, c1 = d.iter:start()
+                        local own = st.fns[c.file] and st.fns[c.file][d.each]
+                        if own or uses[pos_key(from, { start = { line = l1, char = c1 } })] then d = nil end
+                    end
+                    local t, tid, vid
+                    if d then t, tid, vid = table_at(T, from, d.base, d.member, d.each) end
+                    if t and d.each == 'ipairs' then t = positional(t); if #t.arms < 2 then t = nil end end
                     if t then
                         local tg, unnamed, unref = arm_targets(t, d.member)
                         st.read_unref(tid, t.var, d.member, unref, c)
@@ -649,7 +737,7 @@ function M._forms(data, stats, st)
                                 -- (already a call edge)
                             elseif not e then
                                 e = { from = from, to = a.to, kind = 'ref', at = {}, inferred = true, dyn = true,
-                                    pop = { rule = 'dispatch-table', tables = { tid }, closed = closed, via = d.via } }
+                                    pop = { rule = d.each and 'dispatch-table-all' or 'dispatch-table', tables = { tid }, closed = closed, via = d.via } }
                                 st.seen[k] = e
                                 data.edges[#data.edges + 1] = e
                                 stats.edges = stats.edges + 1

@@ -122,8 +122,8 @@ local function spelled_root(c)
     return full:match('^([%a_][%w_]*)%[')
 end
 
--- does table record { t, t2 } hold a function at all? (tables2 is every literal with a table in it: mostly plain data)
-local function callable(t, t2)
+--- does table record { t, t2 } hold a function at all? (tables2 is every literal with a table in it: mostly plain data)
+function M.callable(t, t2)
     if t then return true end
     for _, x in pairs(t2.var.data or {}) do
         for _, m in pairs(type(x) == 'table' and x or {}) do
@@ -142,7 +142,7 @@ local function roots(data, st, binds, out)
         local t, t2 = nil, nil
         if e.kind == 'use' and e.from then t, t2 = st.tables[e.to], st.tables2[e.to] end
         local v = (t or t2) and (t or t2).var
-        if v and type(v.file) == 'string' and v.file:match('%.lua$') and (not e.flds or e.flds['']) and callable(t, t2) then
+        if v and type(v.file) == 'string' and v.file:match('%.lua$') and (not e.flds or e.flds['']) and M.callable(t, t2) then
             local w = whole[e.from] or {}; whole[e.from] = w
             w[v.name] = { t = t, t2 = t2, vid = e.to, var = v }
         end
