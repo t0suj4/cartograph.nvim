@@ -55,11 +55,13 @@
 -- an arm whose ref has no node here, a read through a local assigned again, a root that is a parameter / a call's
 -- result / a require. Each names the functions it MAY reach; none is an edge.
 -- A table a REGISTRAR fills (`M.OPS = {}`, `M.OPS[name] = def`) has its arms at the registrar's calls: dispatchreg.lua,
--- run from here over the same state, rule `registry` (CART-2342).
+-- run from here over the same state, rule `registry` (CART-2342). A required MODULE indexed by a key (`M[k](…)`) has what
+-- its file returns: dispatchmod.lua, rule `module-record` (CART-2348).
 local M = {}
 
 --- the population rules this pass mints (a second attach drops them first)
-M.RULES = { ['dispatch-table'] = true, ['dispatch-table-all'] = true, registry = true }
+M.RULES = { ['dispatch-table'] = true, ['dispatch-table-all'] = true, registry = true,
+    ['module-record'] = true }
 
 local atr = require 'cartograph.at'
 local tsutil = require 'cartograph.spec.tsutil'
@@ -328,6 +330,7 @@ function M.attach(data)
     M._forms(data, stats, st)
     stats.registry = require('cartograph.dispatchreg').attach(data, st)
     st.registry = stats.registry
+    stats.modrecord = require('cartograph.dispatchmod').attach(data, st)
     stats.gaps = require('cartograph.dispatchgaps').attach(data, st)
     data.dispatchtab = stats
     return stats

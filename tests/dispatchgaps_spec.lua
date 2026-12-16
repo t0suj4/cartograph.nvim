@@ -105,6 +105,9 @@ test('edges_callers: a dispatch on a parameter / a call\'s result / a require is
             'local N = { a = n1, b = n2 }', 'print(N)', 'return print' },                              -- N leaves, but is not what it returns
         ['usenot.lua'] = { "local other = require 'not'", 'local function viaother(k) return other[k](1) end', 'return viaother' },
         ['use.lua'] = { "local tab = require 'tab'", 'local function viareq(k) return tab[k](1) end', 'return viareq' },
+        ['deep.lua'] = { 'local function d1(x) return x end', 'local function d2(x) return x end',
+            'local D = { a = { go = d1 }, b = { go = d2 } }', 'return D' },
+        ['usedeep.lua'] = { "local deep = require 'deep'", 'local function viadeep(k) return deep[k].go(1) end', 'return viadeep' },
         ['m.lua'] = {
             'local function p1(x) return x end',
             'local function p2(x) return x end',
@@ -136,7 +139,9 @@ test('edges_callers: a dispatch on a parameter / a call\'s result / a require is
     eq(want, sites('m.lua', 'p1'), 'only the functions P is handed to, and not the one that replaces it')
     eq(want, sites('m.lua', 'p2'))
     eq({ 'm.lua:13 call=t C from m.lua:13' }, sites('m.lua', 'c1'))
-    eq({ 'use.lua:2 require=tab T from tab.lua:3' }, sites('tab.lua', 't1'))
+    eq({ 'usedeep.lua:2 require=deep D from deep.lua:3' }, sites('deep.lua', 'd1'))
+    local nt, t = callers('tab.lua', 't1')
+    eq({ 'viareq', {} }, { t.result[1].name, gap_kinds(nt) }, '`tab[k](1)` is followed: a row, no note (CART-2348)')
     eq({}, sites('not.lua', 'n1'), 'the module returns something else')
     vim.fn.delete(root, 'rf')
 end)

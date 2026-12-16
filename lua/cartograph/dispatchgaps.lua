@@ -32,7 +32,7 @@ M.STEP = {
     param = 'receiver typing: flowtype on demand (CART-1621)',
     call = 'receiver typing: flowtype on demand (CART-1621)',
     registry = 'the reader of the list: a loop or an index in the table\'s own file is followed, any other is not',
-    require = 'dispatch over a required module\'s record (CART-2348)',
+    require = 'the module\'s returned record, read where the call is a form dispatchmod follows (CART-2348)',
 }
 
 local LUA_IDENT = { identifier = true }

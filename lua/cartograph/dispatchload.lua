@@ -379,6 +379,8 @@ local function fields_of(st, file)
     return out
 end
 
+M.fields_of = fields_of -- (state: { read, fns = { file -> function nodes }, calls = {} })
+
 --- the loader populations of `data` -> { loaders, sites, edges, rows, globs, read = { file -> true } }
 function M.attach(data)
     local s = { loaders = 0, sites = 0, edges = 0, rows = {}, globs = {}, read = {}, gaps = {} }

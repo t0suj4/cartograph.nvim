@@ -2,6 +2,13 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-16 — a required module indexed by a key reaches the functions it returns (CART-2348)
+
+- `local ops = require 'x'` and `ops[k](…)` (also `pcall(ops[k], …)` and through a once-assigned local): the call now
+  reaches the functions the file returns, hedged rows with prov `population:module-record:open`. A string key selects one;
+  `ops[KIND[k]]`, KIND a table of strings written nowhere else, selects the ones it names. `ops[k].run(…)` is not
+  followed and stays a `dispatch-root-untyped` note. Lua only.
+
 ## 2026-12-16 — `edges_callers` says where a loaded file's callers may be missing (CART-2345)
 
 - Two more notes of premise `dispatch-gap`, never rows. `loader-unfolded`: a call goes through a file loaded by a path
