@@ -115,3 +115,84 @@ test('dispatchreg: a function is a registrar only where its own body writes one 
     eq({ 'M.good>m.lua:3' }, pops(data))
     eq({ 1, 1 }, { data.dispatchtab.registry.registrars, data.dispatchtab.registry.multi })
 end)
+
+-- ── lists (CART-2343): `table.insert(X, fn)` / `X[#X + 1] = fn`, run by a loop ─────────────────────────────────────
+
+local LISTS = {
+    'local M = {}',
+    'M._subs = {}',
+    'local hooks = {}',
+    'M._cbs = {}',
+    'function M.on_focus(fn) table.insert(M._subs, fn) end',
+    'function M.hook(fn) hooks[#hooks + 1] = fn end',
+    'function M.on_cb(fn)',
+    '    M._cbs[#M._cbs + 1] = fn',
+    '    return function () for i, f in ipairs(M._cbs) do if f == fn then table.remove(M._cbs, i); return end end end',
+    'end',
+    'function M.fire(id) for _, fn in ipairs(M._subs) do pcall(fn, id) end end',
+    'function M.run(id) for i = 1, #hooks do hooks[i](id) end end',
+    'function M.cbs() for _, cb in ipairs(M._cbs) do cb.go() end end',
+    'return M',
+}
+
+test('dispatchreg: a loop over a list reaches every function a registrar appended to it, across files (CART-2343)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local data = open({ ['ev.lua'] = LISTS, ['use.lua'] = {
+        "local E = require 'ev'",
+        'local function named(x) return x end',                       -- 1
+        'E.on_focus(function (x) return x end)',                      -- 2
+        'E.on_focus(named)',
+        'E.hook(named)',
+        'E.on_cb({ go = function () end })',                          -- 5
+    }, ['noise.lua'] = { 'local N = {}', 'function N.go(x) return x end', 'return N' } }, true)
+    eq({ 'M.cbs>use.lua:5', 'M.fire>use.lua:1', 'M.fire>use.lua:2', 'M.run>use.lua:1' }, pops(data))
+    eq({ 3, 4, 0 }, { data.dispatchtab.registry.registrars, data.dispatchtab.registry.registrations, data.dispatchtab.registry.unread })
+    eq({}, data.dispatchtab.gaps, 'every list has a followed read')
+end)
+
+test('dispatchreg: an append is `#X + 1` of the table written, or the library table.insert; a string key selects no appended entry (CART-2343)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local data = open({ ['m.lua'] = {
+        'local M = {}',
+        'local A, B, C, D, E, F = {}, {}, {}, {}, {}, {}',
+        'local function f(x) return x end',                                       -- 2
+        'local function g(x) return x end',                                       -- 3
+        'function M.other(fn) A[#B + 1] = fn; return #A end',                     -- B's length: no append to A
+        'function M.mine(fn) local table = M.t; table.insert(B, fn) end',         -- a local `table`
+        'function M.at(fn) table.insert(C, 1, fn) end',                           -- at a position
+        'function M.both(k, fn) D[#D + 1] = fn; D[k] = fn end',                   -- appended AND by key: any key's
+        'function M.htob(k, fn) F[k] = fn; F[#F + 1] = fn end',                   -- in the other order
+        'function M.add(fn) E[#E + 1] = fn end',
+        'function M.set(k, fn) E[k] = fn end',
+        "M.other(f); M.mine(f); M.at(f); M.both('a', f); M.htob('a', f); M.add(f); M.set('k', g)",
+        'function M.ra(i) return A[i](1), B[i](1) end',
+        'function M.rc(i) return C[i](1) end',
+        "function M.rd() return D['z'](1) end",
+        "function M.rf() return F['z'](1) end",
+        "function M.re() return E['k'](1) end",
+        'return M',
+    } })
+    eq({ 'M.rc>m.lua:2', 'M.rd>m.lua:2', 'M.re>m.lua:3', 'M.rf>m.lua:2' }, pops(data))
+end)
+
+test('edges_callers: a function appended to a list whose reader is not followed is a registry-unkeyed note at its registration (CART-2343)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local data = open({ ['ev.lua'] = {
+        'local M = {}',
+        'M._subs = {}',
+        'function M.on(fn) table.insert(M._subs, fn) end',
+        'function M.each(run) return run(M._subs) end',               -- the list leaves: whoever runs it is not seen
+        'return M',
+    }, ['use.lua'] = { "local E = require 'ev'", 'local function named(x) return x end', 'E.on(named)', 'E.on(print)' } })
+    eq({}, pops(data))
+    store.ingest(data)
+    local a = agent.answer(store, 'edges_callers', { ref = { file = 'use.lua', kind = 'function', name = 'named' } })
+    local note
+    for _, x in ipairs(a.notes) do if x.kind == 'registry-unkeyed' then note = x end end
+    assert(note, 'the note is there'); eq('dispatch-gap', note.premise)
+    eq(1, note.evidence.n)
+    local s = note.evidence.sites[1]
+    eq({ 'use.lua', 3, 'E.on', 'M._subs', 1 }, { s.file, s.line, s.call, s.table, s.n_registered })
+    eq({ file = 'ev.lua', line = 1 }, s.table_at)
+    eq(true, a.absence ~= 'absent', 'never a clean absence')
+end)

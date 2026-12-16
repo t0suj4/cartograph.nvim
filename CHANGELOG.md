@@ -2,6 +2,14 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-16 — a list of subscribers reaches the functions appended to it (CART-2343)
+
+- A registrar may also APPEND: `table.insert(M._subs, fn)` or `X[#X + 1] = fn`. The loop that runs the list now reaches
+  every function appended to it, in any file: rows with prov `population:registry:open`.
+- `edges_callers` has a new note, `registry-unkeyed` (premise `dispatch-gap`): this function was appended to a list whose
+  reader was not followed. It names the registering call and the list; nothing is claimed as a row.
+- Fixed: a string-key read of a registry held in a plain local (`D['k'](x)`) was not seen as a read.
+
 ## 2026-12-16 — a table filled by a registrar reaches what was registered (CART-2342)
 
 - Where `M.register(name, def)` writes `M.OPS[name] = def`, the code that reads the table (`M.OPS[k].run(x)`, `T[k](x)`,

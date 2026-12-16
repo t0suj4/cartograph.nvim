@@ -6,11 +6,14 @@
 -- its binding DERIVED from the registrar's own body (CART-1125), never from how a verb is spelled:
 --   registrar     a function R(…, p, …, q, …) whose body writes `X[p] = q`, p and q its own parameters and neither
 --                 assigned again; X a module-level local or a field of one (`M.OPS`), joined by the write's use edge.
+--                 or APPENDS it: `X[#X + 1] = q`, `table.insert(X, q)` — a list, its entries under no key (CART-2343).
 --   registration  a call the GRAPH resolves to R, read off its own tree: the argument at q is a function (a literal, or
 --                 the name of one in that file), or a table whose fields are functions (`{ run = function … }`); a
 --                 string literal at p is its key.
 --   dispatch      every form dispatchtab reads (`X[k](…)`, `X[k].run(…)`, pcall, a once-assigned local, a loop's
---                 value), in X's own file. A string-literal key selects the registrations of that key.
+--                 value), in X's own file. A string-literal key selects the registrations of that key, and no
+--                 appended one. An appended function whose list has no read this pass follows is a `registry-unkeyed`
+--                 gap (dispatchgaps.lua): where it went in, and no row.
 -- WHAT IT WRITES: hedged `ref` edges, `pop = { rule = 'registry', tables = { X }, closed = false }`. ALWAYS OPEN: a
 -- public registrar can be called from outside the tree.
 -- REFUSED, AND COUNTED: a registrar that writes q into two tables (`multi`); an argument that names no function here — a
@@ -30,6 +33,8 @@ local LUA_LITFN = { function_definition = true }
 local LUA_TABLE = { table_constructor = true }
 local LUA_FIELD = { field = true }
 local LUA_STRING = { string = true }
+local LUA_BINARY = { binary_expression = true }
+local LUA_UNARY = { unary_expression = true }
 
 local function text(n, src) return vim.treesitter.get_node_text(n, src) end
 local function litkey(n, src) -- a string literal's value | nil
@@ -54,7 +59,27 @@ local function table_id(T, st, from, base)
     return field and (v.id .. '.' .. field) or v.id, v, field
 end
 
--- the registry function node `g` fills: `X[p] = q` in its own body -> { id, var, field, p, q } | nil, why
+-- `#X + 1` over the same spelling of X
+local function is_next(k, base, src)
+    if not (k and LUA_BINARY[k:type()] and k:named_child_count() == 2) then return false end
+    local l, r = k:named_child(0), k:named_child(1)
+    return text(k, src):match('%+%s*1$') ~= nil and text(r, src) == '1' and LUA_UNARY[l:type()]
+        and text(l, src):gsub('%s', '') == '#' .. text(base, src)
+end
+-- `table.insert(X, q)` / `table.insert(X, i, q)`, the library's -> X, q's node
+local function inserted(T, st, g, names, n)
+    local DT = require 'cartograph.dispatchtab'
+    local f, args = n:field('name')[1], n:field('arguments')[1]
+    if not (f and args and text(f, T.src) == 'table.insert') or names.table then return nil end
+    local l, c = f:start()
+    if st.uses[DT._pos_key(g.id, { start = { line = l, char = c } })] then return nil end -- (the file's own `table`)
+    local k = args:named_child_count()
+    if k ~= 2 and k ~= 3 then return nil end
+    return DT._strip(args:named_child(0)), DT._strip(args:named_child(k - 1))
+end
+
+-- the registry function node `g` fills: `X[p] = q` in its own body -> { id, var, field, p (nil: no key), q, list } |
+-- nil, why
 local function registrar(T, st, g)
     local DT = require 'cartograph.dispatchtab'
     local fnode = st.fn_node(T, g)
@@ -69,6 +94,14 @@ local function registrar(T, st, g)
         if r and r.why == 'parameter' and r.decls == 0 and #r.at == 1 then pos[text(p, T.src)] = i end
     end
     local hit, multi
+    local function put(base, p, q)
+        local id, var, field = table_id(T, st, g.id, base)
+        if not id then return end
+        if hit and (hit.id ~= id or hit.q ~= q) then multi = true; return end
+        -- (one table, written by a key AND appended to: an entry of it may be any key's)
+        local mixed = hit and hit.p ~= p
+        hit = { id = id, var = var, field = field, p = not mixed and p or nil, q = q, list = p == nil and not mixed }
+    end
     local function walk(n)
         if LUA_FUNCTION[n:type()] then return end -- (its writes are its own: their use edge is the nested function's, so
         -- table_id would refuse them too; this only saves the walk)
@@ -78,13 +111,15 @@ local function registrar(T, st, g)
                 local tg, v = l:named_child(0), DT._strip(r:named_child(0))
                 local k = LUA_IDX[tg:type()] and DT._strip(tg:field('field')[1])
                 local p = k and LUA_IDENT[k:type()] and pos[text(k, T.src)]
-                local q = p and v and LUA_IDENT[v:type()] and pos[text(v, T.src)]
-                if q and p ~= q then
-                    local id, var, field = table_id(T, st, g.id, DT._strip(tg:field('table')[1]))
-                    if id and hit and (hit.id ~= id or hit.q ~= q) then multi = true
-                    elseif id then hit = { id = id, var = var, field = field, p = p, q = q } end
-                end
+                local q = k and v and LUA_IDENT[v:type()] and pos[text(v, T.src)]
+                local base = q and DT._strip(tg:field('table')[1])
+                if q and p and p ~= q then put(base, p, q)
+                elseif q and is_next(k, base, T.src) then put(base, nil, q) end
             end
+        elseif LUA_CALL[n:type()] then
+            local base, v = inserted(T, st, g, names, n)
+            local q = v and LUA_IDENT[v:type()] and pos[text(v, T.src)]
+            if q then put(base, nil, q) end
         end
         for _, c in tsutil.inamed, n, -1 do walk(c) end
     end
@@ -98,12 +133,26 @@ end
 function M.attach(data, st)
     local DT = require 'cartograph.dispatchtab'
     local s = { registrars = 0, registrations = 0, unread = 0, multi = 0, sites = 0, tables = {}, rows = {} }
-    -- the functions that write into a table by a computed key, and are called with two arguments or more
+    -- the functions that write into a table by a computed key (an append reads the table too), or `table.insert` one of
+    -- their parameters into one; and are called
     local writes, called = {}, {}
+    local function lua_fn(n) return n and n.kind ~= 'module' and type(n.file) == 'string' and n.file:match('%.lua$') end
     for _, e in ipairs(data.edges or {}) do
         local n = e.kind == 'use' and e.flds and st.vars[e.to] and st.byid[e.from]
-        if n and n.kind ~= 'module' and n.params and #n.params >= 2 and type(n.file) == 'string' and n.file:match('%.lua$') then
-            for _, m in pairs(e.flds) do if m >= 2 then writes[n.id] = n end end
+        if lua_fn(n) and n.params and #n.params >= 1 then
+            for f, m in pairs(e.flds) do
+                if m >= 2 and (#n.params >= 2 or (m >= 6 and (m % 2 == 1 or (f == '[]' and e.flds[''])))) then writes[n.id] = n end
+            end
+        end
+    end
+    local argv = require 'cartograph.argv'
+    for _, c in ipairs(data.calls) do
+        local n = c.full == 'table.insert' and c.fn and not writes[c.fn] and st.byid[c.fn]
+        if lua_fn(n) and n.params then
+            local into, last = argv.at(c, 1), argv.at(c, 3) or argv.at(c, 2)
+            if into and (into.k == 'local' or into.k == 'field') and last and last.k == 'local' and vim.tbl_contains(n.params, last.name) then
+                writes[n.id] = n
+            end
         end
     end
     local order = {}
@@ -178,7 +227,8 @@ function M.attach(data, st)
                     local fnode = c.fn and st.fn_node(T, st.byid[c.fn])
                     local names = fnode and T.scans[fnode:id()]
                     if fnode and not names then names = DT._scan_names(fnode, T.src); T.scans[fnode:id()] = names end
-                    local arm = { key = litkey(DT._strip(args:named_child(r.p - 1)), T.src), fields = {}, file = c.file, line = c.line }
+                    local arm = { key = r.p and litkey(DT._strip(args:named_child(r.p - 1)), T.src), list = r.list, fields = {},
+                        file = c.file, line = c.line, call = c.full or c.callee }
                     local got = false
                     if LUA_TABLE[v:type()] then
                         for _, f in tsutil.inamed, v, -1 do
@@ -208,7 +258,7 @@ function M.attach(data, st)
     for _, e in ipairs(data.edges or {}) do
         if e.kind == 'use' and e.flds and st.byid[e.from] and st.byid[e.from].kind ~= 'module' then
             for f in pairs(e.flds) do
-                if s.tables[(f == '[]' or f == '') and e.to or (e.to .. '.' .. f)] then reads[e.from] = true end
+                if s.tables[e.to] or s.tables[e.to .. '.' .. f] then reads[e.from] = true end -- (`X['k']` is field `k` of X)
             end
         end
     end
@@ -235,14 +285,15 @@ function M.attach(data, st)
                     for _, a in ipairs(t.arms) do
                         local to = nil
                         if d.member then to = a.fields[d.member] else to = a.to end
-                        -- (a registration under a key that is no literal may be any key's)
-                        if to and not seen[to] and not (key and a.key and a.key ~= key) then
+                        -- (a registration under a key that is no literal may be any key's; an appended one has no string key)
+                        if to and not seen[to] and not (key and (a.list or (a.key and a.key ~= key))) then
                             seen[to] = true
                             n = n + 1
                             st.mint(c, to, id, 'registry', false, d.via)
                         end
                     end
                     if n > 0 then
+                        t.read = true
                         s.sites = s.sites + 1
                         s.rows[#s.rows + 1] = { file = c.file, line = c.line, call = c.full or c.callee, table = id, key = key,
                             member = d.member, arms = #t.arms, named = n, via = d.via }

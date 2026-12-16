@@ -13,8 +13,11 @@
 --   dispatch-root-untyped      `t[k](x)` where t is a PARAMETER, a CALL's result or a REQUIRE. Made only where a table of
 --                              functions is seen to arrive: T passed at that parameter, returned by that function, or
 --                              returned by that module. Everything else would put every such site on every function.
+--   registry-unkeyed           a registrar APPENDS this function to a list (`table.insert(X, fn)`, dispatchreg.lua) and no
+--                              read of X that calls an entry was followed: no key tells the entries apart, so whoever
+--                              runs the list may call it. A list with a followed loop has rows instead (CART-2343).
 --
--- LUA ONLY for the last two (dispatchtab reads those forms off the lua tree). ⚠ SESSION-LIVE, like dispatchtab.
+-- LUA ONLY for the last three (dispatchtab reads those forms off the lua tree). ⚠ SESSION-LIVE, like dispatchtab.
 local M = {}
 
 local atr = require 'cartograph.at'
@@ -28,6 +31,7 @@ M.STEP = {
     alias = 'flow-sensitive values for the local (dispatchtab follows a local assigned once)',
     param = 'receiver typing: flowtype on demand (CART-1621)',
     call = 'receiver typing: flowtype on demand (CART-1621)',
+    registry = 'the reader of the list: a loop or an index in the table\'s own file is followed, any other is not',
     require = 'dispatch over a required module\'s record (CART-2348)',
 }
 
@@ -256,12 +260,29 @@ local function roots(data, st, binds, out)
     end
 end
 
+-- the functions appended to a list that no followed read calls
+local function unkeyed(reg, out)
+    for id, t in pairs(reg and reg.tables or {}) do
+        for _, a in ipairs(not t.read and t.arms or {}) do
+            if a.list then
+                local to = { a.to }
+                for _, f in pairs(a.fields) do to[#to + 1] = f end
+                table.sort(to)
+                out[#out + 1] = { kind = 'registry-unkeyed', file = a.file, line = a.line, call = a.call, table = id,
+                    tname = t.var.name .. (t.field and ('.' .. t.field) or ''), n = #t.arms,
+                    from = { file = t.var.file, line = t.var.range and atr.sl(t.var.range) }, to = to, step = M.STEP.registry }
+            end
+        end
+    end
+end
+
 --- the gaps of one dispatchtab.attach -> a list, ordered by kind, site and table (0-based lines)
 function M.attach(data, st)
     local out, binds = {}, imports(data)
     unnamed_arms(data, st, binds, out)
     aliases(st, out)
     roots(data, st, binds, out)
+    unkeyed(st.registry, out)
     local function key(g)
         return ('%s\31%s\31%08d\31%s\31%s\31%s\31%s:%08d'):format(g.kind, g.file, g.line or 0, g.call or '', g.table or '',
             (g.member or '') .. '.' .. (g.key or ''), g.from and g.from.file or '', g.from and g.from.line or 0)

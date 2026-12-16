@@ -2042,8 +2042,9 @@ local GAP_WHY = {
     ['unnamed-arm'] = '%d dispatch table arm(s) are spelled like this function and have no node in the table\'s file (an import, or several same-named definitions): the reads of those tables may call it, and none is a row',
     ['dispatch-alias-unfollowed'] = '%d call(s) go through a local that holds a table\'s arm on some paths and another value on others: each may call this function, an arm of that table, and none is a row',
     ['dispatch-root-untyped'] = '%d call(s) index a parameter, a call\'s result or a required module at which a table holding this function is seen to arrive: each may call it, and none is a row',
+    ['registry-unkeyed'] = '%d call(s) append this function to a list whose reader was not followed: whatever runs the list may call it, and none is a row',
 }
-local GAP_ORDER = { 'unnamed-arm', 'dispatch-alias-unfollowed', 'dispatch-root-untyped' }
+local GAP_ORDER = { 'unnamed-arm', 'dispatch-alias-unfollowed', 'dispatch-root-untyped', 'registry-unkeyed' }
 local function gap_notes(store, n, notes)
     local idx = per_gen(store, '_gaps_by_fn', function (_, data)
         local t = {}
@@ -2070,6 +2071,8 @@ local function gap_notes(store, n, notes)
                 elseif kind == 'dispatch-alias-unfollowed' then
                     s.name, s.reason, s.read_line, s.also_lines = g.name, g.why, g.read + 1, {}
                     for j, x in ipairs(g.also) do s.also_lines[j] = x + 1 end
+                elseif kind == 'registry-unkeyed' then
+                    s.n_registered, s.table_at = g.n, { file = g.from.file, line = (g.from.line or 0) + 1 }
                 else
                     s.root, s.bind = g.root, g.bind
                     s.arrives = { file = g.from.file, line = (g.from.line or 0) + 1 }

@@ -291,7 +291,7 @@ ok  verb  graph  subject  result  tier  absence  absence_why  notes  refusal
   drift), `headline-scope`, `tier-order-disputed`, `staged`, and on `edges_callers`
   `passed-by-value` (the hand-off sites behind those rows) and `passed-undecided` (hand-offs
   spelling the name through a receiver the binding cannot decide: maybe callers, never rows), and
-  `unnamed-arm` / `dispatch-alias-unfollowed` / `dispatch-root-untyped` (dispatch-table reads that
+  `unnamed-arm` / `dispatch-alias-unfollowed` / `dispatch-root-untyped` / `registry-unkeyed` (dispatch-table reads that
   may reach it, each with the `step` that would decide it: maybe callers, never rows).
 - Addressing: every verb taking an `id` also takes a durable `ref`
   (`{file, kind, name, ordinal?, witness?}`). A stale ref **refuses** with rule

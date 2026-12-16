@@ -327,6 +327,7 @@ function M.attach(data)
     end
     M._forms(data, stats, st)
     stats.registry = require('cartograph.dispatchreg').attach(data, st)
+    st.registry = stats.registry
     stats.gaps = require('cartograph.dispatchgaps').attach(data, st)
     data.dispatchtab = stats
     return stats
