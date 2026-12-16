@@ -276,7 +276,7 @@ function M.attach(data, st)
                 local names = call and T.scans[fnode:id()]
                 if call and not names then names = DT._scan_names(fnode, T.src); T.scans[fnode:id()] = names end
                 local d = call and DT._dispatch_expr(call, names, T.src, true, fnode)
-                if d and d.iter and st.own_iterator(c.file, c.fn, d) then d = nil end
+                if d and d.iter and st.own_iterator(c.file, d) then d = nil end
                 local id = d and table_id(T, st, c.fn, d.base)
                 local t = id and s.tables[id]
                 if t then

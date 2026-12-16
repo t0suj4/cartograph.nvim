@@ -103,3 +103,31 @@ test('dispatchtab: the nearest loop decides; a numeric read of a positional tabl
         'M.near>b1:5 dispatch-table-all:open', 'M.near>b2:6 dispatch-table-all:open' }, pops(data))
     vim.fn.delete(root, 'rf')
 end)
+
+test('dispatchtab: a file-level local that IS the builtin iterator is the builtin, and any other is not (CART-2409)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local function edges(head, tail)
+        local root = vim.fn.tempname(); vim.fn.mkdir(root, 'p')
+        local fd = assert(io.open(root .. '/m.lua', 'w'))
+        fd:write(table.concat({ head,
+            'local T = { { run = function (x) return x end }, { run = function (x) return x end } }',
+            'local function all(x) for _, t in ipairs(T) do t.run(x) end end',
+            tail or '', 'return all' }, '\n') .. '\n'); fd:close()
+        local data = require('cartograph.providers.treesitter').extract(root); data.root = root
+        require('cartograph.dispatchtab').attach(data)
+        vim.fn.delete(root, 'rf')
+        local n = 0
+        for _, e in ipairs(data.edges) do if e.pop and e.pop.rule == 'dispatch-table-all' then n = n + 1 end end
+        return n
+    end
+    for _, head in ipairs({ 'local ipairs = ipairs', 'local pairs, ipairs = pairs, ipairs', 'local ipairs = _G.ipairs',
+        'local function f() local ipairs = nil; return ipairs end local ipairs = ipairs' }) do
+        eq(2, edges(head), head)
+    end
+    for _, head in ipairs({ 'local ipairs = pairs', 'local ipairs, pairs = pairs, ipairs', 'local ipairs = my.ipairs', 'local ipairs',
+        'local ipairs = ipairs; local ipairs = my',
+        'local ipairs = my; local ipairs = ipairs' }) do
+        eq(0, edges(head), head)
+    end
+    eq(0, edges('local ipairs = ipairs', 'function set(f) ipairs = f end'), 'assigned again later')
+end)

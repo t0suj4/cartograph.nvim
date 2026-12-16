@@ -2,6 +2,12 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-17 — a loop through a file's own alias of `ipairs` is followed (CART-2409)
+
+- `local ipairs, pairs = ipairs, pairs` at the top of a file, the addon idiom: a loop over a table of functions written
+  with that name is now followed like the builtin's. Any other binding of the name in the file refuses, as before; a
+  `local ipairs` with no value, which was taken for the builtin, now refuses too.
+
 ## 2026-12-16 — a required module indexed by a key reaches the functions it returns (CART-2348)
 
 - `local ops = require 'x'` and `ops[k](…)` (also `pcall(ops[k], …)` and through a once-assigned local): the call now

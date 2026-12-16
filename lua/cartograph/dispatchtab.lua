@@ -431,6 +431,40 @@ end
 local LUA_FOR = { for_statement = true }
 local LUA_FOR_IN = { for_generic_clause = true }
 local ITER = { ipairs = true, pairs = true }
+-- is `nm` the builtin in this file? It is where the file binds the name nowhere, and where its one binding is the builtin
+-- itself: `local ipairs, pairs = ipairs, pairs` at the chunk, the addon idiom (CART-2409). A second declaration, an
+-- assignment anywhere, a declaration with no value, or any other value: no
+local LUA_FN_NODE = { function_declaration = true, function_definition = true }
+local LUA_SET = { assignment_statement = true }
+local LUA_LOCAL = { variable_declaration = true }
+local function is_builtin(root, src, nm)
+    local n, is = 0, false
+    local function walk(x, infn, declared)
+        local ty = x:type()
+        if LUA_FN_NODE[ty] then
+            local f = x:field('name')[1]
+            if f and text(f, src) == nm then n = n + 2 end
+            infn = true
+        elseif LUA_SET[ty] and not (declared and infn) then -- (a function's own local is another name)
+            local l, r = x:named_child(0), x:named_child(1)
+            for i = 0, (l and l:named_child_count() or 0) - 1 do
+                if text(l:named_child(i), src) == nm then
+                    local v = r and r:named_child(i)
+                    v = v and text(v, src)
+                    n = n + 1
+                    is = v == nm or v == '_G.' .. nm
+                end
+            end
+        elseif LUA_LOCAL[ty] and not infn and x:named_child(0) and LUA_VARLIST[x:named_child(0):type()] then
+            for i = 0, x:named_child(0):named_child_count() - 1 do
+                if text(x:named_child(0):named_child(i), src) == nm then n = n + 2 end -- (declared with no value)
+            end
+        end
+        for i = 0, x:named_child_count() - 1 do walk(x:named_child(i), infn, LUA_LOCAL[ty] ~= nil) end
+    end
+    walk(root, false, false)
+    return n == 0 or (n == 1 and is)
+end
 -- the table a loop hands the name `nm` out of, at `call` inside function node `fnode`: the nearest enclosing
 -- `for _, nm in ipairs(T)` -> T's node, the iterator's name, its node | nil. A nearer loop that binds nm any other way
 -- (its key, a numeric for, another iterator) stops the search: that loop is what nm is
@@ -719,10 +753,15 @@ function M._forms(data, stats, st)
         if #arms == #t.arms then return t end
         return { var = t.var, arms = arms, path = t.path, own = t.own, cut = true }
     end
-    -- (a loop's `ipairs` / `pairs` is the file's own, a module-level local or a function of its name: not the builtin)
-    function st.own_iterator(file, from, d)
-        local l, c = d.iter:start()
-        return (st.fns[file] and st.fns[file][d.each]) or uses[pos_key(from, { start = { line = l, char = c } })]
+    -- (a loop's `ipairs` / `pairs` is the file's own, a module-level local or a function of its name: not the builtin,
+    -- unless that local is the builtin under its own name)
+    function st.own_iterator(file, d)
+        if st.fns[file] and st.fns[file][d.each] then return true end
+        local T = tree_of(file)
+        if not T then return true end
+        T.alias = T.alias or {}
+        if T.alias[d.each] == nil then T.alias[d.each] = is_builtin(T.root, T.src, d.each) end
+        return not T.alias[d.each]
     end
     st.arm_targets, st.tree_of, st.fn_node, st.byid, st.uses = arm_targets, tree_of, fn_node, byid, uses
     for _, c in ipairs(next(cand) and data.calls or {}) do
@@ -750,7 +789,7 @@ function M._forms(data, stats, st)
                 end
                 if d then
                     if d.iter then
-                        if st.own_iterator(c.file, from, d) then d = nil end
+                        if st.own_iterator(c.file, d) then d = nil end
                     end
                     local t, tid, vid
                     if d then t, tid, vid = table_at(T, from, d.base, d.member, d.each) end
