@@ -6,7 +6,7 @@
 --     bench.bootstrap()
 --
 -- `debug.getinfo(1, 'S').source` is `@` and the file's own path: a constant per file. So the argument folds — through
--- locals assigned once, `..`, `:sub` / `:match` / `or`, vim.fn.fnamemodify / vim.fs.dirname — to a file of this tree:
+-- locals assigned once, `..`, `:sub` / `:match` / `:gsub` / `or`, vim.fn.fnamemodify / vim.fs.dirname — to a file of this tree:
 --   the load        an `import` edge, `inferred`, `via = 'self-path'`, with the name it is bound to
 --   `bench.f()`     where bench is that local, assigned once, or the load itself (`dofile(here .. 'x.lua').f()`): the
 --                   one function `M.f` of the loaded file, M the name the file returns. A call the graph left without a
@@ -104,6 +104,11 @@ local function value_of(T, at, nm)
     return r and r.n == 1 and r.init or nil
 end
 
+--- a binary expression's operator, as written
+function M.operator(T, e)
+    return T.src:sub(select(3, e:named_child(0):end_()) + 1, select(3, e:named_child(1):start())):match('^%s*(.-)%s*$')
+end
+
 -- the string expression `e` folds to | false (a match that fails) | nil, why
 local function fold(T, e, depth)
     local DT = require 'cartograph.dispatchtab'
@@ -121,7 +126,7 @@ local function fold(T, e, depth)
         return fold(T, v, depth + 1)
     elseif LUA_BINARY[ty] then
         local l, r = e:named_child(0), e:named_child(1)
-        local op = src:sub(select(3, l:end_()) + 1, select(3, r:start())):match('^%s*(.-)%s*$')
+        local op = M.operator(T, e)
         if op ~= '..' and op ~= 'or' then return nil, 'unknown' end
         local a, why = fold(T, l, depth + 1)
         if a == nil then return nil, why end
@@ -165,12 +170,30 @@ local function fold(T, e, depth)
                 local c = arg[1]:field('content')[1]
                 local ok, got = pcall(string.match, s, c and text(c, src) or '')
                 if ok then return type(got) == 'string' and got or false end
+            elseif m == 'gsub' and #arg == 2 and LUA_STRING[arg[1]:type()] and LUA_STRING[arg[2]:type()] then
+                local a, b = arg[1]:field('content')[1], arg[2]:field('content')[1]
+                local ok, got = pcall(string.gsub, s, a and text(a, src) or '', b and text(b, src) or '')
+                if ok then return got end
             end
         end
         return nil, 'unknown'
     end
     return nil, 'unknown'
 end
+
+--- a folded path -> the path relative to the tree's root ('' the root itself) | nil (not absolute, or not under it)
+function M.relative(p)
+    local full = p:sub(1, 1) == '/' and normal(p)
+    if full == ROOT then return '' end
+    return full and full:sub(1, #ROOT + 1) == ROOT .. '/' and full:sub(#ROOT + 2) or nil
+end
+--- a file's tree as fold / value_of read it | nil
+function M.parse(read, file)
+    local src = read(file)
+    local root = src and require('cartograph.parsecache').root(src, 'lua')
+    return root and { root = root, src = src, file = file, scans = {}, chunk = chunk_names(root, src) } or nil
+end
+M.fold, M.value_of = fold, value_of
 
 -- the name a file returns: `return M`
 local function returned(root, src)
@@ -210,16 +233,11 @@ function M.attach(data)
         elseif e.kind == 'import' then imports[e.from .. '\31' .. e.to] = true end
     end
     local read = require('cartograph.source').text_reader(data)
-    local function parse(file)
-        local src = read(file)
-        local root = src and require('cartograph.parsecache').root(src, 'lua')
-        return root and { root = root, src = src, file = file, scans = {} } or nil
-    end
+    local function parse(file) return M.parse(read, file) end
     local ret = {} -- file -> the name it returns | false
     for _, file in ipairs(files) do
         local T = parse(file)
         if T then
-            T.chunk = chunk_names(T.root, T.src)
             local target = {} -- the load's node id -> file | false
             local function load_of(call) -- a `dofile(…)` node -> the file of this tree it loads
                 local id = call:id()
@@ -231,8 +249,7 @@ function M.attach(data)
                 if a then p, why = fold(T, a, 0) end
                 s.loads = s.loads + 1
                 if p then
-                    local full = p:sub(1, 1) == '/' and normal(p)
-                    local rel = full and full:sub(1, #ROOT + 1) == ROOT .. '/' and full:sub(#ROOT + 2)
+                    local rel = M.relative(p)
                     if p:sub(1, 1) ~= '/' then why = 'cwd'
                     elseif rel and modules[rel] then target[id] = rel; why = nil
                     else why = 'outside' end

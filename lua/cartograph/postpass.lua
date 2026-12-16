@@ -167,6 +167,11 @@ M.PASSES = {
     { name = 'dispatchtab',
         run = function (data) return require('cartograph.dispatchtab').attach(data) end,
         say = function (s) return require('cartograph.dispatchtab').summary(s), INFO end },
+    -- a directory of modules a loader globs and dofiles: the calls on a loaded record reach every listed file's function
+    -- of that field (CART-2344). After loadpath, whose links carry records between files
+    { name = 'dispatchload',
+        run = function (data) return require('cartograph.dispatchload').attach(data) end,
+        say = function (s) return require('cartograph.dispatchload').summary(s), INFO end },
     -- a configured database: its tables join the graph and the code's SQL entities link to them (session pass)
     { name = 'dblink',
         run = function (data) return require('cartograph.dblink').attach(data) end,

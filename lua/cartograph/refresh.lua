@@ -510,6 +510,8 @@ function M.files(rels, opts)
     local adapter_touched = {}
     stats.bindings_reused = M.relink(data, { reuse_bindings = stats.path == 'cutoff' and stats.calls_same,
         touched = adapter_touched }) or nil
+    -- (a loader's population is a directory's contents: a file added, edited or gone there re-derives it, CART-2344)
+    require('cartograph.dispatchload').refresh(data, rels)
     if next(adapter_touched) then
         local seen = {}
         for _, f in ipairs(stats.dirty or {}) do seen[f] = true end

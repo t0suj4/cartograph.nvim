@@ -2,6 +2,15 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-16 — a directory of modules a loader globs and runs is followed (CART-2344)
+
+- `for _, path in ipairs(vim.fn.globpath(dir, '*.lua', false, true)) do local ok, d = pcall(dofile, path) …`, and later
+  `d.derive(x)` or `pcall(d.derive, x)`: the call now reaches the `derive` of every file the directory holds, through the
+  lists, maps, returns and arguments the record passes on the way, across files. Rows have prov `population:loader:open`.
+  A directory outside the tree (the user's config, an argument) is named in `data.dispatchload.globs[i].outside`.
+- A save that adds, edits or removes a file in such a directory re-derives these rows.
+- A loader asked for one entry by its name still reaches every entry. Lua only.
+
 ## 2026-12-16 — a file loaded by a path built from its loader's own location is followed (CART-2344)
 
 - `local here = debug.getinfo(1, 'S').source:sub(2):match('^(.*)/[^/]*$')` and `dofile(here .. '/bench.lua')`: the path
