@@ -2,6 +2,13 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-16 — a file loaded by a path built from its loader's own location is followed (CART-2344)
+
+- `local here = debug.getinfo(1, 'S').source:sub(2):match('^(.*)/[^/]*$')` and `dofile(here .. '/bench.lua')`: the path
+  now folds to the file. The load is a hedged import (`via = self-path`), and `bench.f()` through the local it is bound to
+  (or on the load itself) reaches `f` in that file: rows with prov `self-path`, tier `inferred`. Paths built from the
+  working directory, an argument or a glob are not folded; `data.loadpath.why` counts them by reason. Lua only.
+
 ## 2026-12-16 — a list of subscribers reaches the functions appended to it (CART-2343)
 
 - A registrar may also APPEND: `table.insert(M._subs, fn)` or `X[#X + 1] = fn`. The loop that runs the list now reaches

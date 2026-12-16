@@ -157,6 +157,11 @@ M.PASSES = {
     { name = 'erlvariants',
         run = function (data) return require('cartograph.erlvariants').attach(data) end,
         say = function (s) return require('cartograph.erlvariants').summary(s), INFO end },
+    -- a file loaded by a path built from the loader's own location (`dofile(here .. 'bench.lua')`): the import, and the
+    -- calls through the local it is bound to (CART-2344). Before dispatchtab, whose notes read the import bindings
+    { name = 'loadpath',
+        run = function (data) return require('cartograph.loadpath').attach(data) end,
+        say = function (s) return require('cartograph.loadpath').summary(s), INFO end },
     -- ★ A DICT OF CALLABLES IS A SWITCH (CART-0470): a dynamic `T[k](...)` whose T binds a module-level table literal of
     -- functions reaches its arms — hedged edges with the table as provenance, closed or open; the call stays dynamic
     { name = 'dispatchtab',
