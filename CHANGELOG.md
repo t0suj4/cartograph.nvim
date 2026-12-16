@@ -2,6 +2,13 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-16 — a table filled by a registrar reaches what was registered (CART-2342)
+
+- Where `M.register(name, def)` writes `M.OPS[name] = def`, the code that reads the table (`M.OPS[k].run(x)`, `T[k](x)`,
+  `pcall(T[k], …)`, through a local or in a loop) now reaches every function the registrar's calls hand it, in any file:
+  hedged rows with prov `population:registry:open`. The registrar is recognised by its body, never by its name, and only
+  calls the graph resolves to it count. A string-literal key selects its own registrations. Lua only.
+
 ## 2026-12-16 — a loop over a table of functions reaches the functions it calls (CART-2340)
 
 - `for _, p in ipairs(M.PASSES) do p.run(x) end` (also `pairs`, `h(x)` over a list of functions, and `pcall(p.run, x)`) now

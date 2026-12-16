@@ -54,7 +54,12 @@
 -- ★ WHAT THIS PASS COULD NOT FOLLOW IS RECORDED, NOT ONLY COUNTED (CART-2345): `stats.gaps`, made by dispatchgaps.lua —
 -- an arm whose ref has no node here, a read through a local assigned again, a root that is a parameter / a call's
 -- result / a require. Each names the functions it MAY reach; none is an edge.
+-- A table a REGISTRAR fills (`M.OPS = {}`, `M.OPS[name] = def`) has its arms at the registrar's calls: dispatchreg.lua,
+-- run from here over the same state, rule `registry` (CART-2342).
 local M = {}
+
+--- the population rules this pass mints (a second attach drops them first)
+M.RULES = { ['dispatch-table'] = true, ['dispatch-table-all'] = true, registry = true }
 
 local atr = require 'cartograph.at'
 local tsutil = require 'cartograph.spec.tsutil'
@@ -83,7 +88,7 @@ function M.attach(data)
     if data.dispatchtab and data.edges then
         local keep = {}
         for _, e in ipairs(data.edges) do
-            if not ((e.pop and (e.pop.rule == 'dispatch-table' or e.pop.rule == 'dispatch-table-all')) or e.dkey) then keep[#keep + 1] = e end
+            if not ((e.pop and M.RULES[e.pop.rule]) or e.dkey) then keep[#keep + 1] = e end
         end
         data.edges = keep
     end
@@ -302,7 +307,26 @@ function M.attach(data)
     local st = { tables = tables, owned = owned, open = open, called = called, seen = seen,
         targets = targets, nested = nested, fns = fns, vars = vars, tables2 = tables2, read_unref = read_unref,
         unrefs = unrefs, aliased = {} }
+    -- one hedged edge per (caller, arm) pair, its sites and its tables merged; a pair the graph already holds gets none
+    function st.mint(c, to, tid, rule, closed, via)
+        local from = c.fn or c.file
+        local k = from .. '\31' .. to
+        local e = seen[k]
+        if called[k] then return end -- (already a call edge)
+        if not e then
+            e = { from = from, to = to, kind = 'ref', at = {}, inferred = true, dyn = true,
+                pop = { rule = rule, tables = { tid }, closed = closed, via = via } }
+            seen[k] = e
+            data.edges[#data.edges + 1] = e
+            stats.edges = stats.edges + 1
+        elseif not vim.tbl_contains(e.pop.tables, tid) then
+            e.pop.tables[#e.pop.tables + 1] = tid
+            e.pop.closed = e.pop.closed and closed
+        end
+        e.at[#e.at + 1] = c.at
+    end
     M._forms(data, stats, st)
+    stats.registry = require('cartograph.dispatchreg').attach(data, st)
     stats.gaps = require('cartograph.dispatchgaps').attach(data, st)
     data.dispatchtab = stats
     return stats
@@ -464,9 +488,9 @@ local function dispatch_expr(call, names, src, f0, fnode)
     end
     if not (e and LUA_IDX[e:type()]) then return nil end
     if via == nil and member == nil and not f0 then return nil end -- (`T[k](...)` itself: F0, the loop above)
-    return { base = strip(e:field('table')[1]), member = member, via = via or (member and 'depth2') or 'f0' }
+    return { base = strip(e:field('table')[1]), key = strip(e:field('field')[1]), member = member, via = via or (member and 'depth2') or 'f0' }
 end
-M._scan_names, M._dispatch_expr, M._strip, M._text = scan_names, dispatch_expr, strip, text
+M._scan_names, M._dispatch_expr, M._strip, M._pos_key = scan_names, dispatch_expr, strip, pos_key
 
 --- the extended forms (CART-2339) over the shared state of M.attach
 function M._forms(data, stats, st)
@@ -691,6 +715,11 @@ function M._forms(data, stats, st)
         if #arms == #t.arms then return t end
         return { var = t.var, arms = arms, path = t.path, own = t.own, cut = true }
     end
+    -- (a loop's `ipairs` / `pairs` is the file's own, a module-level local or a function of its name: not the builtin)
+    function st.own_iterator(file, from, d)
+        local l, c = d.iter:start()
+        return (st.fns[file] and st.fns[file][d.each]) or uses[pos_key(from, { start = { line = l, char = c } })]
+    end
     st.arm_targets, st.tree_of, st.fn_node, st.byid, st.uses = arm_targets, tree_of, fn_node, byid, uses
     for _, c in ipairs(next(cand) and data.calls or {}) do
         local from = c.fn
@@ -717,10 +746,7 @@ function M._forms(data, stats, st)
                 end
                 if d then
                     if d.iter then
-                        -- (the builtin, not the file's own: a module-level local or a function of its name)
-                        local l1, c1 = d.iter:start()
-                        local own = st.fns[c.file] and st.fns[c.file][d.each]
-                        if own or uses[pos_key(from, { start = { line = l1, char = c1 } })] then d = nil end
+                        if st.own_iterator(c.file, from, d) then d = nil end
                     end
                     local t, tid, vid
                     if d then t, tid, vid = table_at(T, from, d.base, d.member, d.each) end
@@ -731,21 +757,7 @@ function M._forms(data, stats, st)
                         local closed = not t.path and not st.open[vid]
                         stats.forms = stats.forms + 1
                         for _, a in ipairs(tg) do
-                            local k = from .. '\31' .. a.to
-                            local e = st.seen[k]
-                            if st.called[k] then
-                                -- (already a call edge)
-                            elseif not e then
-                                e = { from = from, to = a.to, kind = 'ref', at = {}, inferred = true, dyn = true,
-                                    pop = { rule = d.each and 'dispatch-table-all' or 'dispatch-table', tables = { tid }, closed = closed, via = d.via } }
-                                st.seen[k] = e
-                                data.edges[#data.edges + 1] = e
-                                stats.edges = stats.edges + 1
-                            elseif not vim.tbl_contains(e.pop.tables, tid) then
-                                e.pop.tables[#e.pop.tables + 1] = tid
-                                e.pop.closed = e.pop.closed and closed
-                            end
-                            if e then e.at[#e.at + 1] = c.at end
+                            st.mint(c, a.to, tid, d.each and 'dispatch-table-all' or 'dispatch-table', closed, d.via)
                         end
                         stats.rows[#stats.rows + 1] = { file = c.file, line = c.line, call = c.full or c.callee, table = tid,
                             arms = #t.arms, named = #tg, unnamed = unnamed, closed = closed,
