@@ -2043,16 +2043,20 @@ local GAP_WHY = {
     ['dispatch-alias-unfollowed'] = '%d call(s) go through a local that holds a table\'s arm on some paths and another value on others: each may call this function, an arm of that table, and none is a row',
     ['dispatch-root-untyped'] = '%d call(s) index a parameter, a call\'s result or a required module at which a table holding this function is seen to arrive: each may call it, and none is a row',
     ['registry-unkeyed'] = '%d call(s) append this function to a list whose reader was not followed: whatever runs the list may call it, and none is a row',
+    ['loader-unfolded'] = '%d call(s) go through a file loaded by a path that does not fold, whose written end is this function\'s file or directory: each may call it, and none is a row',
+    ['loader-layer-outside'] = '%d loader(s) that reach this function also read a directory outside the tree: the rows are a lower bound, and what those files hold is not in the graph',
 }
-local GAP_ORDER = { 'unnamed-arm', 'dispatch-alias-unfollowed', 'dispatch-root-untyped', 'registry-unkeyed' }
+local GAP_ORDER = { 'unnamed-arm', 'dispatch-alias-unfollowed', 'dispatch-root-untyped', 'registry-unkeyed', 'loader-unfolded', 'loader-layer-outside' }
 local function gap_notes(store, n, notes)
     local idx = per_gen(store, '_gaps_by_fn', function (_, data)
         local t = {}
-        for _, g in ipairs(data.dispatchtab and data.dispatchtab.gaps or {}) do
-            for _, id in ipairs(g.to) do
-                local f = t[id]; if not f then f = {}; t[id] = f end
-                local l = f[g.kind]; if not l then l = {}; f[g.kind] = l end
-                l[#l + 1] = g
+        for _, pass in ipairs({ 'dispatchtab', 'loadpath', 'dispatchload' }) do
+            for _, g in ipairs(data[pass] and data[pass].gaps or {}) do
+                for _, id in ipairs(g.to) do
+                    local f = t[id]; if not f then f = {}; t[id] = f end
+                    local l = f[g.kind]; if not l then l = {}; f[g.kind] = l end
+                    l[#l + 1] = g
+                end
             end
         end
         return t
@@ -2071,6 +2075,11 @@ local function gap_notes(store, n, notes)
                 elseif kind == 'dispatch-alias-unfollowed' then
                     s.name, s.reason, s.read_line, s.also_lines = g.name, g.why, g.read + 1, {}
                     for j, x in ipairs(g.also) do s.also_lines[j] = x + 1 end
+                elseif kind == 'loader-unfolded' then
+                    s.path, s.reason, s.load_at = g.path, g.why, { file = g.load_file or g.file, line = g.load + 1 }
+                elseif kind == 'loader-layer-outside' then
+                    s.directories = {}
+                    for j, o in ipairs(g.outside) do s.directories[j] = { path = o.text, line = o.line + 1 } end
                 elseif kind == 'registry-unkeyed' then
                     s.n_registered, s.table_at = g.n, { file = g.from.file, line = (g.from.line or 0) + 1 }
                 else

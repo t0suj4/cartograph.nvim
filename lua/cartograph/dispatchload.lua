@@ -24,6 +24,9 @@
 -- ALWAYS OPEN: a directory is a lower bound of itself. AND NOT SELECTIVE: a loader asked for ONE entry by name
 -- (`load('mutant')`) still reaches every listed file. NOT HERE: a module-name prefix (`require('x.spec.' .. lang)`),
 -- a directory walked by vim.fs.dir / fs_scandir.
+-- TWO GAPS (`gaps`, notes of edges_callers, CART-2345): `loader-layer-outside`, on every arm, names the directories
+-- outside the tree its loader also reads, the reason its rows are open; `loader-unfolded`, on a function of a file that
+-- lies where an unfolded directory's written end points (`root .. '/plugins'`), names the call that may reach it.
 -- ⚠ SESSION-LIVE (cartograph.postpass). `M.refresh` re-runs it after a save that touches a listed directory or a file it
 -- read: the population is the directory's contents.
 local M = {}
@@ -91,7 +94,7 @@ local function dirs_of(T, e, depth, out, outside)
     local LP, DT = require 'cartograph.loadpath', require 'cartograph.dispatchtab'
     e = DT._strip(e)
     if not e then return end
-    local function unknown() outside[#outside + 1] = { text = text(e, T.src):gsub('%s+', ' '), line = (e:start()) } end
+    local function unknown() outside[#outside + 1] = { text = text(e, T.src):gsub('%s+', ' '), line = (e:start()), tail = LP.tail(T, e) } end
     if depth > 8 then return unknown() end
     local s = LP.fold(T, e, 0)
     if s then out[#out + 1] = s; return end
@@ -169,7 +172,7 @@ local function glob_of(st, T, n, kind)
     end
     if e then dirs_of(T, e, 0, dirs, outside) end
     local rx = pattern(pat or nil)
-    local g = { file = T.file, line = l, dirs = {}, outside = outside, pat = pat or nil, files = {}, expr = text(n, T.src):gsub('%s+', ' ') }
+    local g = { file = T.file, line = l, dirs = {}, outside = outside, pat = pat or nil, rx = rx, files = {}, expr = text(n, T.src):gsub('%s+', ' ') }
     local seen = {}
     for _, d in ipairs(rx and dirs or {}) do
         local rel = LP.relative(d)
@@ -378,7 +381,7 @@ end
 
 --- the loader populations of `data` -> { loaders, sites, edges, rows, globs, read = { file -> true } }
 function M.attach(data)
-    local s = { loaders = 0, sites = 0, edges = 0, rows = {}, globs = {}, read = {} }
+    local s = { loaders = 0, sites = 0, edges = 0, rows = {}, globs = {}, read = {}, gaps = {} }
     data.dispatchload = s
     local keep = {}
     for _, e in ipairs(data.edges or {}) do if not (e.pop and e.pop.rule == 'loader') then keep[#keep + 1] = e end end
@@ -470,7 +473,27 @@ function M.attach(data)
     -- ── the calls ──
     local have = {}
     for _, e in ipairs(data.edges) do if e.kind == 'ref' then have[e.from .. '\31' .. e.to] = e end end
-    local members = {} -- glob -> field -> { ids }
+    local members, reached = {}, {} -- glob -> field -> { ids }; glob -> the arms a call reaches
+    -- the functions `field` of the files an unfolded directory's written end points at
+    local maybe = {}
+    local function pointed(g, field)
+        local m = maybe[g]
+        if not m then
+            m = {}; maybe[g] = m
+            local G, in_g = st.globs[g], {}
+            for _, f in ipairs(G.files) do in_g[f] = true end
+            for _, o in ipairs(G.rx and G.outside or {}) do
+                for _, f in ipairs(o.tail and st.files or {}) do
+                    local dir, base = f:match('^(.*)/([^/]*)$')
+                    if dir and not in_g[f] and base:match(G.rx) and require('cartograph.loadpath').ends(dir, o.tail) then
+                        in_g[f] = true
+                        for k, id in pairs(fields_of(st, f)) do m[k] = m[k] or {}; table.insert(m[k], id) end
+                    end
+                end
+            end
+        end
+        return m[field]
+    end
     local function arms(g, field)
         local m = members[g]
         if not m then
@@ -489,15 +512,22 @@ function M.attach(data)
             for l in pairs(eval(k[1], {})) do if l:sub(1, 1) == 'R' then gs[#gs + 1] = tonumber(l:sub(2)) end end
             table.sort(gs)
             local c = k[3]
-            for _, g in ipairs(not c.to and gs or {}) do
+            -- (a link the NAME JOIN guessed settles nothing: it stays, and the arms join it; a binding's link is the answer)
+            for _, g in ipairs((not c.to or c.inferred) and gs or {}) do
                 local G, to = st.globs[g], arms(g, k[2])
                 G.sites = (G.sites or 0) + 1
                 if #to > 0 then
                     s.sites = s.sites + 1
                     s.rows[#s.rows + 1] = { file = c.file, line = c.line, call = c.full or c.callee, member = k[2], glob = G.name, arms = #to }
                 end
+                local may = pointed(g, k[2])
+                if may then
+                    s.gaps[#s.gaps + 1] = { kind = 'loader-unfolded', file = c.file, line = c.line, call = c.full or c.callee, member = k[2],
+                        path = G.expr, why = 'unknown', load = G.line, load_file = G.file, to = may, step = require('cartograph.loadpath').STEP }
+                end
                 for _, id in ipairs(to) do
                     local from = c.fn or c.file
+                    reached[g] = reached[g] or {}; reached[g][id] = true
                     local e = have[from .. '\31' .. id]
                     if not e then
                         e = { from = from, to = id, kind = 'ref', at = { c.at }, inferred = true, dyn = true,
@@ -512,7 +542,15 @@ function M.attach(data)
             end
         end
     end
-    for _, g in ipairs(st.globs) do if g.sites and #g.files > 0 then s.loaders = s.loaders + 1 end end
+    for i, g in ipairs(st.globs) do
+        if g.sites and #g.files > 0 then s.loaders = s.loaders + 1 end
+        if reached[i] and #g.outside > 0 then
+            local ids = vim.tbl_keys(reached[i]); table.sort(ids)
+            s.gaps[#s.gaps + 1] = { kind = 'loader-layer-outside', file = g.file, line = g.line, call = g.expr, tname = g.name, outside = g.outside,
+                to = ids, step = 'the directory\'s own files: no file there is in this graph' }
+        end
+    end
+    require('cartograph.loadpath').sort_gaps(s.gaps)
     return s
 end
 

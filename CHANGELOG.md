@@ -2,6 +2,14 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-16 — `edges_callers` says where a loaded file's callers may be missing (CART-2345)
+
+- Two more notes of premise `dispatch-gap`, never rows. `loader-unfolded`: a call goes through a file loaded by a path
+  that does not fold (`vim.fn.getcwd() .. '/tools/bench.lua'`), and the written end of that path is this function's file
+  or directory; the note names the call, the path, why it did not fold and the load's line. `loader-layer-outside`: a
+  loader that reaches this function also reads a directory outside the tree, so its rows are a lower bound; the note
+  names each such directory.
+
 ## 2026-12-16 — a directory of modules a loader globs and runs is followed (CART-2344)
 
 - `for _, path in ipairs(vim.fn.globpath(dir, '*.lua', false, true)) do local ok, d = pcall(dofile, path) …`, and later

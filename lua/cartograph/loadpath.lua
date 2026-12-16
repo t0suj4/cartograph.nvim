@@ -15,6 +15,9 @@
 -- HEDGED because the chunk's name is what the loader was given: every fold here assumes the file was loaded by its path.
 -- NOT FOLDED, AND COUNTED by reason: `cwd` (vim.fn.getcwd(), a relative path: known only when it runs), `outside` (a
 -- path that leaves the tree, or names no file of the graph), `unknown` (anything else: a parameter, arg[1], a glob).
+--   A call THROUGH a load that did not fold is a `loader-unfolded` gap (`gaps`, shown by edges_callers as a note, CART-2345)
+--   where the path's written end (`vim.fn.getcwd() .. '/tools/bench.lua'`) is a file of the tree that returns that
+--   function. A path with no written end points at nothing, and makes no note.
 -- ⚠ SESSION-LIVE, a post-pass (cartograph.postpass), before dispatchtab: folding in extraction would move every lua pin.
 local M = {}
 
@@ -181,6 +184,33 @@ local function fold(T, e, depth)
     return nil, 'unknown'
 end
 
+--- the end of a path the source WRITES, where the whole does not fold: `E .. '/tools/x.lua'` -> `tools/x.lua` | nil
+function M.tail(T, e)
+    local DT = require 'cartograph.dispatchtab'
+    e = DT._strip(e)
+    if not e then return nil end
+    local s
+    if LUA_STRING[e:type()] then s = fold(T, e, 0)
+    elseif LUA_BINARY[e:type()] and M.operator(T, e) == '..' then s = fold(T, e:named_child(1), 0)
+    elseif LUA_IDENT[e:type()] then
+        local v = value_of(T, e, text(e, T.src))
+        v = v and DT._strip(v)
+        if v and LUA_BINARY[v:type()] then return M.tail(T, v) end
+    end
+    s = s and normal('/' .. s)
+    return s and #s > 1 and s:sub(2) or nil
+end
+--- does `file` end in the path `tail`, at a directory boundary?
+function M.ends(file, tail) return file == tail or file:sub(-#tail - 1) == '/' .. tail end
+M.STEP = 'the first part of the path (a working directory, an argument): known only when it runs'
+--- gaps in an order that does not depend on the walk
+function M.sort_gaps(l)
+    local key = {}
+    for _, g in ipairs(l) do key[g] = ('%s\31%08d\31%s\31%s'):format(g.file, g.line or 0, g.kind, g.call or '') end
+    table.sort(l, function (a, b) return key[a] < key[b] end)
+    return l
+end
+
 --- a folded path -> the path relative to the tree's root ('' the root itself) | nil (not absolute, or not under it)
 function M.relative(p)
     local full = p:sub(1, 1) == '/' and normal(p)
@@ -207,7 +237,7 @@ end
 --- fold every computed `dofile` of `data` -> { loads, folded, links, disagree, unfit, why = { reason -> n }, rows }
 function M.attach(data)
     local DT = require 'cartograph.dispatchtab'
-    local s = { loads = 0, folded = 0, links = 0, disagree = 0, unfit = 0, why = {}, rows = {} }
+    local s = { loads = 0, folded = 0, links = 0, disagree = 0, unfit = 0, why = {}, rows = {}, gaps = {} }
     data.loadpath = s
     local files, want = {}, {}
     for _, c in ipairs(data.calls or {}) do
@@ -235,10 +265,19 @@ function M.attach(data)
     local read = require('cartograph.source').text_reader(data)
     local function parse(file) return M.parse(read, file) end
     local ret = {} -- file -> the name it returns | false
+    -- the one function `member` of what file `to` returns | nil
+    local function member_of(to, member, T)
+        if ret[to] == nil then
+            local U = T and to == T.file and T or parse(to)
+            ret[to] = U and returned(U.root, U.src) or false
+        end
+        return ret[to] and defs[to] and defs[to][ret[to] .. '.' .. member] or nil
+    end
+    local files_l = vim.tbl_keys(modules); table.sort(files_l)
     for _, file in ipairs(files) do
         local T = parse(file)
         if T then
-            local target = {} -- the load's node id -> file | false
+            local target, reason = {}, {} -- the load's node id -> file | false, and why not
             local function load_of(call) -- a `dofile(…)` node -> the file of this tree it loads
                 local id = call:id()
                 if target[id] ~= nil then return target[id] end
@@ -254,7 +293,7 @@ function M.attach(data)
                     elseif rel and modules[rel] then target[id] = rel; why = nil
                     else why = 'outside' end
                 end
-                if why or not p then s.why[why or 'unknown'] = (s.why[why or 'unknown'] or 0) + 1
+                if why or not p then s.why[why or 'unknown'] = (s.why[why or 'unknown'] or 0) + 1; reason[id] = why or 'unknown'
                 else s.folded = s.folded + 1 end
                 return target[id]
             end
@@ -286,11 +325,7 @@ function M.attach(data)
                     local ld = base and (is_load(base) and base or LUA_IDENT[base:type()] and DT._strip(value_of(T, base, text(base, T.src))))
                     local to = is_load(ld) and load_of(ld)
                     if to then
-                        if ret[to] == nil then
-                            local U = to == file and T or parse(to)
-                            ret[to] = U and returned(U.root, U.src) or false
-                        end
-                        local d = ret[to] and defs[to] and defs[to][ret[to] .. '.' .. c.callee]
+                        local d = member_of(to, c.callee, T)
                         if not d then s.unfit = s.unfit + 1
                         elseif c.to and c.to ~= d.id then s.disagree = s.disagree + 1
                         elseif not c.to then
@@ -305,11 +340,24 @@ function M.attach(data)
                             s.links = s.links + 1
                         end
                         s.rows[#s.rows + 1] = { file = file, line = l, call = c.full or c.callee, to = d and d.id, was = c.prov }
+                    elseif is_load(ld) and not c.to then
+                        local a = ld:field('arguments')[1]
+                        a = a and a:named_child(0)
+                        local tail, ids = a and M.tail(T, a), {}
+                        for _, f2 in ipairs(tail and files_l or {}) do
+                            local d = M.ends(f2, tail) and member_of(f2, c.callee, T)
+                            if d then ids[#ids + 1] = d.id end
+                        end
+                        if #ids > 0 then
+                            s.gaps[#s.gaps + 1] = { kind = 'loader-unfolded', file = file, line = l, call = c.full or c.callee, member = c.callee,
+                                path = text(a, T.src):gsub('%s+', ' '), why = reason[ld:id()], load = (ld:start()), to = ids, step = M.STEP }
+                        end
                     end
                 end
             end
         end
     end
+    M.sort_gaps(s.gaps)
     return s
 end
 
