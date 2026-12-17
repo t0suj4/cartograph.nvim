@@ -2,6 +2,12 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-17 — flowtype dump: `load`, `loadstring`, `loadfile` and `dofile` record their call (CART-2411)
+
+- Such a call of unknown code left only a copy of its arguments into the unknown-code channel. The dump now also holds the
+  call as written: a `call` of the native, with its position, tagged `native:twin` like `pcall`'s. No computed value changes.
+  A `load` of a literal still has none: its code is in the dump.
+
 ## 2026-12-17 — flowtype: `until` reads the locals its loop body declares (CART-2412)
 
 - In `repeat local n = g() until h(n)` the value analysis and its dump read an outer `n`, or the global `n` when there was

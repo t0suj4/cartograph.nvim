@@ -4171,13 +4171,19 @@ local function build(store, opts)
                 G7.ANYLOAD = true -- (code from a source the tree does not hold: it may touch every global, CART-1796)
                 local c = G7.sitecon(key_of(n)) -- (a SITE contract on the load, CART-1861)
                 if c then G7.cmet(c, key_of(n)) end
-                for _, a in ipairs(argn) do
+                local ta = {}
+                for j, a in ipairs(argn) do
                     local ap = expr(a)
+                    ta[j] = ap
+                    if j == #argn and a:type() == 'vararg_expression' then ta.spread = j end
                     if c then G7.handout('contract:' .. c.rec.id, key_of(n), ap); if not c.nocb then filter(ap, G7.cbsink(), G7.isfn) end
                     else G7.handout(lname, key_of(n), ap); edge(ap, G7.EXTCALL) end
                 end
                 local out = {}
                 for k = 1, want or 1 do out[k] = new(); G7.eroot(out[k], EXT, G7.XARR and { lname, key_of(n) }) end
+                -- (the call as written, CART-2411: the copies above have no position, and a reader of the dump could not
+                -- tell that code runs HERE — `load(f)` calls f. A literal source above has none: its chunk is in the dump)
+                twin(out, ta)
                 if want then return out end
                 return out[1]
             end

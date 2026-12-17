@@ -77,7 +77,8 @@
 --       Lua's builtins index their table arguments; gsub loads a table replacement the same way, CART-2007)
 --     natives = [[site, name] ...] — CART-1716 (flowpath FLOW-0083, CORE.md D34): each host builtin's site in the initial
 --       globals and its name (the site label after `native:` — pcall, setmetatable, coroutine.create, table.insert …).
---       Every call expression has a `.call`: a builtin the translation SPELLS (pcall, setmeta, getmeta, cocreate, resume,
+--       Every call expression has a `.call` (but a load / loadstring of a LITERAL: the chunk is in the dump, no call
+--       says where it was compiled): a builtin the translation SPELLS (pcall, setmeta, getmeta, cocreate, resume, load,
 --       yield, loadRaw, storeRaw, keys …) also records its call as written — tag `native:twin`, its result variables, the
 --       callee expression's value, the arguments in Lua order — so a checker reading builtins by identity steps it as the
 --       builtin its callee holds. A twin binds nothing in the solve; flowlabels skips it. At a STATED Lua 5.2+ the twin

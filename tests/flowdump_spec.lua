@@ -4147,3 +4147,42 @@ test('flowdump: `until` reads the local its body declares, not an outer one and 
     got, l = arg('local n = {}\nrepeat\n  do local n = {} end\nuntil want(n)\n')
     eq(tostring(l + 1), got, 'a nested block closes its own scope')
 end)
+
+-- (CART-2411, flowpath FLOW-0200's k1 / k2: `load(f)` CALLS f, and the dump held only a copy of f with no position)
+test('flowdump: load / loadstring / loadfile / dofile of unknown code record a positioned call of the native (CART-2411)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local base = select(2, CLASSES:gsub('\n', ''))
+    -- the native calls of `body`: { name, line in body, the number of arguments, the spread, the number of results }
+    local function calls(body)
+        local D = dump(body)
+        eq(0, flowcheck.check(D).failed, 'closed: ' .. body)
+        local nat, V, at, out = {}, {}, {}, {}
+        for _, x in ipairs(D.natives) do nat[x[1]] = x[2] end
+        for _, e in ipairs(D.solution.v) do V[e[1]] = e[2] end
+        for _, x in ipairs(D.positions.at) do at[x[1] .. ':' .. x[2]] = x[4] end
+        for i, F in ipairs(D.functions) do
+            for j, ins in ipairs(F.body) do
+                local nm = ins[1] == 'call' and #(V[ins[3]] or {}) == 1 and nat[V[ins[3]][1]]
+                if nm and (nm:find('^load') or nm == 'dofile') then
+                    local twin, spread
+                    for _, t in ipairs(F.tags) do if t[1] == j - 1 and t[2] == 'native:twin' then twin = true end end
+                    for _, t in ipairs(F.spread or {}) do if t[1] == j - 1 then spread = t[2] end end
+                    ok(twin, 'tagged as a call as written: ' .. body)
+                    out[#out + 1] = ('%s@%s %d%s -> %d'):format(nm, at[(i - 1) .. ':' .. (j - 1)] and at[(i - 1) .. ':' .. (j - 1)] - base or '?',
+                        #ins[4], spread and '...' or '', #ins[2])
+                end
+            end
+        end
+        return table.concat(out, ', ')
+    end
+    eq('load@2 1 -> 1', calls('local function g() print(a) end\nload(g)\n'), 'load(f), as a statement')
+    eq('loadstring@1 1 -> 1', calls('local f = loadstring(tostring(1))\n'), 'loadstring')
+    eq('loadfile@1 1 -> 2', calls('local f, err = loadfile(tostring(1))\n'), 'loadfile, its two results')
+    eq('dofile@2 1 -> 4', calls('local function h(p)\n  return dofile(p) end\nh("x.lua")\n'), 'dofile, inside a function (a `return` asks for four results)')
+    eq('load@1 4 -> 1', calls('local f = load(tostring(1), "c", "t", {})\n'), 'load with an environment')
+    eq('load@1 1... -> 4', calls('local function h(...) return load(...) end\nh(a)\n'), 'a vararg is spread')
+    eq('loadstring@2 1 -> 1', calls('local ls = loadstring\nlocal f = ls(tostring(1))\n'), 'through an alias')
+    -- (the other sides: a literal's chunk is in the dump, and a local function of that name is no builtin)
+    eq('', calls('local f = load("return 1")\nf()\n'), 'a literal source')
+    eq('', calls('local function load(x) return x end\nload(a)\n'), 'a local named load')
+end)
