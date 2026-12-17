@@ -5619,6 +5619,16 @@ local function build(store, opts)
                 scopes[#scopes + 1] = {}
                 for _, x in tsutil.inamed, n, -1 do stmt(x); if raises(x) then break end end
                 scopes[#scopes] = nil
+            elseif t == 'repeat_statement' then
+                -- (`until` sees the locals of the body: one scope over both. Read after the body's scope was closed, the
+                -- name went to an outer local, or to the global of that name — CART-2412)
+                scopes[#scopes + 1] = {}
+                for _, x in tsutil.inamed, n, -1 do
+                    if x:type() == 'block' then
+                        for _, y in tsutil.inamed, x, -1 do stmt(y); if raises(y) then break end end
+                    else expr(x) end
+                end
+                scopes[#scopes] = nil
             elseif t == 'if_statement' and not G7.EXP['no-guard-filters'] and G7.guards(n:field('condition')[1], lookup, reasg, txt, strval)
                 and not G7.hasfn(n:field('consequence')[1]) then
                 -- (a TYPE GUARD: its then-block reads a filtered y, CART-1920 — G7.tagpass; or a METATABLE guard, G7.metaguard;

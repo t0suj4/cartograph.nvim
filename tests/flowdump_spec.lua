@@ -4112,3 +4112,38 @@ test('flowdump: getmetatable of a table whose __index is a function holds the me
         ok(not l:find('m.lua:' .. line .. ':', 1, true), 'parameter order — not X: ' .. vim.inspect(held2))
     end
 end)
+
+-- (CART-2412, flowpath FLOW-0200's u2: the condition of `repeat … until` sees the locals its body declares)
+test('flowdump: `until` reads the local its body declares, not an outer one and not a global (CART-2412)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    -- what reaches `want`'s parameter: the labels of the tables the condition's argument may hold
+    local function arg(body)
+        local D = dump('local function want(q) return q end\n' .. body)
+        eq(0, flowcheck.check(D).failed, 'closed: ' .. body)
+        local line, lab, V, out = select(2, CLASSES:gsub('\n', '')) + 1, {}, {}, {}
+        for _, x in ipairs(D.sites) do lab[x.id] = tostring(x.label) end
+        for _, e in ipairs(D.solution.v) do V[e[1]] = e[2] end
+        for i, F in ipairs(D.names.functions) do
+            if tostring(F):find('m.lua:' .. line .. ':', 1, true) or tostring(F):find('want', 1, true) then
+                for _, a in ipairs(V[D.functions[i].params[1]] or {}) do 
+                    local at = lab[a]:match(':(%d+):%d+') -- (0-based)
+                    out[#out + 1] = at and tostring(at + 1) or lab[a]
+                end
+            end
+        end
+        table.sort(out)
+        return table.concat(out, ' '), line
+    end
+    local got, l = arg('local n = {}\nrepeat\n  local n = {}\nuntil want(n)\n')
+    eq(tostring(l + 3), got, 'the inner local, not the outer one')
+    got, l = arg('n = {}\nrepeat\n  local n = {}\nuntil want(n)\n')
+    eq(tostring(l + 3), got, 'the inner local, not the global')
+    -- (the other sides: a body without that local reads the outer one; the scope ends with the loop; a nested block's
+    -- local is not the body's)
+    got, l = arg('local n = {}\nrepeat\n  local m = {}\nuntil want(n)\n')
+    eq(tostring(l + 1), got, 'no such local: the outer one')
+    got, l = arg('local n = {}\nrepeat\n  local n = {}\nuntil n\nwant(n)\n')
+    eq(tostring(l + 1), got, 'after the loop: the outer one')
+    got, l = arg('local n = {}\nrepeat\n  do local n = {} end\nuntil want(n)\n')
+    eq(tostring(l + 1), got, 'a nested block closes its own scope')
+end)

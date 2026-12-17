@@ -2,6 +2,11 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-17 — flowtype: `until` reads the locals its loop body declares (CART-2412)
+
+- In `repeat local n = g() until h(n)` the value analysis and its dump read an outer `n`, or the global `n` when there was
+  none. They read the body's `n` now. Dumps of trees without such a loop are unchanged.
+
 ## 2026-12-17 — a loop through a file's own alias of `ipairs` is followed (CART-2409)
 
 - `local ipairs, pairs = ipairs, pairs` at the top of a file, the addon idiom: a loop over a table of functions written
