@@ -190,6 +190,7 @@ test('dispatchload: a loader asked for one entry by name reaches that entry alon
         ['the base name of another value'] = { key = "        local name = vim.fn.fnamemodify(dir, ':t:r')" },
         ['the key changed before the write'] = { write = '        name = name:lower(); out[name] = path' },
         ['a second write under another key'] = { after = "    for _, p in pairs(out) do out['last'] = p end" },
+        ['that write through a second name of the map'] = { after = "    local o = out; for _, p in pairs(out) do o['last'] = p end" },
         ['the parameter changed before the lookup'] = { path = "    name = name or 'a'; local path = files[name]" },
         ['a local of the parameter\'s name'] = { path = "    local name = opts or 'a'; local path = files[name]" },
         ['looked up by another name'] = { path = '    local path = files[opts.name]' },
