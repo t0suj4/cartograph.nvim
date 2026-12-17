@@ -1,0 +1,905 @@
+{
+"from": "flowpath `flowdump conserve` (binary of 2026-12-13, Check/Conserve.lean at 1341c6f): 33 certificates of probes/conserve, 75 written one per reading or refusal rule, 42 random graphs; CERT stands for the path (CART-2404)",
+"cases": [
+{
+"name": "conserve_cases_c01",
+"cert": "{\n \"format\": \"conserve/1\",\n \"scope\": {\n  \"handler\": \"cases/c01.lua::handler\",\n  \"errors\": \"aborted\",\n  \"end\": \"handler-return\"\n },\n \"nodes\": [\n  {\n   \"id\": 0,\n   \"at\": \"c01.lua:[0]\",\n   \"kind\": \"call remove\"\n  },\n  {\n   \"id\": 1,\n   \"at\": \"c01.lua:[1]\",\n   \"kind\": \"call spill\"\n  },\n  {\n   \"id\": 2,\n   \"at\": \"c01.lua:[2]\",\n   \"kind\": \"exit\"\n  }\n ],\n \"succ\": [\n  [\n   1\n  ],\n  [\n   2\n  ],\n  []\n ],\n \"exit\": [\n  2\n ],\n \"tokens\": [\n  {\n   \"birth\": 0,\n   \"what\": \"player.remove_item\",\n   \"labels\": [\n    {\n     \"node\": 1,\n     \"lo\": 1,\n     \"hi\": 1,\n     \"unk\": false,\n     \"why\": \"spill_item_stack places all (declared total sink); must-flow: count is a binding bound directly to the removal result, written once in the whole program; name is a binding written once, read before the removal and used by it (RULE 3.1.2-3)\"\n    }\n   ],\n   \"claim\": \"conserved\"\n  }\n ]\n}",
+"exit": 0,
+"out": "CERT: 3 nodes, 1 tracked removals; scope [handler=cases/c01.lua::handler, errors=aborted, end=handler-return]\n  player.remove_item @ c01.lua:[0] call remove: conserved (claim agrees)"
+},
+{
+"name": "conserve_cases_c02",
+"cert": "{\n \"format\": \"conserve/1\",\n \"scope\": {\n  \"handler\": \"cases/c02.lua::handler\",\n  \"errors\": \"aborted\",\n  \"end\": \"handler-return\"\n },\n \"nodes\": [\n  {\n   \"id\": 0,\n   \"at\": \"c02.lua:[0]\",\n   \"kind\": \"call remove\"\n  },\n  {\n   \"id\": 1,\n   \"at\": \"c02.lua:[1]\",\n   \"kind\": \"branch\"\n  },\n  {\n   \"id\": 2,\n   \"at\": \"c02.lua:[2]\",\n   \"kind\": \"call spill\"\n  },\n  {\n   \"id\": 3,\n   \"at\": \"c02.lua:[3]\",\n   \"kind\": \"exit\"\n  }\n ],\n \"succ\": [\n  [\n   1\n  ],\n  [\n   2,\n   3\n  ],\n  [\n   3\n  ],\n  []\n ],\n \"exit\": [\n  3\n ],\n \"tokens\": [\n  {\n   \"birth\": 0,\n   \"what\": \"player.remove_item\",\n   \"labels\": [\n    {\n     \"node\": 2,\n     \"lo\": 1,\n     \"hi\": 1,\n     \"unk\": false,\n     \"why\": \"spill: total sink; must-flow: count is a binding bound directly to the removal result, written once in the whole program; name is a binding written once, read before the removal and used by it (RULE 3.1.2-3)\"\n    }\n   ],\n   \"claim\": \"may-loss\"\n  }\n ]\n}",
+"exit": 0,
+"out": "CERT: 4 nodes, 1 tracked removals; scope [handler=cases/c02.lua::handler, errors=aborted, end=handler-return]\n  player.remove_item @ c02.lua:[0] call remove: may-loss (claim agrees)\n    witness (zero consumed; a path of the graph, feasibility not claimed): [c02.lua:[0] call remove[0], c02.lua:[1] branch[0], c02.lua:[3] exit[0]]"
+},
+{
+"name": "conserve_cases_c03",
+"cert": "{\n \"format\": \"conserve/1\",\n \"scope\": {\n  \"handler\": \"cases/c03.lua::handler\",\n  \"errors\": \"aborted\",\n  \"end\": \"handler-return\"\n },\n \"nodes\": [\n  {\n   \"id\": 0,\n   \"at\": \"c03.lua:[0]\",\n   \"kind\": \"call remove\"\n  },\n  {\n   \"id\": 1,\n   \"at\": \"c03.lua:[1]\",\n   \"kind\": \"branch\"\n  },\n  {\n   \"id\": 2,\n   \"at\": \"c03.lua:[2]\",\n   \"kind\": \"call spill\"\n  },\n  {\n   \"id\": 3,\n   \"at\": \"c03.lua:[3]\",\n   \"kind\": \"call spill\"\n  },\n  {\n   \"id\": 4,\n   \"at\": \"c03.lua:[4]\",\n   \"kind\": \"exit\"\n  }\n ],\n \"succ\": [\n  [\n   1\n  ],\n  [\n   2,\n   3\n  ],\n  [\n   4\n  ],\n  [\n   4\n  ],\n  []\n ],\n \"exit\": [\n  4\n ],\n \"tokens\": [\n  {\n   \"birth\": 0,\n   \"what\": \"player.remove_item\",\n   \"labels\": [\n    {\n     \"node\": 2,\n     \"lo\": 1,\n     \"hi\": 1,\n     \"unk\": false,\n     \"why\": \"spill: total sink; must-flow: count is a binding bound directly to the removal result, written once in the whole program; name is a binding written once, read before the removal and used by it (RULE 3.1.2-3)\"\n    },\n    {\n     \"node\": 3,\n     \"lo\": 1,\n     \"hi\": 1,\n     \"unk\": false,\n     \"why\": \"spill: total sink; must-flow: count is a binding bound directly to the removal result, written once in the whole program; name is a binding written once, read before the removal and used by it (RULE 3.1.2-3)\"\n    }\n   ],\n   \"claim\": \"conserved\"\n  }\n ]\n}",
+"exit": 0,
+"out": "CERT: 5 nodes, 1 tracked removals; scope [handler=cases/c03.lua::handler, errors=aborted, end=handler-return]\n  player.remove_item @ c03.lua:[0] call remove: conserved (claim agrees)"
+},
+{
+"name": "conserve_cases_c04",
+"cert": "{\n \"format\": \"conserve/1\",\n \"scope\": {\n  \"handler\": \"cases/c04.lua::handler\",\n  \"errors\": \"aborted\",\n  \"end\": \"handler-return\"\n },\n \"nodes\": [\n  {\n   \"id\": 0,\n   \"at\": \"c04.lua:[0]\",\n   \"kind\": \"call remove\"\n  },\n  {\n   \"id\": 1,\n   \"at\": \"c04.lua:[1]\",\n   \"kind\": \"call spill\"\n  },\n  {\n   \"id\": 2,\n   \"at\": \"c04.lua:[2]\",\n   \"kind\": \"call insert\"\n  },\n  {\n   \"id\": 3,\n   \"at\": \"c04.lua:[3]\",\n   \"kind\": \"exit\"\n  }\n ],\n \"succ\": [\n  [\n   1\n  ],\n  [\n   2\n  ],\n  [\n   3\n  ],\n  []\n ],\n \"exit\": [\n  3\n ],\n \"tokens\": [\n  {\n   \"birth\": 0,\n   \"what\": \"player.remove_item\",\n   \"labels\": [\n    {\n     \"node\": 1,\n     \"lo\": 1,\n     \"hi\": 1,\n     \"unk\": false,\n     \"why\": \"spill: total sink; must-flow: count is a binding bound directly to the removal result, written once in the whole program; name is a binding written once, read before the removal and used by it (RULE 3.1.2-3)\"\n    },\n    {\n     \"node\": 2,\n     \"lo\": 0,\n     \"hi\": 1,\n     \"unk\": false,\n     \"why\": \"insert is an accepting sink AFTER the token was consumed on every path to it: it may accept nothing ([0, 1], RULE 3.1.5)\"\n    }\n   ],\n   \"claim\": \"may-duplication\"\n  }\n ]\n}",
+"exit": 0,
+"out": "CERT: 4 nodes, 1 tracked removals; scope [handler=cases/c04.lua::handler, errors=aborted, end=handler-return]\n  player.remove_item @ c04.lua:[0] call remove: may-duplication (claim agrees)\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [c04.lua:[0] call remove[0], c04.lua:[1] call spill[1], c04.lua:[2] call insert[1], c04.lua:[3] exit[0]]"
+},
+{
+"name": "conserve_cases_c05",
+"cert": "{\n \"format\": \"conserve/1\",\n \"scope\": {\n  \"handler\": \"cases/c05.lua::handler\",\n  \"errors\": \"aborted\",\n  \"end\": \"handler-return\"\n },\n \"nodes\": [\n  {\n   \"id\": 0,\n   \"at\": \"c05.lua:[0]\",\n   \"kind\": \"call remove\"\n  },\n  {\n   \"id\": 1,\n   \"at\": \"c05.lua:[1]\",\n   \"kind\": \"call log\"\n  },\n  {\n   \"id\": 2,\n   \"at\": \"c05.lua:[2]\",\n   \"kind\": \"exit\"\n  }\n ],\n \"succ\": [\n  [\n   1\n  ],\n  [\n   2\n  ],\n  []\n ],\n \"exit\": [\n  2\n ],\n \"tokens\": [\n  {\n   \"birth\": 0,\n   \"what\": \"player.remove_item\",\n   \"labels\": [],\n   \"claim\": \"loss\"\n  }\n ]\n}",
+"exit": 0,
+"out": "CERT: 3 nodes, 1 tracked removals; scope [handler=cases/c05.lua::handler, errors=aborted, end=handler-return]\n  player.remove_item @ c05.lua:[0] call remove: loss (claim agrees)"
+},
+{
+"name": "conserve_cases_c06",
+"cert": "{\n \"format\": \"conserve/1\",\n \"scope\": {\n  \"handler\": \"cases/c06.lua::handler\",\n  \"errors\": \"aborted\",\n  \"end\": \"handler-return\"\n },\n \"nodes\": [\n  {\n   \"id\": 0,\n   \"at\": \"c06.lua:[0]\",\n   \"kind\": \"call remove\"\n  },\n  {\n   \"id\": 1,\n   \"at\": \"c06.lua:[1]\",\n   \"kind\": \"call remote.call\"\n  },\n  {\n   \"id\": 2,\n   \"at\": \"c06.lua:[2]\",\n   \"kind\": \"exit\"\n  }\n ],\n \"succ\": [\n  [\n   1\n  ],\n  [\n   2\n  ],\n  []\n ],\n \"exit\": [\n  2\n ],\n \"tokens\": [\n  {\n   \"birth\": 0,\n   \"what\": \"player.remove_item\",\n   \"labels\": [\n    {\n     \"node\": 1,\n     \"lo\": 0,\n     \"hi\": 2,\n     \"unk\": true,\n     \"why\": \"remote.call: no declaration for the callee interface (other mod) \\u2014 unsettled\"\n    }\n   ],\n   \"claim\": \"unknown\"\n  }\n ]\n}",
+"exit": 0,
+"out": "CERT: 3 nodes, 1 tracked removals; scope [handler=cases/c06.lua::handler, errors=aborted, end=handler-return]\n  player.remove_item @ c06.lua:[0] call remove: unknown (claim agrees)\n    unsettled effects: [c06.lua:[1] call remote.call]"
+},
+{
+"name": "conserve_cases_c07",
+"cert": "{\n \"format\": \"conserve/1\",\n \"scope\": {\n  \"handler\": \"cases/c07.lua::handler\",\n  \"errors\": \"aborted\",\n  \"end\": \"handler-return\"\n },\n \"nodes\": [\n  {\n   \"id\": 0,\n   \"at\": \"c07.lua:[0]\",\n   \"kind\": \"call remove\"\n  },\n  {\n   \"id\": 1,\n   \"at\": \"c07.lua:[1]\",\n   \"kind\": \"call insert\"\n  },\n  {\n   \"id\": 2,\n   \"at\": \"c07.lua:[2]\",\n   \"kind\": \"exit\"\n  }\n ],\n \"succ\": [\n  [\n   1\n  ],\n  [\n   2\n  ],\n  []\n ],\n \"exit\": [\n  2\n ],\n \"tokens\": [\n  {\n   \"birth\": 0,\n   \"what\": \"player.remove_item\",\n   \"labels\": [\n    {\n     \"node\": 1,\n     \"lo\": 1,\n     \"hi\": 1,\n     \"unk\": false,\n     \"why\": \"insert consumes the token; must-flow: count is a binding bound directly to the removal result, written once in the whole program; name is a binding written once, read before the removal and used by it (RULE 3.1.2-3)\"\n    }\n   ],\n   \"claim\": \"conserved\"\n  },\n  {\n   \"birth\": 1,\n   \"what\": \"remainder of chest.insert (return value ignored)\",\n   \"labels\": [],\n   \"claim\": \"loss\",\n   \"may_be_empty\": true\n  }\n ]\n}",
+"exit": 0,
+"out": "CERT: 3 nodes, 2 tracked removals; scope [handler=cases/c07.lua::handler, errors=aborted, end=handler-return]\n  player.remove_item @ c07.lua:[0] call remove: conserved (claim agrees)\n  remainder of chest.insert (return value ignored) @ c07.lua:[1] call insert: loss (whenever not empty) (claim agrees)"
+},
+{
+"name": "conserve_cases_c08",
+"cert": "{\n \"format\": \"conserve/1\",\n \"scope\": {\n  \"handler\": \"cases/c08.lua::handler\",\n  \"errors\": \"aborted\",\n  \"end\": \"handler-return\"\n },\n \"nodes\": [\n  {\n   \"id\": 0,\n   \"at\": \"c08.lua:[0]\",\n   \"kind\": \"call remove\"\n  },\n  {\n   \"id\": 1,\n   \"at\": \"c08.lua:[1]\",\n   \"kind\": \"call insert\"\n  },\n  {\n   \"id\": 2,\n   \"at\": \"c08.lua:[2]\",\n   \"kind\": \"branch a < n\"\n  },\n  {\n   \"id\": 3,\n   \"at\": \"c08.lua:[3]\",\n   \"kind\": \"call spill\"\n  },\n  {\n   \"id\": 4,\n   \"at\": \"c08.lua:[4]\",\n   \"kind\": \"empty\"\n  },\n  {\n   \"id\": 5,\n   \"at\": \"c08.lua:[5]\",\n   \"kind\": \"exit\"\n  }\n ],\n \"succ\": [\n  [\n   1\n  ],\n  [\n   2\n  ],\n  [\n   3,\n   4\n  ],\n  [\n   5\n  ],\n  [\n   5\n  ],\n  []\n ],\n \"exit\": [\n  5\n ],\n \"tokens\": [\n  {\n   \"birth\": 0,\n   \"what\": \"player.remove_item\",\n   \"labels\": [\n    {\n     \"node\": 1,\n     \"lo\": 1,\n     \"hi\": 1,\n     \"unk\": false,\n     \"why\": \"insert consumes the token; must-flow: count is a binding bound directly to the removal result, written once in the whole program; name is a binding written once, read before the removal and used by it (RULE 3.1.2-3)\"\n    }\n   ],\n   \"claim\": \"conserved\"\n  },\n  {\n   \"birth\": 1,\n   \"what\": \"remainder of chest.insert\",\n   \"labels\": [\n    {\n     \"node\": 3,\n     \"lo\": 1,\n     \"hi\": 1,\n     \"unk\": false,\n     \"why\": \"spill: total sink; must-flow: count = n - a, exactly the remainder (n, a each written once)\"\n    },\n    {\n     \"node\": 4,\n     \"lo\": 1,\n     \"hi\": 1,\n     \"unk\": false,\n     \"why\": \"guard fact: on the false edge of `a < n` (a, n written once, a = accepted of n) the remainder n - a is 0: settled empty\"\n    }\n   ],\n   \"claim\": \"conserved\",\n   \"may_be_empty\": true\n  }\n ]\n}",
+"exit": 0,
+"out": "CERT: 6 nodes, 2 tracked removals; scope [handler=cases/c08.lua::handler, errors=aborted, end=handler-return]\n  player.remove_item @ c08.lua:[0] call remove: conserved (claim agrees)\n  remainder of chest.insert @ c08.lua:[1] call insert: conserved (claim agrees)\n    settled by c08.lua:[4] empty: guard fact: on the false edge of `a < n` (a, n written once, a = accepted of n) the remainder n - a is 0: settled empty"
+},
+{
+"name": "conserve_cases_c08n",
+"cert": "{\n \"format\": \"conserve/1\",\n \"scope\": {\n  \"handler\": \"cases/c08n.lua::handler\",\n  \"errors\": \"aborted\",\n  \"end\": \"handler-return\"\n },\n \"nodes\": [\n  {\n   \"id\": 0,\n   \"at\": \"c08n.lua:[0]\",\n   \"kind\": \"call remove\"\n  },\n  {\n   \"id\": 1,\n   \"at\": \"c08n.lua:[1]\",\n   \"kind\": \"call insert\"\n  },\n  {\n   \"id\": 2,\n   \"at\": \"c08n.lua:[2]\",\n   \"kind\": \"branch a < n\"\n  },\n  {\n   \"id\": 3,\n   \"at\": \"c08n.lua:[3]\",\n   \"kind\": \"call spill\"\n  },\n  {\n   \"id\": 4,\n   \"at\": \"c08n.lua:[4]\",\n   \"kind\": \"edge\"\n  },\n  {\n   \"id\": 5,\n   \"at\": \"c08n.lua:[5]\",\n   \"kind\": \"exit\"\n  }\n ],\n \"succ\": [\n  [\n   1\n  ],\n  [\n   2\n  ],\n  [\n   3,\n   4\n  ],\n  [\n   5\n  ],\n  [\n   5\n  ],\n  []\n ],\n \"exit\": [\n  5\n ],\n \"tokens\": [\n  {\n   \"birth\": 0,\n   \"what\": \"player.remove_item\",\n   \"labels\": [\n    {\n     \"node\": 1,\n     \"lo\": 1,\n     \"hi\": 1,\n     \"unk\": false,\n     \"why\": \"insert consumes the token; must-flow: count is a binding bound directly to the removal result, written once in the whole program; name is a binding written once, read before the removal and used by it (RULE 3.1.2-3)\"\n    }\n   ],\n   \"claim\": \"conserved\"\n  },\n  {\n   \"birth\": 1,\n   \"what\": \"remainder of chest.insert\",\n   \"labels\": [\n    {\n     \"node\": 3,\n     \"lo\": 1,\n     \"hi\": 1,\n     \"unk\": false,\n     \"why\": \"spill: total sink; must-flow: count = n - a, exactly the remainder (n, a each written once)\"\n    }\n   ],\n   \"claim\": \"may-loss\",\n   \"may_be_empty\": true\n  }\n ]\n}",
+"exit": 0,
+"out": "CERT: 6 nodes, 2 tracked removals; scope [handler=cases/c08n.lua::handler, errors=aborted, end=handler-return]\n  player.remove_item @ c08n.lua:[0] call remove: conserved (claim agrees)\n  remainder of chest.insert @ c08n.lua:[1] call insert: may-loss (whenever not empty) (claim agrees)\n    witness (zero consumed; a path of the graph, feasibility not claimed): [c08n.lua:[1] call insert[0], c08n.lua:[2] branch a < n[0], c08n.lua:[4] edge[0], c08n.lua:[5] exit[0]]"
+},
+{
+"name": "conserve_cases_c09",
+"cert": "{\n \"format\": \"conserve/1\",\n \"scope\": {\n  \"handler\": \"cases/c09.lua::handler\",\n  \"errors\": \"aborted\",\n  \"end\": \"handler-return\"\n },\n \"nodes\": [\n  {\n   \"id\": 0,\n   \"at\": \"c09.lua:[0]\",\n   \"kind\": \"entry\"\n  },\n  {\n   \"id\": 1,\n   \"at\": \"c09.lua:[1]\",\n   \"kind\": \"loop head\"\n  },\n  {\n   \"id\": 2,\n   \"at\": \"c09.lua:[2]\",\n   \"kind\": \"call remove\"\n  },\n  {\n   \"id\": 3,\n   \"at\": \"c09.lua:[3]\",\n   \"kind\": \"call spill\"\n  },\n  {\n   \"id\": 4,\n   \"at\": \"c09.lua:[4]\",\n   \"kind\": \"exit\"\n  }\n ],\n \"succ\": [\n  [\n   1\n  ],\n  [\n   2,\n   4\n  ],\n  [\n   3\n  ],\n  [\n   1\n  ],\n  []\n ],\n \"exit\": [\n  4\n ],\n \"tokens\": [\n  {\n   \"birth\": 2,\n   \"what\": \"player.remove_item\",\n   \"labels\": [\n    {\n     \"node\": 3,\n     \"lo\": 1,\n     \"hi\": 1,\n     \"unk\": false,\n     \"why\": \"spill: total sink; must-flow: count = n, written once per iteration at the removal\"\n    }\n   ],\n   \"claim\": \"conserved\",\n   \"rebirth\": \"dead\"\n  }\n ]\n}",
+"exit": 0,
+"out": "CERT: 5 nodes, 1 tracked removals; scope [handler=cases/c09.lua::handler, errors=aborted, end=handler-return]\n  player.remove_item @ c09.lua:[2] call remove: conserved (claim agrees)"
+},
+{
+"name": "conserve_cases_c10",
+"cert": "{\n \"format\": \"conserve/1\",\n \"scope\": {\n  \"handler\": \"cases/c10.lua::handler\",\n  \"errors\": \"aborted\",\n  \"end\": \"handler-return\"\n },\n \"nodes\": [\n  {\n   \"id\": 0,\n   \"at\": \"c10.lua:[0]\",\n   \"kind\": \"call remove\"\n  },\n  {\n   \"id\": 1,\n   \"at\": \"c10.lua:[1]\",\n   \"kind\": \"park\"\n  },\n  {\n   \"id\": 2,\n   \"at\": \"c10.lua:[2]\",\n   \"kind\": \"exit\"\n  }\n ],\n \"succ\": [\n  [\n   1\n  ],\n  [\n   2\n  ],\n  []\n ],\n \"exit\": [\n  2\n ],\n \"tokens\": [\n  {\n   \"birth\": 0,\n   \"what\": \"player.remove_item\",\n   \"labels\": [\n    {\n     \"node\": 1,\n     \"lo\": 1,\n     \"hi\": 1,\n     \"unk\": false,\n     \"why\": \"park: stored into persistent state (storage.pending) \\u2014 settled for this event; obligation on the event that takes it out\"\n    }\n   ],\n   \"claim\": \"conserved\"\n  }\n ]\n}",
+"exit": 0,
+"out": "CERT: 3 nodes, 1 tracked removals; scope [handler=cases/c10.lua::handler, errors=aborted, end=handler-return]\n  player.remove_item @ c10.lua:[0] call remove: conserved (claim agrees)\n    settled by c10.lua:[1] park: park: stored into persistent state (storage.pending) — settled for this event; obligation on the event that takes it out"
+},
+{
+"name": "conserve_cases_c11",
+"cert": "{\n \"format\": \"conserve/1\",\n \"scope\": {\n  \"handler\": \"cases/c11.lua::handler\",\n  \"errors\": \"aborted\",\n  \"end\": \"handler-return\"\n },\n \"nodes\": [\n  {\n   \"id\": 0,\n   \"at\": \"c11.lua:[0]\",\n   \"kind\": \"call remove\"\n  },\n  {\n   \"id\": 1,\n   \"at\": \"c11.lua:[1]\",\n   \"kind\": \"destroy\"\n  },\n  {\n   \"id\": 2,\n   \"at\": \"c11.lua:[2]\",\n   \"kind\": \"exit\"\n  }\n ],\n \"succ\": [\n  [\n   1\n  ],\n  [\n   2\n  ],\n  []\n ],\n \"exit\": [\n  2\n ],\n \"tokens\": [\n  {\n   \"birth\": 0,\n   \"what\": \"player.remove_item\",\n   \"labels\": [\n    {\n     \"node\": 1,\n     \"lo\": 1,\n     \"hi\": 1,\n     \"unk\": false,\n     \"why\": \"destroy: user declaration \\\"destroyed by design\\\" on this site, recorded once\"\n    }\n   ],\n   \"claim\": \"conserved\"\n  }\n ]\n}",
+"exit": 0,
+"out": "CERT: 3 nodes, 1 tracked removals; scope [handler=cases/c11.lua::handler, errors=aborted, end=handler-return]\n  player.remove_item @ c11.lua:[0] call remove: conserved (claim agrees)\n    settled by c11.lua:[1] destroy: destroy: user declaration \"destroyed by design\" on this site, recorded once"
+},
+{
+"name": "conserve_cases_c12",
+"cert": "{\n \"format\": \"conserve/1\",\n \"scope\": {\n  \"handler\": \"cases/c12.lua::handler\",\n  \"errors\": \"aborted\",\n  \"end\": \"handler-return\"\n },\n \"nodes\": [\n  {\n   \"id\": 0,\n   \"at\": \"c12.lua:[0]\",\n   \"kind\": \"store cursor_stack.count\"\n  },\n  {\n   \"id\": 1,\n   \"at\": \"c12.lua:[1]\",\n   \"kind\": \"store cursor_ghost\"\n  },\n  {\n   \"id\": 2,\n   \"at\": \"c12.lua:[2]\",\n   \"kind\": \"exit\"\n  }\n ],\n \"succ\": [\n  [\n   1\n  ],\n  [\n   2\n  ],\n  []\n ],\n \"exit\": [\n  2\n ],\n \"tokens\": [\n  {\n   \"birth\": 0,\n   \"what\": \"cursor_stack.count = 0 (removal by field write)\",\n   \"labels\": [],\n   \"claim\": \"loss\",\n   \"may_be_empty\": true\n  }\n ]\n}",
+"exit": 0,
+"out": "CERT: 3 nodes, 1 tracked removals; scope [handler=cases/c12.lua::handler, errors=aborted, end=handler-return]\n  cursor_stack.count = 0 (removal by field write) @ c12.lua:[0] store cursor_stack.count: loss (whenever not empty) (claim agrees)"
+},
+{
+"name": "conserve_cases_c13",
+"cert": "{\n \"format\": \"conserve/1\",\n \"scope\": {\n  \"handler\": \"cases/c13.lua::handler\",\n  \"errors\": \"aborted\",\n  \"end\": \"handler-return\"\n },\n \"nodes\": [\n  {\n   \"id\": 0,\n   \"at\": \"c13.lua:[0]\",\n   \"kind\": \"call remove\"\n  },\n  {\n   \"id\": 1,\n   \"at\": \"c13.lua:[1]\",\n   \"kind\": \"call validate\"\n  },\n  {\n   \"id\": 2,\n   \"at\": \"c13.lua:[2]\",\n   \"kind\": \"call spill\"\n  },\n  {\n   \"id\": 3,\n   \"at\": \"c13.lua:[3]\",\n   \"kind\": \"after pcall\"\n  },\n  {\n   \"id\": 4,\n   \"at\": \"c13.lua:[4]\",\n   \"kind\": \"exit\"\n  }\n ],\n \"succ\": [\n  [\n   1\n  ],\n  [\n   2,\n   3\n  ],\n  [\n   3\n  ],\n  [\n   4\n  ],\n  []\n ],\n \"exit\": [\n  4\n ],\n \"tokens\": [\n  {\n   \"birth\": 0,\n   \"what\": \"player.remove_item\",\n   \"labels\": [\n    {\n     \"node\": 2,\n     \"lo\": 1,\n     \"hi\": 1,\n     \"unk\": false,\n     \"why\": \"spill: total sink; must-flow: count is a binding bound directly to the removal result, written once in the whole program; name is a binding written once, read before the removal and used by it (RULE 3.1.2-3)\"\n    }\n   ],\n   \"claim\": \"may-loss\"\n  }\n ]\n}",
+"exit": 0,
+"out": "CERT: 5 nodes, 1 tracked removals; scope [handler=cases/c13.lua::handler, errors=aborted, end=handler-return]\n  player.remove_item @ c13.lua:[0] call remove: may-loss (claim agrees)\n    witness (zero consumed; a path of the graph, feasibility not claimed): [c13.lua:[0] call remove[0], c13.lua:[1] call validate[0], c13.lua:[3] after pcall[0], c13.lua:[4] exit[0]]"
+},
+{
+"name": "conserve_cases_c14",
+"cert": "{\n \"format\": \"conserve/1\",\n \"scope\": {\n  \"handler\": \"cases/c14.lua::handler\",\n  \"errors\": \"aborted\",\n  \"end\": \"handler-return\"\n },\n \"nodes\": [\n  {\n   \"id\": 0,\n   \"at\": \"c14.lua:[0]\",\n   \"kind\": \"call remove\"\n  },\n  {\n   \"id\": 1,\n   \"at\": \"c14.lua:[1]\",\n   \"kind\": \"call validate\"\n  },\n  {\n   \"id\": 2,\n   \"at\": \"c14.lua:[2]\",\n   \"kind\": \"call spill\"\n  },\n  {\n   \"id\": 3,\n   \"at\": \"c14.lua:[3]\",\n   \"kind\": \"exit\"\n  }\n ],\n \"succ\": [\n  [\n   1\n  ],\n  [\n   2\n  ],\n  [\n   3\n  ],\n  []\n ],\n \"exit\": [\n  3\n ],\n \"tokens\": [\n  {\n   \"birth\": 0,\n   \"what\": \"player.remove_item\",\n   \"labels\": [\n    {\n     \"node\": 2,\n     \"lo\": 1,\n     \"hi\": 1,\n     \"unk\": false,\n     \"why\": \"spill: total sink; must-flow: count is a binding bound directly to the removal result, written once in the whole program; name is a binding written once, read before the removal and used by it (RULE 3.1.2-3)\"\n    }\n   ],\n   \"claim\": \"conserved\"\n  }\n ]\n}",
+"exit": 0,
+"out": "CERT: 4 nodes, 1 tracked removals; scope [handler=cases/c14.lua::handler, errors=aborted, end=handler-return]\n  player.remove_item @ c14.lua:[0] call remove: conserved (claim agrees)"
+},
+{
+"name": "conserve_cases_c15",
+"cert": "{\n \"format\": \"conserve/1\",\n \"scope\": {\n  \"handler\": \"cases/c15.lua::handler\",\n  \"errors\": \"aborted\",\n  \"end\": \"handler-return\"\n },\n \"nodes\": [\n  {\n   \"id\": 0,\n   \"at\": \"c15.lua:[0]\",\n   \"kind\": \"call remove\"\n  },\n  {\n   \"id\": 1,\n   \"at\": \"c15.lua:[1]\",\n   \"kind\": \"call spill\"\n  },\n  {\n   \"id\": 2,\n   \"at\": \"c15.lua:[2]\",\n   \"kind\": \"exit\"\n  }\n ],\n \"succ\": [\n  [\n   1\n  ],\n  [\n   2\n  ],\n  []\n ],\n \"exit\": [\n  2\n ],\n \"tokens\": [\n  {\n   \"birth\": 0,\n   \"what\": \"player.remove_item\",\n   \"labels\": [\n    {\n     \"node\": 1,\n     \"lo\": 0,\n     \"hi\": 2,\n     \"unk\": true,\n     \"why\": \"spill may place this name; its count is the REQUESTED count, not the removal result: must-flow not shown (RULE 3.2: unk, never [0, 0])\"\n    }\n   ],\n   \"claim\": \"unknown\"\n  }\n ]\n}",
+"exit": 0,
+"out": "CERT: 3 nodes, 1 tracked removals; scope [handler=cases/c15.lua::handler, errors=aborted, end=handler-return]\n  player.remove_item @ c15.lua:[0] call remove: unknown (claim agrees)\n    unsettled effects: [c15.lua:[1] call spill]"
+},
+{
+"name": "conserve_cases_c16",
+"cert": "{\n \"format\": \"conserve/1\",\n \"scope\": {\n  \"handler\": \"cases/c16.lua::handler\",\n  \"errors\": \"aborted\",\n  \"end\": \"handler-return\"\n },\n \"nodes\": [\n  {\n   \"id\": 0,\n   \"at\": \"c16.lua:[0]\",\n   \"kind\": \"read stack units\"\n  },\n  {\n   \"id\": 1,\n   \"at\": \"c16.lua:[1]\",\n   \"kind\": \"call spill\"\n  },\n  {\n   \"id\": 2,\n   \"at\": \"c16.lua:[2]\",\n   \"kind\": \"store cursor_stack.count (the clear)\"\n  },\n  {\n   \"id\": 3,\n   \"at\": \"c16.lua:[3]\",\n   \"kind\": \"exit\"\n  }\n ],\n \"succ\": [\n  [\n   1\n  ],\n  [\n   2\n  ],\n  [\n   3\n  ],\n  []\n ],\n \"exit\": [\n  3\n ],\n \"tokens\": [\n  {\n   \"birth\": 0,\n   \"what\": \"cursor_stack units (read, then cleared at [2])\",\n   \"labels\": [\n    {\n     \"node\": 1,\n     \"lo\": 1,\n     \"hi\": 1,\n     \"unk\": false,\n     \"why\": \"spill: total sink; must-flow: name, count are locals written once at the read [0]; the clear [2] removes exactly what [0] read (no write to the stack between)\"\n    }\n   ],\n   \"claim\": \"conserved\",\n   \"may_be_empty\": true\n  }\n ]\n}",
+"exit": 0,
+"out": "CERT: 4 nodes, 1 tracked removals; scope [handler=cases/c16.lua::handler, errors=aborted, end=handler-return]\n  cursor_stack units (read, then cleared at [2]) @ c16.lua:[0] read stack units: conserved (claim agrees)"
+},
+{
+"name": "conserve_cases_c17",
+"cert": "{\n \"format\": \"conserve/1\",\n \"scope\": {\n  \"handler\": \"cases/c17.lua::handler\",\n  \"errors\": \"aborted\",\n  \"end\": \"handler-return\"\n },\n \"nodes\": [\n  {\n   \"id\": 0,\n   \"at\": \"c17.lua:[0]\",\n   \"kind\": \"read stack units\"\n  },\n  {\n   \"id\": 1,\n   \"at\": \"c17.lua:[1]\",\n   \"kind\": \"call spill\"\n  },\n  {\n   \"id\": 2,\n   \"at\": \"c17.lua:[2]\",\n   \"kind\": \"branch\"\n  },\n  {\n   \"id\": 3,\n   \"at\": \"c17.lua:[3]\",\n   \"kind\": \"store cursor_stack.count (the clear)\"\n  },\n  {\n   \"id\": 4,\n   \"at\": \"c17.lua:[4]\",\n   \"kind\": \"exit\"\n  }\n ],\n \"succ\": [\n  [\n   1\n  ],\n  [\n   2\n  ],\n  [\n   3,\n   4\n  ],\n  [\n   4\n  ],\n  []\n ],\n \"exit\": [\n  4\n ],\n \"tokens\": [\n  {\n   \"birth\": 0,\n   \"what\": \"cursor_stack units (read; cleared on one branch only)\",\n   \"labels\": [\n    {\n     \"node\": 1,\n     \"lo\": 0,\n     \"hi\": 2,\n     \"unk\": true,\n     \"why\": \"copy-then-clear needs the clear on EVERY path from the read (RULE 3.10): it is on one branch, so the spill may place items nothing removed: unk\"\n    }\n   ],\n   \"claim\": \"unknown\",\n   \"may_be_empty\": true\n  }\n ]\n}",
+"exit": 0,
+"out": "CERT: 5 nodes, 1 tracked removals; scope [handler=cases/c17.lua::handler, errors=aborted, end=handler-return]\n  cursor_stack units (read; cleared on one branch only) @ c17.lua:[0] read stack units: unknown (claim agrees)\n    unsettled effects: [c17.lua:[1] call spill]"
+},
+{
+"name": "conserve_cases_c18",
+"cert": "{\n \"format\": \"conserve/1\",\n \"scope\": {\n  \"handler\": \"cases/c18.lua::handler\",\n  \"errors\": \"aborted\",\n  \"end\": \"handler-return\"\n },\n \"nodes\": [\n  {\n   \"id\": 0,\n   \"at\": \"c18.lua:[0]\",\n   \"kind\": \"call remove\"\n  },\n  {\n   \"id\": 1,\n   \"at\": \"c18.lua:[1]\",\n   \"kind\": \"call insert\"\n  },\n  {\n   \"id\": 2,\n   \"at\": \"c18.lua:[2]\",\n   \"kind\": \"call spill\"\n  },\n  {\n   \"id\": 3,\n   \"at\": \"c18.lua:[3]\",\n   \"kind\": \"exit\"\n  }\n ],\n \"succ\": [\n  [\n   1\n  ],\n  [\n   2\n  ],\n  [\n   3\n  ],\n  []\n ],\n \"exit\": [\n  3\n ],\n \"tokens\": [\n  {\n   \"birth\": 0,\n   \"what\": \"player.remove_item\",\n   \"labels\": [\n    {\n     \"node\": 1,\n     \"lo\": 1,\n     \"hi\": 1,\n     \"unk\": false,\n     \"why\": \"insert: the first sink, splits the token; must-flow: count is a binding bound directly to the removal result, written once in the whole program; name is a binding written once, read before the removal and used by it (RULE 3.1.2-3)\"\n    },\n    {\n     \"node\": 2,\n     \"lo\": 0,\n     \"hi\": 1,\n     \"unk\": false,\n     \"why\": \"spill after an accepting sink of the same token: [0, 1] (RULE 3.1.5): the insert may have accepted nothing\"\n    }\n   ],\n   \"claim\": \"may-duplication\"\n  },\n  {\n   \"birth\": 1,\n   \"what\": \"remainder of chest.insert\",\n   \"labels\": [\n    {\n     \"node\": 2,\n     \"lo\": 0,\n     \"hi\": 2,\n     \"unk\": true,\n     \"why\": \"the spill places the same identity with count n, not the remainder n - a: it may place the remainder, so not [0, 0] (RULE 3.2): unk\"\n    }\n   ],\n   \"claim\": \"unknown\",\n   \"may_be_empty\": true\n  }\n ]\n}",
+"exit": 0,
+"out": "CERT: 4 nodes, 2 tracked removals; scope [handler=cases/c18.lua::handler, errors=aborted, end=handler-return]\n  player.remove_item @ c18.lua:[0] call remove: may-duplication (claim agrees)\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [c18.lua:[0] call remove[0], c18.lua:[1] call insert[1], c18.lua:[2] call spill[1], c18.lua:[3] exit[0]]\n  remainder of chest.insert @ c18.lua:[1] call insert: unknown (claim agrees)\n    unsettled effects: [c18.lua:[2] call spill]"
+},
+{
+"name": "conserve_cases_c19",
+"cert": "{\n \"format\": \"conserve/1\",\n \"scope\": {\n  \"handler\": \"cases/c19.lua::handler\",\n  \"errors\": \"aborted\",\n  \"end\": \"handler-return\"\n },\n \"nodes\": [\n  {\n   \"id\": 0,\n   \"at\": \"c19.lua:[0]\",\n   \"kind\": \"call remove\"\n  },\n  {\n   \"id\": 1,\n   \"at\": \"c19.lua:[1]\",\n   \"kind\": \"branch opened\"\n  },\n  {\n   \"id\": 2,\n   \"at\": \"c19.lua:[2]\",\n   \"kind\": \"call insert (opened entity)\"\n  },\n  {\n   \"id\": 3,\n   \"at\": \"c19.lua:[3]\",\n   \"kind\": \"branch a < n\"\n  },\n  {\n   \"id\": 4,\n   \"at\": \"c19.lua:[4]\",\n   \"kind\": \"call spill (n - a)\"\n  },\n  {\n   \"id\": 5,\n   \"at\": \"c19.lua:[5]\",\n   \"kind\": \"empty (a < n false)\"\n  },\n  {\n   \"id\": 6,\n   \"at\": \"c19.lua:[6]\",\n   \"kind\": \"branch one type\"\n  },\n  {\n   \"id\": 7,\n   \"at\": \"c19.lua:[7]\",\n   \"kind\": \"store cursor_ghost\"\n  },\n  {\n   \"id\": 8,\n   \"at\": \"c19.lua:[8]\",\n   \"kind\": \"call log\"\n  },\n  {\n   \"id\": 9,\n   \"at\": \"c19.lua:[9]\",\n   \"kind\": \"loop next\"\n  },\n  {\n   \"id\": 10,\n   \"at\": \"c19.lua:[10]\",\n   \"kind\": \"exit\"\n  }\n ],\n \"succ\": [\n  [\n   1\n  ],\n  [\n   2,\n   6\n  ],\n  [\n   3\n  ],\n  [\n   4,\n   5\n  ],\n  [\n   9\n  ],\n  [\n   9\n  ],\n  [\n   7,\n   8\n  ],\n  [\n   9\n  ],\n  [\n   9\n  ],\n  [\n   0,\n   10\n  ],\n  []\n ],\n \"exit\": [\n  10\n ],\n \"tokens\": [\n  {\n   \"birth\": 0,\n   \"what\": \"player.remove_item\",\n   \"labels\": [\n    {\n     \"node\": 2,\n     \"lo\": 1,\n     \"hi\": 1,\n     \"unk\": false,\n     \"why\": \"insert into the opened entity: the first sink of the token on every path to it, accepting: splits the token (RULE 3.1.1, 3.1.5, 3.7); must-flow: count is a binding bound directly to the removal result, written once in the whole program; name is a binding written once, read before the removal and used by it (RULE 3.1.2-3)\"\n    },\n    {\n     \"node\": 4,\n     \"lo\": 0,\n     \"hi\": 0,\n     \"unk\": false,\n     \"why\": \"spill of n - a: matched to the remainder token, not this one (RULE 3.2, matched to another token)\"\n    },\n    {\n     \"node\": 7,\n     \"lo\": 0,\n     \"hi\": 0,\n     \"unk\": false,\n     \"why\": \"cursor_ghost write: item-neutral (a ghost is not an item; RULE 3.2 no sink)\"\n    },\n    {\n     \"node\": 8,\n     \"lo\": 0,\n     \"hi\": 0,\n     \"unk\": false,\n     \"why\": \"log: item-neutral (RULE 3.2 no sink)\"\n    }\n   ],\n   \"claim\": \"may-loss\",\n   \"rebirth\": \"dead\"\n  },\n  {\n   \"birth\": 2,\n   \"what\": \"remainder of the opened entity insert\",\n   \"labels\": [\n    {\n     \"node\": 4,\n     \"lo\": 1,\n     \"hi\": 1,\n     \"unk\": false,\n     \"why\": \"spill: total sink; must-flow: count = n - a, n and a written once, a the result of the sink that birthed this remainder (RULE 3.1.2)\"\n    },\n    {\n     \"node\": 5,\n     \"lo\": 1,\n     \"hi\": 1,\n     \"unk\": false,\n     \"why\": \"guard fact: on the false edge of the atomic `a < n` (n, a unchanged) the remainder is 0 (RULE 3.7)\"\n    },\n    {\n     \"node\": 0,\n     \"lo\": 0,\n     \"hi\": 0,\n     \"unk\": false,\n     \"why\": \"the next stack's removal: a different token\"\n    }\n   ],\n   \"claim\": \"conserved\",\n   \"may_be_empty\": true,\n   \"rebirth\": \"dead\"\n  }\n ]\n}",
+"exit": 0,
+"out": "CERT: 11 nodes, 2 tracked removals; scope [handler=cases/c19.lua::handler, errors=aborted, end=handler-return]\n  player.remove_item @ c19.lua:[0] call remove: may-loss (claim agrees)\n    witness (zero consumed; a path of the graph, feasibility not claimed): [c19.lua:[0] call remove[0], c19.lua:[1] branch opened[0], c19.lua:[6] branch one type[0], c19.lua:[7] store cursor_ghost[0], c19.lua:[9] loop next[0], (back at the removal)[0]]\n  remainder of the opened entity insert @ c19.lua:[2] call insert (opened entity): conserved (claim agrees)"
+},
+{
+"name": "conserve_k3_k3a",
+"cert": "{\n \"format\": \"conserve/1\",\n \"scope\": {\n  \"handler\": \"vonNeumann.lua::vonn.on_player_inventory_changed (b2d030a, callees inlined)\",\n  \"errors\": \"aborted\",\n  \"end\": \"handler-return\"\n },\n \"nodes\": [\n  {\n   \"id\": 0,\n   \"at\": \"k3a:[0]\",\n   \"kind\": \"call player.remove_item (removeBadItemsFromPlayer, inside pairs(badItems))\"\n  },\n  {\n   \"id\": 1,\n   \"at\": \"k3a:[1]\",\n   \"kind\": \"store itemsRemoved[item] = removedCount + itemsRemoved[item]\"\n  },\n  {\n   \"id\": 2,\n   \"at\": \"k3a:[2]\",\n   \"kind\": \"loop next (pairs over badItems)\"\n  },\n  {\n   \"id\": 3,\n   \"at\": \"k3a:[3]\",\n   \"kind\": \"branch player.opened\"\n  },\n  {\n   \"id\": 4,\n   \"at\": \"k3a:[4]\",\n   \"kind\": \"GUI: entity.insert per item over pairs(itemsRemoved)\"\n  },\n  {\n   \"id\": 5,\n   \"at\": \"k3a:[5]\",\n   \"kind\": \"GUI: spill uninsertable over pairs(uninsertableItems)\"\n  },\n  {\n   \"id\": 6,\n   \"at\": \"k3a:[6]\",\n   \"kind\": \"branch table_size(itemsRemoved) == 1\"\n  },\n  {\n   \"id\": 7,\n   \"at\": \"k3a:[7]\",\n   \"kind\": \"store player.cursor_ghost\"\n  },\n  {\n   \"id\": 8,\n   \"at\": \"k3a:[8]\",\n   \"kind\": \"branch table_size(itemsRemoved) > 0\"\n  },\n  {\n   \"id\": 9,\n   \"at\": \"k3a:[9]\",\n   \"kind\": \"call spillPlayerItems: spill per item over pairs(itemsRemoved)\"\n  },\n  {\n   \"id\": 10,\n   \"at\": \"k3a:[10]\",\n   \"kind\": \"exit\"\n  }\n ],\n \"succ\": [\n  [\n   1\n  ],\n  [\n   2\n  ],\n  [\n   0,\n   3\n  ],\n  [\n   4,\n   6\n  ],\n  [\n   5\n  ],\n  [\n   10\n  ],\n  [\n   7,\n   8\n  ],\n  [\n   8\n  ],\n  [\n   9,\n   10\n  ],\n  [\n   10\n  ],\n  []\n ],\n \"exit\": [\n  10\n ],\n \"tokens\": [\n  {\n   \"birth\": 0,\n   \"what\": \"player.remove_item (per bad item)\",\n   \"labels\": [\n    {\n     \"node\": 1,\n     \"lo\": 0,\n     \"hi\": 0,\n     \"unk\": false,\n     \"why\": \"a plain table store, no sink (3.2); but it is an ACCUMULATOR receiving the units, so rebirth cannot be dead (3.5)\"\n    },\n    {\n     \"node\": 4,\n     \"lo\": 0,\n     \"hi\": 2,\n     \"unk\": true,\n     \"why\": \"insert fed from pairs(itemsRemoved): count and name come from pairs() over the itemsRemoved table: the count is not a binding bound directly to the removal (RULE 3.1.2), and the name is a table key, not must-equal (3.1.3). It may place this token's item, so it is not [0, 0] (3.2): unk\"\n    },\n    {\n     \"node\": 5,\n     \"lo\": 0,\n     \"hi\": 2,\n     \"unk\": true,\n     \"why\": \"spill fed from pairs(uninsertableItems): count and name come from pairs() over the itemsRemoved table: the count is not a binding bound directly to the removal (RULE 3.1.2), and the name is a table key, not must-equal (3.1.3). It may place this token's item, so it is not [0, 0] (3.2): unk\"\n    },\n    {\n     \"node\": 7,\n     \"lo\": 0,\n     \"hi\": 0,\n     \"unk\": false,\n     \"why\": \"cursor_ghost write: no sink by the rule's own example (3.2, \\\"a ghost is not an item\\\"). What the write does to a HELD stack is an undeclared host effect\"\n    },\n    {\n     \"node\": 9,\n     \"lo\": 0,\n     \"hi\": 2,\n     \"unk\": true,\n     \"why\": \"spill fed from pairs(itemsRemoved): count and name come from pairs() over the itemsRemoved table: the count is not a binding bound directly to the removal (RULE 3.1.2), and the name is a table key, not must-equal (3.1.3). It may place this token's item, so it is not [0, 0] (3.2): unk\"\n    }\n   ],\n   \"claim\": \"may-loss\",\n   \"rebirth\": \"live\"\n  }\n ]\n}",
+"exit": 0,
+"out": "CERT: 11 nodes, 1 tracked removals; scope [handler=vonNeumann.lua::vonn.on_player_inventory_changed (b2d030a, callees inlined), errors=aborted, end=handler-return]\n  player.remove_item (per bad item) @ k3a:[0] call player.remove_item (removeBadItemsFromPlayer, inside pairs(badItems)): may-loss (claim agrees)\n    witness (zero consumed; a path of the graph, feasibility not claimed): [k3a:[0] call player.remove_item (removeBadItemsFromPlayer, inside pairs(badItems))[0], k3a:[1] store itemsRemoved[item] = removedCount + itemsRemoved[item][0], k3a:[2] loop next (pairs over badItems)[0], k3a:[3] branch player.opened[0], k3a:[6] branch table_size(itemsRemoved) == 1[0], k3a:[7] store player.cursor_ghost[0], k3a:[8] branch table_size(itemsRemoved) > 0[0], k3a:[10] exit[0]]"
+},
+{
+"name": "conserve_k3_k3b",
+"cert": "{\n \"format\": \"conserve/1\",\n \"scope\": {\n  \"handler\": \"ENGINE ACTION (not a conserve/1 scope): a ground pickup raising on_player_main_inventory_changed and on_picked_up_item\",\n  \"errors\": \"aborted\",\n  \"end\": \"handler-return\"\n },\n \"nodes\": [\n  {\n   \"id\": 0,\n   \"at\": \"k3b:[0]\",\n   \"kind\": \"engine: take the stack from the ground (token: its units)\"\n  },\n  {\n   \"id\": 1,\n   \"at\": \"k3b:[1]\",\n   \"kind\": \"engine: insert it into the main inventory\"\n  },\n  {\n   \"id\": 2,\n   \"at\": \"k3b:[2]\",\n   \"kind\": \"handler A, on_player_inventory_changed: remove_item, then spill what was removed (its own token)\"\n  },\n  {\n   \"id\": 3,\n   \"at\": \"k3b:[3]\",\n   \"kind\": \"handler B, on_picked_up_item: spill item_stack.count of item_stack.name\"\n  },\n  {\n   \"id\": 4,\n   \"at\": \"k3b:[4]\",\n   \"kind\": \"exit\"\n  }\n ],\n \"succ\": [\n  [\n   1\n  ],\n  [\n   2\n  ],\n  [\n   3\n  ],\n  [\n   4\n  ],\n  []\n ],\n \"exit\": [\n  4\n ],\n \"tokens\": [\n  {\n   \"birth\": 0,\n   \"what\": \"the picked-up stack\",\n   \"labels\": [\n    {\n     \"node\": 1,\n     \"lo\": 1,\n     \"hi\": 1,\n     \"unk\": false,\n     \"why\": \"ASSUMED host declaration D0: a pickup moves exactly the picked-up units into the inventory (a total sink)\"\n    },\n    {\n     \"node\": 2,\n     \"lo\": 0,\n     \"hi\": 0,\n     \"unk\": false,\n     \"why\": \"ASSUMED precision P1: handler A settled as matched to its own removal token (3.2, matched to another token). Under the rule as written it is unk (k3a)\"\n    },\n    {\n     \"node\": 3,\n     \"lo\": 0,\n     \"hi\": 1,\n     \"unk\": false,\n     \"why\": \"ASSUMED declaration D1: the event payload item_stack is the picked-up units, unchanged (must-flow and must-equal through the payload). A later sink after the token was consumed at [1]: [0, 1] (3.1.5)\"\n    }\n   ],\n   \"claim\": \"may-duplication\"\n  }\n ]\n}",
+"exit": 0,
+"out": "CERT: 5 nodes, 1 tracked removals; scope [handler=ENGINE ACTION (not a conserve/1 scope): a ground pickup raising on_player_main_inventory_changed and on_picked_up_item, errors=aborted, end=handler-return]\n  the picked-up stack @ k3b:[0] engine: take the stack from the ground (token: its units): may-duplication (claim agrees)\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [k3b:[0] engine: take the stack from the ground (token: its units)[0], k3b:[1] engine: insert it into the main inventory[1], k3b:[2] handler A, on_player_inventory_changed: remove_item, then spill what was removed (its own token)[0], k3b:[3] handler B, on_picked_up_item: spill item_stack.count of item_stack.name[1], k3b:[4] exit[0]]"
+},
+{
+"name": "conserve_review_refuse_t1",
+"cert": "{\"format\":\"conserve/1\",\"nodes\":[{\"id\":0},{\"id\":1},{\"id\":2}],\"succ\":[[1],[2],[]],\"exit\":[2],\n \"tokens\":[{\"birth\":0,\"what\":\"r\",\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1},{\"node\":1,\"lo\":0,\"hi\":0}]}]}\n",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [two labels on 1]"
+},
+{
+"name": "conserve_review_refuse_t10",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"errors\":\"bogus\",\"colour\":\"red\"},\"nodes\":[{\"id\":0},{\"id\":1}],\"succ\":[[1]],\"exit\":[1],\n \"tokens\":[{\"birth\":0,\"what\":\"r\",\"claim\":\"loss\",\"labels\":[{\"node\":1,\"lo\":0,\"hi\":0,\"why\":\"a\"},{\"node\":1,\"lo\":1,\"hi\":1,\"why\":\"b\"}]}]}\n",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [scope errors=bogus (want aborted | counted), scope: unknown key colour (fail closed), two labels on 1]"
+},
+{
+"name": "conserve_review_refuse_t1b",
+"cert": "{\"format\":\"conserve/1\",\"nodes\":[{\"id\":0},{\"id\":1},{\"id\":2}],\"succ\":[[1],[2],[]],\"exit\":[2],\n \"tokens\":[{\"birth\":0,\"what\":\"r\",\"claim\":\"conserved\",\"labels\":[{\"node\":1,\"lo\":0,\"hi\":0,\"why\":\"x\"},{\"node\":1,\"lo\":1,\"hi\":1,\"why\":\"x\"}]}]}\n",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [two labels on 1]"
+},
+{
+"name": "conserve_review_refuse_t2",
+"cert": "{\"format\":\"conserve/1\",\"nodes\":[{\"id\":0},{\"id\":1},{\"id\":2},{\"id\":3}],\"succ\":[[1,2],[3],[3],[]],\"exit\":[3],\n \"tokens\":[{\"birth\":0,\"what\":\"r\",\"claim\":\"may-loss+may-duplication\",\"labels\":[{\"node\":1,\"lo\":3,\"hi\":3}]}]}\n",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [label on 1: lo 3 > 2 (counts saturate at 2: use lo = 2)]"
+},
+{
+"name": "conserve_review_refuse_t3",
+"cert": "{\"format\":\"conserve/1\",\"nodes\":[{\"id\":0},{\"id\":1}],\"succ\":[[1]],\"exit\":[1],\"tokens\":[{\"birth\":0,\"what\":\"r\",\"claim\":\"loss\"}]} this is not json {{{",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [bytes after the top-level object]"
+},
+{
+"name": "conserve_review_refuse_t4",
+"cert": "{\"format\":\"conserve/1\",\"nodes\":[{\"id\":0},{\"id\":1},{\"id\":2}],\"succ\":[[1],[2],[]],\"exit\":[2],\n \"tokens\":[{\"birth\":0,\"what\":\"r\",\"labels\":[{\"node\":1,\"unknown\":true,\"why\":\"undeclared call\"}]}]}\n",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [token 0 label on 1: unknown key unknown (fail closed), token 0 label on 1: missing lo, token 0 label on 1: missing hi]"
+},
+{
+"name": "conserve_review_refuse_t5",
+"cert": "{\"format\":\"conserve/1\",\"nodes\":[{\"id\":0},{\"id\":1},{\"id\":2},{\"id\":3}],\"succ\":[[1,2],[],[3],[]],\"exit\":[3],\n \"tokens\":[{\"birth\":0,\"what\":\"r\",\"claim\":\"conserved\",\"labels\":[{\"node\":2,\"lo\":1,\"hi\":1}]}]}\n",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [node 1: no successor and no exit]"
+},
+{
+"name": "conserve_review_refuse_t6",
+"cert": "{\"format\":\"conserve/1\",\"nodes\":[{\"id\":0},{\"id\":1},{\"id\":2}],\"succ\":[[1,2],[2],[]],\"succ\":[[1],[2],[]],\"exit\":[2],\n \"tokens\":[{\"birth\":0,\"what\":\"r\",\"claim\":\"conserved\",\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1}]}]}\n",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [top-level key succ twice]"
+},
+{
+"name": "conserve_review_refuse_t7",
+"cert": "{\"format\":\"conserve/1\",\"nodes\":[{\"id\":0},{\"id\":1}],\"tokens\":[{\"birth\":0,\"what\":\"r\"}]}\n",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [node 0: no successor and no exit, node 1: no successor and no exit]"
+},
+{
+"name": "conserve_review_refuse_t8",
+"cert": "{\"format\":\"conserve/1\",\"nodes\":[{},{\"id\":001}],\"succ\":[[01]],\"exit\":[1],\"tokens\":[{\"what\":\"r\",\"claim\":\"loss\"}]}\n",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [node 0: missing id, token 0: missing birth]"
+},
+{
+"name": "conserve_review_refuse_t9",
+"cert": "{\"format\":\"conserve/1\",\"nodes\":[{\"id\":0},{\"id\":1}],\"succ\":[[1]],\"exit\":[1],\n \"tokens\":[{\"birth\":0,\"what\":\"r\",\"claims\":\"conserved\"}]}\n",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [token 0: unknown key claims (fail closed)]"
+},
+{
+"name": "gen_a_birth",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":8,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [token at 8: no such node]"
+},
+{
+"name": "gen_a_deadend",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [node 1: no successor and no exit]"
+},
+{
+"name": "gen_a_destroy",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"destroy\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 0,
+"out": "CERT: 3 nodes, 1 tracked removals; scope [handler=h, errors=aborted, end=handler-return]\n  w @ a call: conserved (claim agrees)\n    settled by b destroy: y"
+},
+{
+"name": "gen_a_edge",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[9],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [edge 1 -> 9: no such node]"
+},
+{
+"name": "gen_a_empty_claim",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 0,
+"out": "CERT: 3 nodes, 1 tracked removals; scope [handler=h, errors=aborted, end=handler-return]\n  w @ a call: conserved"
+},
+{
+"name": "gen_a_empty_loss",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":true,\"labels\":[{\"node\":1,\"lo\":0,\"hi\":0,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: 3 nodes, 1 tracked removals; scope [handler=h, errors=aborted, end=handler-return]\n  w @ a call: loss (whenever not empty) — CLAIM conserved DISAGREES"
+},
+{
+"name": "gen_a_esc",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\\n\\t\\\"\\\\\\/\\b\\f\\r\\q\\u0041\\u00e9\\u20AC\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 0,
+"out": "CERT: 3 nodes, 1 tracked removals; scope [handler=h, errors=aborted, end=handler-return]\n  w @ a\n\t\"\\/\b\f\rqAé€ call: conserved (claim agrees)"
+},
+{
+"name": "gen_a_exit",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2,5],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [exit 5: no such node]"
+},
+{
+"name": "gen_a_format",
+"cert": "{\"format\":\"conserve/2\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [format conserve/2 (want conserve/1)]"
+},
+{
+"name": "gen_a_format_only",
+"cert": "{\"format\":\"conserve/1\"}",
+"exit": 0,
+"out": "CERT: 0 nodes, 0 tracked removals; scope []"
+},
+{
+"name": "gen_a_hi9",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":9,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: 3 nodes, 1 tracked removals; scope [handler=h, errors=aborted, end=handler-return]\n  w @ a call: may-duplication — CLAIM conserved DISAGREES\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [a call[0], b sink[2], c exit[0]]"
+},
+{
+"name": "gen_a_hilo",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":2,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [label on 1: hi < lo]"
+},
+{
+"name": "gen_a_kind_empty",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"empty\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":2,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: 3 nodes, 1 tracked removals; scope [handler=h, errors=aborted, end=handler-return]\n  w @ a call: may-duplication — CLAIM conserved DISAGREES\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [a call[0], b empty[2], c exit[0]]\n    settled by b empty: y"
+},
+{
+"name": "gen_a_label_node",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":8,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [label on 8: no such node]"
+},
+{
+"name": "gen_a_label_nohi",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [token 0 label on 1: missing hi, label on 1: hi < lo]"
+},
+{
+"name": "gen_a_label_nolo",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [token 0 label on 1: missing lo]"
+},
+{
+"name": "gen_a_label_nonode",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [token 0 label on 0: missing node]"
+},
+{
+"name": "gen_a_label_twice",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":0,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [token 0 label on 1: key lo twice]"
+},
+{
+"name": "gen_a_label_unknown",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"because\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [token 0 label on 1: unknown key because (fail closed)]"
+},
+{
+"name": "gen_a_live",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"live\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 0,
+"out": "CERT: 3 nodes, 1 tracked removals; scope [handler=h, errors=aborted, end=handler-return]\n  w @ a call: conserved (claim agrees)"
+},
+{
+"name": "gen_a_lo3",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":3,\"hi\":4,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [label on 1: lo 3 > 2 (counts saturate at 2: use lo = 2)]"
+},
+{
+"name": "gen_a_many",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":4,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"x\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":5,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [token 0: rebirth x (want dead | live), node 1 has id 4, label on 1: hi < lo, label on 1: lo 5 > 2 (counts saturate at 2: use lo = 2)]"
+},
+{
+"name": "gen_a_no_tokens",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2]}",
+"exit": 0,
+"out": "CERT: 3 nodes, 0 tracked removals; scope [handler=h, errors=aborted, end=handler-return]"
+},
+{
+"name": "gen_a_noclaim",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 0,
+"out": "CERT: 3 nodes, 1 tracked removals; scope [handler=h, errors=aborted, end=handler-return]\n  w @ a call: conserved"
+},
+{
+"name": "gen_a_node_id",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":7,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [node 1 has id 7]"
+},
+{
+"name": "gen_a_node_noid",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [node 1: missing id, node 1 has id 0]"
+},
+{
+"name": "gen_a_node_twice",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\",\"at\":\"z\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [node 0: key at twice]"
+},
+{
+"name": "gen_a_node_unknown",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\",\"x\":1},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [node 0: unknown key x (fail closed)]"
+},
+{
+"name": "gen_a_noformat",
+"cert": "{\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [format  (want conserve/1)]"
+},
+{
+"name": "gen_a_norebirth",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 0,
+"out": "CERT: 3 nodes, 1 tracked removals; scope [handler=h, errors=aborted, end=handler-return]\n  w @ a call: conserved (claim agrees)"
+},
+{
+"name": "gen_a_nothing",
+"cert": "{}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [format  (want conserve/1)]"
+},
+{
+"name": "gen_a_ok",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 0,
+"out": "CERT: 3 nodes, 1 tracked removals; scope [handler=h, errors=aborted, end=handler-return]\n  w @ a call: conserved (claim agrees)"
+},
+{
+"name": "gen_a_ok_space",
+"cert": "  \n{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]} \n\t",
+"exit": 0,
+"out": "CERT: 3 nodes, 1 tracked removals; scope [handler=h, errors=aborted, end=handler-return]\n  w @ a call: conserved (claim agrees)"
+},
+{
+"name": "gen_a_park",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"park\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 0,
+"out": "CERT: 3 nodes, 1 tracked removals; scope [handler=h, errors=aborted, end=handler-return]\n  w @ a call: conserved (claim agrees)\n    settled by b park: y"
+},
+{
+"name": "gen_a_r_array",
+"cert": "[]",
+"exit": 2,
+"out": "CERT: flowdump: expected '{' at byte 0"
+},
+{
+"name": "gen_a_r_badskip",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"extra\":@,\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 2,
+"out": "CERT: flowdump: expected a natural number at byte 203"
+},
+{
+"name": "gen_a_r_bool",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":0,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 2,
+"out": "CERT: flowdump: expected a boolean at byte 310"
+},
+{
+"name": "gen_a_r_colon",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\"[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 2,
+"out": "CERT: flowdump: expected ':' at byte 221"
+},
+{
+"name": "gen_a_r_comma",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[],],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 2,
+"out": "CERT: flowdump: expected '[' at byte 214"
+},
+{
+"name": "gen_a_r_cut",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ",
+"exit": 2,
+"out": "CERT: flowdump: unterminated string at byte 200"
+},
+{
+"name": "gen_a_r_cut2",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]",
+"exit": 2,
+"out": "CERT: flowdump: expected '}', got end of input at byte 375"
+},
+{
+"name": "gen_a_r_empty",
+"cert": "",
+"exit": 2,
+"out": "CERT: flowdump: expected '{', got end of input at byte 0"
+},
+{
+"name": "gen_a_r_escend",
+"cert": "{\"a\\",
+"exit": 2,
+"out": "CERT: flowdump: unterminated escape at byte 4"
+},
+{
+"name": "gen_a_r_exp",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1e0,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 2,
+"out": "CERT: flowdump: expected '}' at byte 137"
+},
+{
+"name": "gen_a_r_float",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1.5,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 2,
+"out": "CERT: flowdump: expected '}' at byte 137"
+},
+{
+"name": "gen_a_r_neg",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":-1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 2,
+"out": "CERT: flowdump: expected a natural number at byte 136"
+},
+{
+"name": "gen_a_r_nul",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"extra\":nul,\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 2,
+"out": "CERT: flowdump: expected null at byte 206"
+},
+{
+"name": "gen_a_r_null",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":null,\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 2,
+"out": "CERT: flowdump: expected '\"' at byte 111"
+},
+{
+"name": "gen_a_r_objcomma",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\",}]}]}",
+"exit": 2,
+"out": "CERT: flowdump: expected '\"' at byte 372"
+},
+{
+"name": "gen_a_r_scope",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":1,\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 2,
+"out": "CERT: flowdump: expected '\"' at byte 55"
+},
+{
+"name": "gen_a_r_skipexp",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"extra\":1e5,\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 2,
+"out": "CERT: flowdump: expected '}' at byte 204"
+},
+{
+"name": "gen_a_r_space",
+"cert": "  ",
+"exit": 2,
+"out": "CERT: flowdump: expected '{', got end of input at byte 2"
+},
+{
+"name": "gen_a_r_str",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":\"1\",\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 2,
+"out": "CERT: flowdump: expected a natural number at byte 136"
+},
+{
+"name": "gen_a_r_tru",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":tru,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 2,
+"out": "CERT: flowdump: expected true at byte 313"
+},
+{
+"name": "gen_a_r_u",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"\\u12g4\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 2,
+"out": "CERT: flowdump: bad \\u escape at byte 116"
+},
+{
+"name": "gen_a_r_unterminated",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a,\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 2,
+"out": "CERT: flowdump: expected '}' at byte 115"
+},
+{
+"name": "gen_a_rebirth",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"alive\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [token 0: rebirth alive (want dead | live)]"
+},
+{
+"name": "gen_a_scope_counted",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"counted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 0,
+"out": "CERT: 3 nodes, 1 tracked removals; scope [handler=h, errors=counted, end=handler-return]\n  w @ a call: conserved (claim agrees)"
+},
+{
+"name": "gen_a_scope_errors",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"maybe\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [scope errors=maybe (want aborted | counted)]"
+},
+{
+"name": "gen_a_scope_key",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"fin\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [scope: unknown key fin (fail closed)]"
+},
+{
+"name": "gen_a_scope_twice",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"handler\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 0,
+"out": "CERT: 3 nodes, 1 tracked removals; scope [handler=h, errors=aborted, handler=handler-return]\n  w @ a call: conserved (claim agrees)"
+},
+{
+"name": "gen_a_succ_long",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[],[0]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [succ longer than nodes]"
+},
+{
+"name": "gen_a_succ_short",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 0,
+"out": "CERT: 3 nodes, 1 tracked removals; scope [handler=h, errors=aborted, end=handler-return]\n  w @ a call: conserved (claim agrees)"
+},
+{
+"name": "gen_a_surrogate",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"\\ud83d\\ude00\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 0,
+"out": "CERT: 3 nodes, 1 tracked removals; scope [handler=h, errors=aborted, end=handler-return]\n  w @ \u0000\u0000 call: conserved (claim agrees)"
+},
+{
+"name": "gen_a_token_nobirth",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [token 0: missing birth]"
+},
+{
+"name": "gen_a_token_twice",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"loss\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [token 0: key claim twice]"
+},
+{
+"name": "gen_a_token_unknown",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"whom\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [token 0: unknown key whom (fail closed)]"
+},
+{
+"name": "gen_a_top_thrice",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[1],\"exit\":[0],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [top-level key exit twice]"
+},
+{
+"name": "gen_a_top_twice",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[1],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [top-level key exit twice]"
+},
+{
+"name": "gen_a_top_unknown",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"extra\":{\"a\":[1,-2.5,null,true,\"q\"]},\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [unknown key extra (fail closed)]"
+},
+{
+"name": "gen_a_trailing",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]} x",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [bytes after the top-level object]"
+},
+{
+"name": "gen_a_trailing2",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [bytes after the top-level object]"
+},
+{
+"name": "gen_a_two_labels",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"},{\"node\":1,\"lo\":0,\"hi\":0}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [two labels on 1]"
+},
+{
+"name": "gen_a_utf8",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"é€😀\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"conserved\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 0,
+"out": "CERT: 3 nodes, 1 tracked removals; scope [handler=h, errors=aborted, end=handler-return]\n  w @ é€😀 call: conserved (claim agrees)"
+},
+{
+"name": "gen_a_wrongclaim",
+"cert": "{\"format\":\"conserve/1\",\"scope\":{\"handler\":\"h\",\"errors\":\"aborted\",\"end\":\"handler-return\"},\"nodes\":[{\"id\":0,\"at\":\"a\",\"kind\":\"call\"},{\"id\":1,\"at\":\"b\",\"kind\":\"sink\"},{\"id\":2,\"at\":\"c\",\"kind\":\"exit\"}],\"succ\":[[1],[2],[]],\"exit\":[2],\"tokens\":[{\"birth\":0,\"what\":\"w\",\"claim\":\"loss\",\"rebirth\":\"dead\",\"may_be_empty\":false,\"labels\":[{\"node\":1,\"lo\":1,\"hi\":1,\"unk\":false,\"why\":\"y\"}]}]}",
+"exit": 1,
+"out": "CERT: 3 nodes, 1 tracked removals; scope [handler=h, errors=aborted, end=handler-return]\n  w @ a call: conserved — CLAIM loss DISAGREES"
+},
+{
+"name": "gen_g_000",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"aborted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"empty\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"branch\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"call\"}, {\"id\": 3, \"at\": \"n3\", \"kind\": \"park\"}, {\"id\": 4, \"at\": \"n4\", \"kind\": \"empty\"}, {\"id\": 5, \"at\": \"n5\", \"kind\": \"sink\"}, {\"id\": 6, \"at\": \"n6\", \"kind\": \"destroy\"}], \"succ\": [[1, 3, 4, 5], [0, 1, 2, 4, 5, 6], [1, 3, 4, 6], [1, 6], [4], [0, 6], [3, 6]], \"exit\": [1, 5], \"tokens\": [{\"birth\": 3, \"what\": \"t\", \"claim\": \"may-duplication\", \"rebirth\": \"live\", \"may_be_empty\": false, \"labels\": [{\"node\": 4, \"lo\": 1, \"hi\": 2, \"unk\": false, \"why\": \"w4\"}, {\"node\": 2, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w2\"}, {\"node\": 1, \"lo\": 2, \"hi\": 2, \"unk\": false, \"why\": \"w1\"}, {\"node\": 5, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w5\"}]}, {\"birth\": 6, \"what\": \"t\", \"claim\": \"duplication\", \"rebirth\": \"live\", \"may_be_empty\": true, \"labels\": [{\"node\": 5, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w5\"}, {\"node\": 4, \"lo\": 1, \"hi\": 1, \"unk\": true, \"why\": \"w4\"}]}, {\"birth\": 1, \"what\": \"t\", \"claim\": \"loss\", \"rebirth\": \"\", \"may_be_empty\": false, \"labels\": [{\"node\": 6, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w6\"}, {\"node\": 0, \"lo\": 1, \"hi\": 1, \"unk\": true, \"why\": \"w0\"}, {\"node\": 5, \"lo\": 0, \"hi\": 2, \"unk\": false, \"why\": \"w5\"}, {\"node\": 3, \"lo\": 1, \"hi\": 3, \"unk\": false, \"why\": \"w3\"}, {\"node\": 2, \"lo\": 0, \"hi\": 0, \"unk\": true, \"why\": \"w2\"}]}]}",
+"exit": 1,
+"out": "CERT: 7 nodes, 3 tracked removals; scope [handler=h, errors=aborted]\n  t @ n3 park: may-duplication (claim agrees)\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n3 park[0], n1 branch[2]]\n    settled by n4 empty: w4\n  t @ n6 destroy: may-loss+may-duplication (whenever not empty) — CLAIM duplication DISAGREES\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n6 destroy[0], n3 park[0], n1 branch[0]]\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n6 destroy[0], n3 park[0], n1 branch[0], n0 empty[0], n5 sink[1], n0 empty[0], n1 branch[0], n5 sink[1]]\n    settled by n4 empty: w4\n  t @ n1 branch: may-loss+may-duplication — CLAIM loss DISAGREES\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n1 branch[0]]\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n1 branch[0], n5 sink[2]]\n    settled by n6 destroy: w6\n    settled by n0 empty: w0\n    settled by n3 park: w3"
+},
+{
+"name": "gen_g_008",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"aborted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"call\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"empty\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"empty\"}], \"succ\": [[], [], [1]], \"exit\": [1, 0], \"tokens\": [{\"birth\": 0, \"what\": \"t\", \"claim\": \"may-loss\", \"rebirth\": \"dead\", \"may_be_empty\": false, \"labels\": [{\"node\": 2, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w2\"}, {\"node\": 1, \"lo\": 2, \"hi\": 3, \"unk\": false, \"why\": \"w1\"}]}, {\"birth\": 1, \"what\": \"t\", \"claim\": \"no-run\", \"rebirth\": \"\", \"may_be_empty\": false, \"labels\": [{\"node\": 0, \"lo\": 2, \"hi\": 3, \"unk\": false, \"why\": \"w0\"}, {\"node\": 2, \"lo\": 0, \"hi\": 2, \"unk\": false, \"why\": \"w2\"}]}, {\"birth\": 2, \"what\": \"t\", \"claim\": \"duplication\", \"rebirth\": \"dead\", \"may_be_empty\": false, \"labels\": [{\"node\": 1, \"lo\": 1, \"hi\": 3, \"unk\": false, \"why\": \"w1\"}]}]}",
+"exit": 1,
+"out": "CERT: 3 nodes, 3 tracked removals; scope [handler=h, errors=aborted]\n  t @ n0 call: loss — CLAIM may-loss DISAGREES\n    settled by n2 empty: w2\n    settled by n1 empty: w1\n  t @ n1 empty: loss — CLAIM no-run DISAGREES\n  t @ n2 empty: may-duplication — CLAIM duplication DISAGREES\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n2 empty[0], n1 empty[2]]\n    settled by n1 empty: w1"
+},
+{
+"name": "gen_g_016",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"counted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"exit\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"empty\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"sink\"}, {\"id\": 3, \"at\": \"n3\", \"kind\": \"branch\"}, {\"id\": 4, \"at\": \"n4\", \"kind\": \"branch\"}, {\"id\": 5, \"at\": \"n5\", \"kind\": \"park\"}, {\"id\": 6, \"at\": \"n6\", \"kind\": \"park\"}, {\"id\": 7, \"at\": \"n7\", \"kind\": \"empty\"}], \"succ\": [[3, 4], [4, 5], [2, 7], [1, 7], [4], [0, 5], [3, 4, 5], [1, 2, 5, 6, 7]], \"exit\": [3, 6], \"tokens\": [{\"birth\": 7, \"what\": \"t\", \"claim\": \"\", \"rebirth\": \"live\", \"may_be_empty\": false, \"labels\": [{\"node\": 3, \"lo\": 2, \"hi\": 2, \"unk\": false, \"why\": \"w3\"}, {\"node\": 0, \"lo\": 0, \"hi\": 3, \"unk\": false, \"why\": \"w0\"}, {\"node\": 4, \"lo\": 2, \"hi\": 2, \"unk\": false, \"why\": \"w4\"}, {\"node\": 1, \"lo\": 1, \"hi\": 3, \"unk\": true, \"why\": \"w1\"}, {\"node\": 5, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w5\"}, {\"node\": 6, \"lo\": 0, \"hi\": 0, \"unk\": false, \"why\": \"w6\"}, {\"node\": 2, \"lo\": 1, \"hi\": 2, \"unk\": true, \"why\": \"w2\"}, {\"node\": 7, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w7\"}]}]}",
+"exit": 0,
+"out": "CERT: 8 nodes, 1 tracked removals; scope [handler=h, errors=counted]\n  t @ n7 empty: may-loss+may-duplication\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n7 empty[0], n6 park[0]]\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n7 empty[0], n5 park[1], n0 exit[0], n3 branch[2]]\n    settled by n1 empty: w1\n    settled by n5 park: w5"
+},
+{
+"name": "gen_g_024",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"counted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"empty\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"destroy\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"branch\"}, {\"id\": 3, \"at\": \"n3\", \"kind\": \"exit\"}, {\"id\": 4, \"at\": \"n4\", \"kind\": \"exit\"}, {\"id\": 5, \"at\": \"n5\", \"kind\": \"exit\"}, {\"id\": 6, \"at\": \"n6\", \"kind\": \"destroy\"}, {\"id\": 7, \"at\": \"n7\", \"kind\": \"empty\"}], \"succ\": [[1, 2, 6], [1, 2, 3, 5], [1, 2, 3, 4, 5, 6], [1, 6, 7], [0, 1, 4, 6], [0], [5], [2, 4]], \"exit\": [1, 3, 4], \"tokens\": [{\"birth\": 3, \"what\": \"t\", \"claim\": \"may-loss\", \"rebirth\": \"dead\", \"may_be_empty\": false, \"labels\": [{\"node\": 1, \"lo\": 2, \"hi\": 2, \"unk\": false, \"why\": \"w1\"}, {\"node\": 0, \"lo\": 0, \"hi\": 0, \"unk\": false, \"why\": \"w0\"}, {\"node\": 3, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w3\"}, {\"node\": 4, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w4\"}, {\"node\": 6, \"lo\": 1, \"hi\": 2, \"unk\": true, \"why\": \"w6\"}, {\"node\": 5, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w5\"}, {\"node\": 2, \"lo\": 1, \"hi\": 2, \"unk\": false, \"why\": \"w2\"}, {\"node\": 7, \"lo\": 0, \"hi\": 2, \"unk\": false, \"why\": \"w7\"}]}, {\"birth\": 6, \"what\": \"t\", \"claim\": \"no-run\", \"rebirth\": \"\", \"may_be_empty\": false, \"labels\": [{\"node\": 7, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w7\"}, {\"node\": 1, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w1\"}, {\"node\": 6, \"lo\": 1, \"hi\": 1, \"unk\": true, \"why\": \"w6\"}, {\"node\": 4, \"lo\": 1, \"hi\": 1, \"unk\": true, \"why\": \"w4\"}, {\"node\": 0, \"lo\": 2, \"hi\": 2, \"unk\": true, \"why\": \"w0\"}]}]}",
+"exit": 1,
+"out": "CERT: 8 nodes, 2 tracked removals; scope [handler=h, errors=counted]\n  t @ n3 exit: may-duplication — CLAIM may-loss DISAGREES\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n3 exit[1], n1 destroy[2]]\n    settled by n1 destroy: w1\n    settled by n6 destroy: w6\n  t @ n6 destroy: unknown — CLAIM no-run DISAGREES\n    unsettled effects: [n6 destroy, n0 empty, (back at the removal), n4 exit]\n    settled by n1 destroy: w1\n    settled by n6 destroy: w6\n    settled by n0 empty: w0"
+},
+{
+"name": "gen_g_032",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"aborted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"park\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"destroy\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"destroy\"}, {\"id\": 3, \"at\": \"n3\", \"kind\": \"park\"}, {\"id\": 4, \"at\": \"n4\", \"kind\": \"park\"}, {\"id\": 5, \"at\": \"n5\", \"kind\": \"destroy\"}, {\"id\": 6, \"at\": \"n6\", \"kind\": \"branch\"}, {\"id\": 7, \"at\": \"n7\", \"kind\": \"exit\"}, {\"id\": 8, \"at\": \"n8\", \"kind\": \"branch\"}], \"succ\": [[2, 5, 6], [4, 6, 7, 8], [2, 8], [6], [0, 1], [4, 5], [1, 7], [], [1, 2, 3, 5, 8]], \"exit\": [6, 7], \"tokens\": [{\"birth\": 8, \"what\": \"t\", \"claim\": \"duplication\", \"rebirth\": \"\", \"may_be_empty\": true, \"labels\": [{\"node\": 4, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w4\"}, {\"node\": 3, \"lo\": 1, \"hi\": 1, \"unk\": true, \"why\": \"w3\"}, {\"node\": 2, \"lo\": 0, \"hi\": 1, \"unk\": true, \"why\": \"w2\"}, {\"node\": 0, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w0\"}, {\"node\": 7, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w7\"}, {\"node\": 6, \"lo\": 0, \"hi\": 3, \"unk\": false, \"why\": \"w6\"}, {\"node\": 5, \"lo\": 0, \"hi\": 3, \"unk\": false, \"why\": \"w5\"}, {\"node\": 8, \"lo\": 0, \"hi\": 3, \"unk\": false, \"why\": \"w8\"}]}, {\"birth\": 8, \"what\": \"t\", \"claim\": \"unknown\", \"rebirth\": \"live\", \"may_be_empty\": false, \"labels\": [{\"node\": 8, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w8\"}, {\"node\": 4, \"lo\": 0, \"hi\": 0, \"unk\": false, \"why\": \"w4\"}, {\"node\": 0, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w0\"}]}]}",
+"exit": 1,
+"out": "CERT: 9 nodes, 2 tracked removals; scope [handler=h, errors=aborted]\n  t @ n8 branch: may-loss+may-duplication (whenever not empty) — CLAIM duplication DISAGREES\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n8 branch[0], n1 destroy[0], n6 branch[0]]\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n8 branch[0], n1 destroy[0], n4 park[1], n0 park[0], n5 destroy[0], n4 park[1], n0 park[0], n6 branch[0]]\n    settled by n4 park: w4\n    settled by n3 park: w3\n  t @ n8 branch: may-duplication — CLAIM unknown DISAGREES\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n8 branch[1], n1 destroy[0], n4 park[0], n0 park[1], n5 destroy[0], n4 park[0], n0 park[0], n6 branch[0]]"
+},
+{
+"name": "gen_g_040",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"aborted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"sink\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"empty\"}], \"succ\": [[], [0]], \"exit\": [], \"tokens\": [{\"birth\": 1, \"what\": \"t\", \"claim\": \"loss\", \"rebirth\": \"\", \"may_be_empty\": false, \"labels\": [{\"node\": 0, \"lo\": 1, \"hi\": 2, \"unk\": false, \"why\": \"w0\"}]}, {\"birth\": 0, \"what\": \"t\", \"claim\": \"may-loss+may-duplication\", \"rebirth\": \"dead\", \"may_be_empty\": true, \"labels\": [{\"node\": 1, \"lo\": 1, \"hi\": 3, \"unk\": false, \"why\": \"w1\"}, {\"node\": 0, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w0\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [node 0: no successor and no exit]"
+},
+{
+"name": "gen_g_048",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"counted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"sink\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"exit\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"call\"}, {\"id\": 3, \"at\": \"n3\", \"kind\": \"branch\"}, {\"id\": 4, \"at\": \"n4\", \"kind\": \"park\"}], \"succ\": [[0, 1, 2], [], [1, 2, 4], [0, 2], [0, 1]], \"exit\": [2, 3, 1], \"tokens\": [{\"birth\": 1, \"what\": \"t\", \"claim\": \"duplication\", \"rebirth\": \"dead\", \"may_be_empty\": true, \"labels\": [{\"node\": 1, \"lo\": 2, \"hi\": 2, \"unk\": false, \"why\": \"w1\"}, {\"node\": 3, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w3\"}]}, {\"birth\": 0, \"what\": \"t\", \"claim\": \"\", \"rebirth\": \"dead\", \"may_be_empty\": true, \"labels\": [{\"node\": 0, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w0\"}, {\"node\": 3, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w3\"}]}, {\"birth\": 2, \"what\": \"t\", \"claim\": \"loss\", \"rebirth\": \"\", \"may_be_empty\": true, \"labels\": [{\"node\": 4, \"lo\": 1, \"hi\": 2, \"unk\": false, \"why\": \"w4\"}, {\"node\": 2, \"lo\": 2, \"hi\": 2, \"unk\": false, \"why\": \"w2\"}, {\"node\": 3, \"lo\": 1, \"hi\": 3, \"unk\": false, \"why\": \"w3\"}, {\"node\": 0, \"lo\": 2, \"hi\": 2, \"unk\": false, \"why\": \"w0\"}, {\"node\": 1, \"lo\": 2, \"hi\": 2, \"unk\": false, \"why\": \"w1\"}]}]}",
+"exit": 1,
+"out": "CERT: 5 nodes, 3 tracked removals; scope [handler=h, errors=counted]\n  t @ n1 exit: duplication (claim agrees)\n  t @ n0 sink: conserved\n  t @ n2 call: may-duplication — CLAIM loss DISAGREES\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n2 call[2]]\n    settled by n4 park: w4"
+},
+{
+"name": "gen_g_056",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"counted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"destroy\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"park\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"call\"}, {\"id\": 3, \"at\": \"n3\", \"kind\": \"empty\"}], \"succ\": [[0, 3], [0, 1, 2, 3], [0, 1], [0, 3]], \"exit\": [], \"tokens\": [{\"birth\": 0, \"what\": \"t\", \"claim\": \"no-run\", \"rebirth\": \"dead\", \"may_be_empty\": false, \"labels\": [{\"node\": 1, \"lo\": 2, \"hi\": 3, \"unk\": false, \"why\": \"w1\"}, {\"node\": 0, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w0\"}]}, {\"birth\": 0, \"what\": \"t\", \"claim\": \"unknown\", \"rebirth\": \"live\", \"may_be_empty\": false, \"labels\": [{\"node\": 0, \"lo\": 2, \"hi\": 3, \"unk\": false, \"why\": \"w0\"}, {\"node\": 1, \"lo\": 2, \"hi\": 2, \"unk\": false, \"why\": \"w1\"}, {\"node\": 3, \"lo\": 1, \"hi\": 2, \"unk\": false, \"why\": \"w3\"}, {\"node\": 2, \"lo\": 2, \"hi\": 2, \"unk\": false, \"why\": \"w2\"}]}]}",
+"exit": 1,
+"out": "CERT: 4 nodes, 2 tracked removals; scope [handler=h, errors=counted]\n  t @ n0 destroy: conserved — CLAIM no-run DISAGREES\n    settled by n1 park: w1\n    settled by n0 destroy: w0\n  t @ n0 destroy: unknown (claim agrees)\n    unsettled effects: [(back at the removal)]\n    settled by n0 destroy: w0\n    settled by n1 park: w1\n    settled by n3 empty: w3"
+},
+{
+"name": "gen_g_064",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"counted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"exit\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"empty\"}], \"succ\": [[0], [0, 1]], \"exit\": [0, 1], \"tokens\": [{\"birth\": 0, \"what\": \"t\", \"claim\": \"no-run\", \"rebirth\": \"dead\", \"may_be_empty\": false, \"labels\": []}, {\"birth\": 1, \"what\": \"t\", \"claim\": \"may-duplication\", \"rebirth\": \"\", \"may_be_empty\": true, \"labels\": [{\"node\": 1, \"lo\": 1, \"hi\": 3, \"unk\": false, \"why\": \"w1\"}, {\"node\": 0, \"lo\": 2, \"hi\": 2, \"unk\": false, \"why\": \"w0\"}]}, {\"birth\": 0, \"what\": \"t\", \"claim\": \"conserved\", \"rebirth\": \"\", \"may_be_empty\": true, \"labels\": [{\"node\": 1, \"lo\": 1, \"hi\": 1, \"unk\": true, \"why\": \"w1\"}, {\"node\": 0, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w0\"}]}]}",
+"exit": 1,
+"out": "CERT: 2 nodes, 3 tracked removals; scope [handler=h, errors=counted]\n  t @ n0 exit: loss — CLAIM no-run DISAGREES\n  t @ n1 empty: may-duplication (claim agrees)\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n1 empty[2]]\n    settled by n1 empty: w1\n  t @ n0 exit: may-loss (whenever not empty) — CLAIM conserved DISAGREES\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n0 exit[0]]\n    settled by n1 empty: w1"
+},
+{
+"name": "gen_g_072",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"aborted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"destroy\"}], \"succ\": [[]], \"exit\": [0], \"tokens\": [{\"birth\": 0, \"what\": \"t\", \"claim\": \"\", \"rebirth\": \"dead\", \"may_be_empty\": false, \"labels\": [{\"node\": 0, \"lo\": 0, \"hi\": 2, \"unk\": true, \"why\": \"w0\"}]}, {\"birth\": 0, \"what\": \"t\", \"claim\": \"no-run\", \"rebirth\": \"\", \"may_be_empty\": false, \"labels\": [{\"node\": 0, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w0\"}]}, {\"birth\": 0, \"what\": \"t\", \"claim\": \"may-loss+may-duplication\", \"rebirth\": \"\", \"may_be_empty\": true, \"labels\": []}]}",
+"exit": 1,
+"out": "CERT: 1 nodes, 3 tracked removals; scope [handler=h, errors=aborted]\n  t @ n0 destroy: unknown\n    unsettled effects: [n0 destroy]\n  t @ n0 destroy: may-loss — CLAIM no-run DISAGREES\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n0 destroy[0]]\n  t @ n0 destroy: loss (whenever not empty) — CLAIM may-loss+may-duplication DISAGREES"
+},
+{
+"name": "gen_g_080",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"counted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"call\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"exit\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"park\"}], \"succ\": [[0], [], [1]], \"exit\": [0, 1], \"tokens\": [{\"birth\": 1, \"what\": \"t\", \"claim\": \"conserved\", \"rebirth\": \"dead\", \"may_be_empty\": false, \"labels\": [{\"node\": 1, \"lo\": 2, \"hi\": 2, \"unk\": false, \"why\": \"w1\"}]}, {\"birth\": 0, \"what\": \"t\", \"claim\": \"no-run\", \"rebirth\": \"dead\", \"may_be_empty\": false, \"labels\": []}, {\"birth\": 0, \"what\": \"t\", \"claim\": \"may-duplication\", \"rebirth\": \"\", \"may_be_empty\": true, \"labels\": [{\"node\": 2, \"lo\": 2, \"hi\": 2, \"unk\": false, \"why\": \"w2\"}]}]}",
+"exit": 1,
+"out": "CERT: 3 nodes, 3 tracked removals; scope [handler=h, errors=counted]\n  t @ n1 exit: duplication — CLAIM conserved DISAGREES\n  t @ n0 call: loss — CLAIM no-run DISAGREES\n  t @ n0 call: may-loss (whenever not empty) — CLAIM may-duplication DISAGREES\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n0 call[0]]\n    settled by n2 park: w2"
+},
+{
+"name": "gen_g_088",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"aborted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"exit\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"destroy\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"park\"}, {\"id\": 3, \"at\": \"n3\", \"kind\": \"call\"}, {\"id\": 4, \"at\": \"n4\", \"kind\": \"destroy\"}, {\"id\": 5, \"at\": \"n5\", \"kind\": \"exit\"}, {\"id\": 6, \"at\": \"n6\", \"kind\": \"exit\"}], \"succ\": [[3, 6], [4], [1, 5], [1, 3], [1, 4, 6], [4, 5, 6], [2, 5]], \"exit\": [1, 2, 3, 4], \"tokens\": [{\"birth\": 2, \"what\": \"t\", \"claim\": \"unknown\", \"rebirth\": \"live\", \"may_be_empty\": true, \"labels\": []}, {\"birth\": 5, \"what\": \"t\", \"claim\": \"may-duplication\", \"rebirth\": \"live\", \"may_be_empty\": false, \"labels\": [{\"node\": 6, \"lo\": 2, \"hi\": 3, \"unk\": true, \"why\": \"w6\"}, {\"node\": 4, \"lo\": 0, \"hi\": 3, \"unk\": false, \"why\": \"w4\"}, {\"node\": 5, \"lo\": 0, \"hi\": 3, \"unk\": false, \"why\": \"w5\"}]}]}",
+"exit": 1,
+"out": "CERT: 7 nodes, 2 tracked removals; scope [handler=h, errors=aborted]\n  t @ n2 park: may-loss (whenever not empty) — CLAIM unknown DISAGREES\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n2 park[0]]\n  t @ n5 exit: may-loss+may-duplication — CLAIM may-duplication DISAGREES\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n5 exit[0], n4 destroy[0]]\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n5 exit[0], n4 destroy[2]]"
+},
+{
+"name": "gen_g_096",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"counted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"branch\"}], \"succ\": [[0]], \"exit\": [], \"tokens\": [{\"birth\": 0, \"what\": \"t\", \"claim\": \"duplication\", \"rebirth\": \"dead\", \"may_be_empty\": false, \"labels\": []}, {\"birth\": 0, \"what\": \"t\", \"claim\": \"may-loss+may-duplication\", \"rebirth\": \"dead\", \"may_be_empty\": false, \"labels\": [{\"node\": 0, \"lo\": 0, \"hi\": 2, \"unk\": true, \"why\": \"w0\"}]}]}",
+"exit": 1,
+"out": "CERT: 1 nodes, 2 tracked removals; scope [handler=h, errors=counted]\n  t @ n0 branch: loss — CLAIM duplication DISAGREES\n  t @ n0 branch: unknown — CLAIM may-loss+may-duplication DISAGREES\n    unsettled effects: [n0 branch]"
+},
+{
+"name": "gen_g_104",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"aborted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"park\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"destroy\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"call\"}, {\"id\": 3, \"at\": \"n3\", \"kind\": \"branch\"}, {\"id\": 4, \"at\": \"n4\", \"kind\": \"empty\"}, {\"id\": 5, \"at\": \"n5\", \"kind\": \"exit\"}, {\"id\": 6, \"at\": \"n6\", \"kind\": \"park\"}], \"succ\": [[5], [1, 4], [1, 2, 3], [], [3], [2, 3, 5, 6], []], \"exit\": [0, 3], \"tokens\": [{\"birth\": 2, \"what\": \"t\", \"claim\": \"\", \"rebirth\": \"live\", \"may_be_empty\": false, \"labels\": []}, {\"birth\": 0, \"what\": \"t\", \"claim\": \"unknown\", \"rebirth\": \"live\", \"may_be_empty\": true, \"labels\": [{\"node\": 2, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w2\"}, {\"node\": 1, \"lo\": 0, \"hi\": 0, \"unk\": false, \"why\": \"w1\"}, {\"node\": 6, \"lo\": 1, \"hi\": 3, \"unk\": true, \"why\": \"w6\"}, {\"node\": 4, \"lo\": 0, \"hi\": 3, \"unk\": false, \"why\": \"w4\"}, {\"node\": 5, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w5\"}]}, {\"birth\": 2, \"what\": \"t\", \"claim\": \"\", \"rebirth\": \"\", \"may_be_empty\": false, \"labels\": [{\"node\": 3, \"lo\": 2, \"hi\": 2, \"unk\": false, \"why\": \"w3\"}, {\"node\": 4, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w4\"}, {\"node\": 0, \"lo\": 0, \"hi\": 0, \"unk\": false, \"why\": \"w0\"}, {\"node\": 6, \"lo\": 2, \"hi\": 3, \"unk\": true, \"why\": \"w6\"}, {\"node\": 2, \"lo\": 1, \"hi\": 1, \"unk\": true, \"why\": \"w2\"}]}]}",
+"exit": 1,
+"out": "CERT: certificate refused (malformed): [node 6: no successor and no exit]"
+},
+{
+"name": "gen_g_112",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"aborted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"park\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"branch\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"call\"}, {\"id\": 3, \"at\": \"n3\", \"kind\": \"branch\"}, {\"id\": 4, \"at\": \"n4\", \"kind\": \"branch\"}, {\"id\": 5, \"at\": \"n5\", \"kind\": \"branch\"}, {\"id\": 6, \"at\": \"n6\", \"kind\": \"sink\"}, {\"id\": 7, \"at\": \"n7\", \"kind\": \"empty\"}, {\"id\": 8, \"at\": \"n8\", \"kind\": \"park\"}], \"succ\": [[0, 4, 5], [0, 1, 2, 3, 5, 6], [5, 6, 8], [0, 2, 3, 6, 7, 8], [1, 4, 6], [0, 2, 5, 7], [2, 6], [1, 2, 3, 4], [4]], \"exit\": [2, 3, 7, 8], \"tokens\": [{\"birth\": 7, \"what\": \"t\", \"claim\": \"loss\", \"rebirth\": \"\", \"may_be_empty\": false, \"labels\": []}, {\"birth\": 1, \"what\": \"t\", \"claim\": \"\", \"rebirth\": \"live\", \"may_be_empty\": false, \"labels\": [{\"node\": 7, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w7\"}]}, {\"birth\": 8, \"what\": \"t\", \"claim\": \"duplication\", \"rebirth\": \"\", \"may_be_empty\": true, \"labels\": [{\"node\": 2, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w2\"}, {\"node\": 1, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w1\"}, {\"node\": 8, \"lo\": 2, \"hi\": 2, \"unk\": false, \"why\": \"w8\"}, {\"node\": 5, \"lo\": 1, \"hi\": 3, \"unk\": false, \"why\": \"w5\"}, {\"node\": 4, \"lo\": 1, \"hi\": 3, \"unk\": false, \"why\": \"w4\"}, {\"node\": 0, \"lo\": 2, \"hi\": 2, \"unk\": false, \"why\": \"w0\"}, {\"node\": 6, \"lo\": 2, \"hi\": 2, \"unk\": false, \"why\": \"w6\"}]}]}",
+"exit": 1,
+"out": "CERT: 9 nodes, 3 tracked removals; scope [handler=h, errors=aborted]\n  t @ n7 empty: may-loss — CLAIM loss DISAGREES\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n7 empty[0]]\n  t @ n1 branch: may-loss+may-duplication\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n1 branch[0], n0 park[0], n4 branch[0], n6 sink[0], n2 call[0]]\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n1 branch[0], n0 park[0], n4 branch[0], n6 sink[0], n2 call[0], n5 branch[0], n7 empty[1], n2 call[0], n5 branch[0], n7 empty[1]]\n    settled by n7 empty: w7\n  t @ n8 park: may-duplication — CLAIM duplication DISAGREES\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n8 park[2]]\n    settled by n8 park: w8\n    settled by n0 park: w0"
+},
+{
+"name": "gen_g_120",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"counted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"park\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"park\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"call\"}, {\"id\": 3, \"at\": \"n3\", \"kind\": \"exit\"}], \"succ\": [[], [], [], []], \"exit\": [0, 2, 1, 3], \"tokens\": [{\"birth\": 0, \"what\": \"t\", \"claim\": \"unknown\", \"rebirth\": \"\", \"may_be_empty\": true, \"labels\": [{\"node\": 0, \"lo\": 1, \"hi\": 3, \"unk\": false, \"why\": \"w0\"}, {\"node\": 2, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w2\"}]}, {\"birth\": 3, \"what\": \"t\", \"claim\": \"conserved\", \"rebirth\": \"\", \"may_be_empty\": true, \"labels\": [{\"node\": 0, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w0\"}]}, {\"birth\": 2, \"what\": \"t\", \"claim\": \"unknown\", \"rebirth\": \"\", \"may_be_empty\": false, \"labels\": [{\"node\": 1, \"lo\": 2, \"hi\": 3, \"unk\": true, \"why\": \"w1\"}, {\"node\": 0, \"lo\": 1, \"hi\": 2, \"unk\": true, \"why\": \"w0\"}, {\"node\": 2, \"lo\": 0, \"hi\": 3, \"unk\": false, \"why\": \"w2\"}]}]}",
+"exit": 1,
+"out": "CERT: 4 nodes, 3 tracked removals; scope [handler=h, errors=counted]\n  t @ n0 park: may-duplication — CLAIM unknown DISAGREES\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n0 park[2]]\n    settled by n0 park: w0\n  t @ n3 exit: loss (whenever not empty) — CLAIM conserved DISAGREES\n    settled by n0 park: w0\n  t @ n2 call: may-loss+may-duplication — CLAIM unknown DISAGREES\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n2 call[0]]\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n2 call[2]]\n    settled by n1 park: w1\n    settled by n0 park: w0"
+},
+{
+"name": "gen_g_128",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"counted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"sink\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"call\"}], \"succ\": [[], []], \"exit\": [0, 1], \"tokens\": [{\"birth\": 1, \"what\": \"t\", \"claim\": \"loss\", \"rebirth\": \"dead\", \"may_be_empty\": false, \"labels\": [{\"node\": 1, \"lo\": 1, \"hi\": 3, \"unk\": false, \"why\": \"w1\"}, {\"node\": 0, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w0\"}]}, {\"birth\": 0, \"what\": \"t\", \"claim\": \"no-run\", \"rebirth\": \"dead\", \"may_be_empty\": false, \"labels\": []}]}",
+"exit": 1,
+"out": "CERT: 2 nodes, 2 tracked removals; scope [handler=h, errors=counted]\n  t @ n1 call: may-duplication — CLAIM loss DISAGREES\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n1 call[2]]\n  t @ n0 sink: loss — CLAIM no-run DISAGREES"
+},
+{
+"name": "gen_g_136",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"aborted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"empty\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"branch\"}], \"succ\": [[0], [0]], \"exit\": [0, 1], \"tokens\": [{\"birth\": 0, \"what\": \"t\", \"claim\": \"may-duplication\", \"rebirth\": \"live\", \"may_be_empty\": true, \"labels\": [{\"node\": 1, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w1\"}, {\"node\": 0, \"lo\": 0, \"hi\": 0, \"unk\": false, \"why\": \"w0\"}]}, {\"birth\": 0, \"what\": \"t\", \"claim\": \"may-loss\", \"rebirth\": \"\", \"may_be_empty\": false, \"labels\": []}]}",
+"exit": 1,
+"out": "CERT: 2 nodes, 2 tracked removals; scope [handler=h, errors=aborted]\n  t @ n0 empty: may-loss (whenever not empty) — CLAIM may-duplication DISAGREES\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n0 empty[0]]\n  t @ n0 empty: may-loss (claim agrees)\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n0 empty[0]]"
+},
+{
+"name": "gen_g_144",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"aborted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"park\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"branch\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"empty\"}], \"succ\": [[], [], [2]], \"exit\": [0, 1, 2], \"tokens\": [{\"birth\": 1, \"what\": \"t\", \"claim\": \"may-loss+may-duplication\", \"rebirth\": \"dead\", \"may_be_empty\": true, \"labels\": []}]}",
+"exit": 1,
+"out": "CERT: 3 nodes, 1 tracked removals; scope [handler=h, errors=aborted]\n  t @ n1 branch: loss (whenever not empty) — CLAIM may-loss+may-duplication DISAGREES"
+},
+{
+"name": "gen_g_152",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"counted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"empty\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"sink\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"exit\"}, {\"id\": 3, \"at\": \"n3\", \"kind\": \"exit\"}, {\"id\": 4, \"at\": \"n4\", \"kind\": \"call\"}, {\"id\": 5, \"at\": \"n5\", \"kind\": \"park\"}, {\"id\": 6, \"at\": \"n6\", \"kind\": \"branch\"}, {\"id\": 7, \"at\": \"n7\", \"kind\": \"empty\"}], \"succ\": [[0, 1, 5], [5, 6, 7], [2, 3, 4], [1, 2, 4, 6], [4, 5, 6], [4, 7], [1], [4, 6]], \"exit\": [2, 4, 7], \"tokens\": [{\"birth\": 4, \"what\": \"t\", \"claim\": \"\", \"rebirth\": \"live\", \"may_be_empty\": false, \"labels\": []}]}",
+"exit": 0,
+"out": "CERT: 8 nodes, 1 tracked removals; scope [handler=h, errors=counted]\n  t @ n4 call: may-loss\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n4 call[0]]"
+},
+{
+"name": "gen_g_160",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"aborted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"exit\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"destroy\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"sink\"}, {\"id\": 3, \"at\": \"n3\", \"kind\": \"exit\"}, {\"id\": 4, \"at\": \"n4\", \"kind\": \"empty\"}, {\"id\": 5, \"at\": \"n5\", \"kind\": \"exit\"}], \"succ\": [[3], [0, 1, 2, 5], [], [], [4, 5], [1, 2, 5]], \"exit\": [2, 3], \"tokens\": [{\"birth\": 4, \"what\": \"t\", \"claim\": \"conserved\", \"rebirth\": \"dead\", \"may_be_empty\": false, \"labels\": [{\"node\": 2, \"lo\": 0, \"hi\": 2, \"unk\": false, \"why\": \"w2\"}, {\"node\": 0, \"lo\": 0, \"hi\": 0, \"unk\": false, \"why\": \"w0\"}, {\"node\": 3, \"lo\": 1, \"hi\": 2, \"unk\": false, \"why\": \"w3\"}, {\"node\": 4, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w4\"}, {\"node\": 5, \"lo\": 0, \"hi\": 0, \"unk\": false, \"why\": \"w5\"}, {\"node\": 1, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w1\"}]}, {\"birth\": 0, \"what\": \"t\", \"claim\": \"no-run\", \"rebirth\": \"live\", \"may_be_empty\": false, \"labels\": [{\"node\": 3, \"lo\": 0, \"hi\": 1, \"unk\": true, \"why\": \"w3\"}, {\"node\": 2, \"lo\": 0, \"hi\": 3, \"unk\": false, \"why\": \"w2\"}, {\"node\": 0, \"lo\": 1, \"hi\": 1, \"unk\": true, \"why\": \"w0\"}]}]}",
+"exit": 1,
+"out": "CERT: 6 nodes, 2 tracked removals; scope [handler=h, errors=aborted]\n  t @ n4 empty: may-loss+may-duplication — CLAIM conserved DISAGREES\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n4 empty[0], (back at the removal)[0]]\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n4 empty[0], n5 exit[0], n1 destroy[1], n0 exit[0], n3 exit[1]]\n    settled by n1 destroy: w1\n  t @ n0 exit: unknown — CLAIM no-run DISAGREES\n    unsettled effects: [n0 exit, n3 exit]"
+},
+{
+"name": "gen_g_168",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"aborted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"destroy\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"destroy\"}], \"succ\": [[0], []], \"exit\": [1], \"tokens\": [{\"birth\": 0, \"what\": \"t\", \"claim\": \"\", \"rebirth\": \"\", \"may_be_empty\": false, \"labels\": [{\"node\": 1, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w1\"}, {\"node\": 0, \"lo\": 0, \"hi\": 3, \"unk\": true, \"why\": \"w0\"}]}]}",
+"exit": 0,
+"out": "CERT: 2 nodes, 1 tracked removals; scope [handler=h, errors=aborted]\n  t @ n0 destroy: unknown\n    unsettled effects: [n0 destroy, (back at the removal)]"
+},
+{
+"name": "gen_g_176",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"counted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"empty\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"call\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"call\"}, {\"id\": 3, \"at\": \"n3\", \"kind\": \"branch\"}, {\"id\": 4, \"at\": \"n4\", \"kind\": \"branch\"}, {\"id\": 5, \"at\": \"n5\", \"kind\": \"call\"}, {\"id\": 6, \"at\": \"n6\", \"kind\": \"park\"}, {\"id\": 7, \"at\": \"n7\", \"kind\": \"exit\"}, {\"id\": 8, \"at\": \"n8\", \"kind\": \"park\"}], \"succ\": [[0, 2], [1, 3], [0, 1, 2, 5, 7, 8], [0, 2], [1, 3, 6], [3, 8], [5, 6], [2, 3], [1, 3, 6]], \"exit\": [0, 2, 4, 5, 6], \"tokens\": [{\"birth\": 3, \"what\": \"t\", \"claim\": \"may-loss+may-duplication\", \"rebirth\": \"\", \"may_be_empty\": false, \"labels\": [{\"node\": 5, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w5\"}, {\"node\": 6, \"lo\": 1, \"hi\": 2, \"unk\": false, \"why\": \"w6\"}, {\"node\": 3, \"lo\": 0, \"hi\": 0, \"unk\": false, \"why\": \"w3\"}, {\"node\": 1, \"lo\": 1, \"hi\": 3, \"unk\": true, \"why\": \"w1\"}, {\"node\": 7, \"lo\": 1, \"hi\": 1, \"unk\": true, \"why\": \"w7\"}, {\"node\": 8, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w8\"}, {\"node\": 2, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w2\"}, {\"node\": 4, \"lo\": 1, \"hi\": 2, \"unk\": false, \"why\": \"w4\"}, {\"node\": 0, \"lo\": 0, \"hi\": 0, \"unk\": true, \"why\": \"w0\"}]}, {\"birth\": 6, \"what\": \"t\", \"claim\": \"may-duplication\", \"rebirth\": \"dead\", \"may_be_empty\": false, \"labels\": [{\"node\": 8, \"lo\": 1, \"hi\": 3, \"unk\": false, \"why\": \"w8\"}]}, {\"birth\": 3, \"what\": \"t\", \"claim\": \"conserved\", \"rebirth\": \"dead\", \"may_be_empty\": true, \"labels\": [{\"node\": 4, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w4\"}, {\"node\": 5, \"lo\": 1, \"hi\": 2, \"unk\": true, \"why\": \"w5\"}, {\"node\": 8, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w8\"}]}]}",
+"exit": 1,
+"out": "CERT: 9 nodes, 3 tracked removals; scope [handler=h, errors=counted]\n  t @ n3 branch: may-duplication — CLAIM may-loss+may-duplication DISAGREES\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n3 branch[0], n2 call[1], n2 call[1]]\n    settled by n6 park: w6\n    settled by n8 park: w8\n  t @ n6 park: may-loss+may-duplication — CLAIM may-duplication DISAGREES\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n6 park[0]]\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n6 park[0], n5 call[0], n3 branch[0], n0 empty[0], n2 call[0], n8 park[1], n1 call[0], n3 branch[0], n0 empty[0], n2 call[0], n5 call[0], n8 park[1], n1 call[0], n3 branch[0], n0 empty[0]]\n    settled by n8 park: w8\n  t @ n3 branch: may-loss (whenever not empty) — CLAIM conserved DISAGREES\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n3 branch[0], n0 empty[0]]\n    settled by n8 park: w8"
+},
+{
+"name": "gen_g_184",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"counted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"call\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"exit\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"park\"}, {\"id\": 3, \"at\": \"n3\", \"kind\": \"sink\"}, {\"id\": 4, \"at\": \"n4\", \"kind\": \"park\"}, {\"id\": 5, \"at\": \"n5\", \"kind\": \"call\"}, {\"id\": 6, \"at\": \"n6\", \"kind\": \"exit\"}, {\"id\": 7, \"at\": \"n7\", \"kind\": \"destroy\"}], \"succ\": [[0, 3, 5, 6, 7], [2, 5], [4], [1, 2, 3, 6], [3, 4, 6], [1, 4], [2, 3], [1, 7]], \"exit\": [3, 5], \"tokens\": [{\"birth\": 5, \"what\": \"t\", \"claim\": \"conserved\", \"rebirth\": \"\", \"may_be_empty\": false, \"labels\": [{\"node\": 7, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w7\"}]}]}",
+"exit": 1,
+"out": "CERT: 8 nodes, 1 tracked removals; scope [handler=h, errors=counted]\n  t @ n5 call: may-loss — CLAIM conserved DISAGREES\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n5 call[0]]"
+},
+{
+"name": "gen_g_192",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"aborted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"park\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"empty\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"call\"}, {\"id\": 3, \"at\": \"n3\", \"kind\": \"park\"}, {\"id\": 4, \"at\": \"n4\", \"kind\": \"destroy\"}, {\"id\": 5, \"at\": \"n5\", \"kind\": \"park\"}, {\"id\": 6, \"at\": \"n6\", \"kind\": \"empty\"}, {\"id\": 7, \"at\": \"n7\", \"kind\": \"destroy\"}], \"succ\": [[5], [0, 1, 2, 4], [0, 2, 3, 6], [6], [7], [2], [0, 2], [0, 2, 4]], \"exit\": [1, 4], \"tokens\": [{\"birth\": 3, \"what\": \"t\", \"claim\": \"may-duplication\", \"rebirth\": \"\", \"may_be_empty\": true, \"labels\": [{\"node\": 0, \"lo\": 0, \"hi\": 3, \"unk\": true, \"why\": \"w0\"}, {\"node\": 2, \"lo\": 1, \"hi\": 3, \"unk\": false, \"why\": \"w2\"}]}]}",
+"exit": 1,
+"out": "CERT: 8 nodes, 1 tracked removals; scope [handler=h, errors=aborted]\n  t @ n3 park: unknown — CLAIM may-duplication DISAGREES\n    unsettled effects: [n0 park, (back at the removal)]"
+},
+{
+"name": "gen_g_200",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"aborted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"empty\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"park\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"exit\"}, {\"id\": 3, \"at\": \"n3\", \"kind\": \"destroy\"}, {\"id\": 4, \"at\": \"n4\", \"kind\": \"branch\"}, {\"id\": 5, \"at\": \"n5\", \"kind\": \"destroy\"}, {\"id\": 6, \"at\": \"n6\", \"kind\": \"branch\"}, {\"id\": 7, \"at\": \"n7\", \"kind\": \"branch\"}], \"succ\": [[], [4, 5], [1, 3], [1, 5, 7], [0, 4, 7], [1, 3, 7], [], [3, 6]], \"exit\": [0, 1, 2, 5, 6], \"tokens\": [{\"birth\": 2, \"what\": \"t\", \"claim\": \"no-run\", \"rebirth\": \"\", \"may_be_empty\": true, \"labels\": [{\"node\": 1, \"lo\": 0, \"hi\": 0, \"unk\": false, \"why\": \"w1\"}, {\"node\": 6, \"lo\": 2, \"hi\": 2, \"unk\": false, \"why\": \"w6\"}, {\"node\": 4, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w4\"}, {\"node\": 3, \"lo\": 1, \"hi\": 1, \"unk\": true, \"why\": \"w3\"}, {\"node\": 2, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w2\"}, {\"node\": 0, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w0\"}]}, {\"birth\": 4, \"what\": \"t\", \"claim\": \"may-duplication\", \"rebirth\": \"live\", \"may_be_empty\": true, \"labels\": [{\"node\": 1, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w1\"}, {\"node\": 0, \"lo\": 2, \"hi\": 2, \"unk\": false, \"why\": \"w0\"}, {\"node\": 2, \"lo\": 2, \"hi\": 2, \"unk\": false, \"why\": \"w2\"}]}, {\"birth\": 7, \"what\": \"t\", \"claim\": \"conserved\", \"rebirth\": \"dead\", \"may_be_empty\": false, \"labels\": [{\"node\": 5, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w5\"}, {\"node\": 1, \"lo\": 2, \"hi\": 2, \"unk\": true, \"why\": \"w1\"}, {\"node\": 4, \"lo\": 2, \"hi\": 2, \"unk\": false, \"why\": \"w4\"}, {\"node\": 3, \"lo\": 1, \"hi\": 3, \"unk\": false, \"why\": \"w3\"}]}]}",
+"exit": 1,
+"out": "CERT: 8 nodes, 3 tracked removals; scope [handler=h, errors=aborted]\n  t @ n2 exit: may-duplication — CLAIM no-run DISAGREES\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n2 exit[1], n1 park[0], n4 branch[0], n0 empty[1]]\n    settled by n3 destroy: w3\n    settled by n0 empty: w0\n  t @ n4 branch: may-loss+may-duplication (whenever not empty) — CLAIM may-duplication DISAGREES\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n4 branch[0], n7 branch[0], n3 destroy[0], n5 destroy[0]]\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n4 branch[0], n0 empty[2]]\n    settled by n1 park: w1\n    settled by n0 empty: w0\n  t @ n7 branch: may-loss+may-duplication — CLAIM conserved DISAGREES\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n7 branch[0], n6 branch[0]]\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n7 branch[0], n3 destroy[1], n5 destroy[1]]\n    settled by n1 park: w1\n    settled by n3 destroy: w3"
+},
+{
+"name": "gen_g_208",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"aborted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"branch\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"call\"}], \"succ\": [[], []], \"exit\": [0, 1], \"tokens\": [{\"birth\": 0, \"what\": \"t\", \"claim\": \"\", \"rebirth\": \"live\", \"may_be_empty\": true, \"labels\": [{\"node\": 1, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w1\"}, {\"node\": 0, \"lo\": 1, \"hi\": 1, \"unk\": true, \"why\": \"w0\"}]}]}",
+"exit": 0,
+"out": "CERT: 2 nodes, 1 tracked removals; scope [handler=h, errors=aborted]\n  t @ n0 branch: unknown\n    unsettled effects: [n0 branch]"
+},
+{
+"name": "gen_g_216",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"counted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"destroy\"}], \"succ\": [[]], \"exit\": [0], \"tokens\": [{\"birth\": 0, \"what\": \"t\", \"claim\": \"duplication\", \"rebirth\": \"\", \"may_be_empty\": true, \"labels\": []}]}",
+"exit": 1,
+"out": "CERT: 1 nodes, 1 tracked removals; scope [handler=h, errors=counted]\n  t @ n0 destroy: loss (whenever not empty) — CLAIM duplication DISAGREES"
+},
+{
+"name": "gen_g_224",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"aborted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"sink\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"park\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"branch\"}, {\"id\": 3, \"at\": \"n3\", \"kind\": \"park\"}, {\"id\": 4, \"at\": \"n4\", \"kind\": \"empty\"}, {\"id\": 5, \"at\": \"n5\", \"kind\": \"sink\"}, {\"id\": 6, \"at\": \"n6\", \"kind\": \"call\"}], \"succ\": [[0, 2, 3], [2, 3], [3, 4], [0, 1, 5], [3, 5], [3, 5], [0, 2, 3, 4]], \"exit\": [1, 4, 5, 6], \"tokens\": [{\"birth\": 1, \"what\": \"t\", \"claim\": \"\", \"rebirth\": \"dead\", \"may_be_empty\": false, \"labels\": []}, {\"birth\": 4, \"what\": \"t\", \"claim\": \"may-duplication\", \"rebirth\": \"dead\", \"may_be_empty\": false, \"labels\": [{\"node\": 0, \"lo\": 0, \"hi\": 3, \"unk\": false, \"why\": \"w0\"}, {\"node\": 3, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w3\"}]}, {\"birth\": 0, \"what\": \"t\", \"claim\": \"may-loss\", \"rebirth\": \"dead\", \"may_be_empty\": true, \"labels\": [{\"node\": 3, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w3\"}, {\"node\": 5, \"lo\": 0, \"hi\": 2, \"unk\": false, \"why\": \"w5\"}, {\"node\": 0, \"lo\": 1, \"hi\": 2, \"unk\": false, \"why\": \"w0\"}, {\"node\": 2, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w2\"}]}]}",
+"exit": 1,
+"out": "CERT: 7 nodes, 3 tracked removals; scope [handler=h, errors=aborted]\n  t @ n1 park: loss\n  t @ n4 empty: may-loss+may-duplication — CLAIM may-duplication DISAGREES\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n4 empty[0]]\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n4 empty[0], n3 park[1], n0 sink[1], n0 sink[0], n2 branch[0], (back at the removal)[0]]\n    settled by n3 park: w3\n  t @ n0 sink: may-duplication — CLAIM may-loss DISAGREES\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n0 sink[2], (back at the removal)[0]]"
+},
+{
+"name": "gen_g_232",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"aborted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"destroy\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"park\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"park\"}, {\"id\": 3, \"at\": \"n3\", \"kind\": \"call\"}], \"succ\": [[], [0], [1, 3], [0]], \"exit\": [3, 0], \"tokens\": [{\"birth\": 2, \"what\": \"t\", \"claim\": \"\", \"rebirth\": \"\", \"may_be_empty\": false, \"labels\": []}, {\"birth\": 2, \"what\": \"t\", \"claim\": \"loss\", \"rebirth\": \"dead\", \"may_be_empty\": true, \"labels\": [{\"node\": 2, \"lo\": 2, \"hi\": 2, \"unk\": false, \"why\": \"w2\"}]}]}",
+"exit": 1,
+"out": "CERT: 4 nodes, 2 tracked removals; scope [handler=h, errors=aborted]\n  t @ n2 park: loss\n  t @ n2 park: duplication — CLAIM loss DISAGREES\n    settled by n2 park: w2"
+},
+{
+"name": "gen_g_240",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"counted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"park\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"sink\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"call\"}, {\"id\": 3, \"at\": \"n3\", \"kind\": \"destroy\"}, {\"id\": 4, \"at\": \"n4\", \"kind\": \"exit\"}, {\"id\": 5, \"at\": \"n5\", \"kind\": \"sink\"}, {\"id\": 6, \"at\": \"n6\", \"kind\": \"exit\"}], \"succ\": [[2, 3], [4, 5], [1, 5], [], [5, 6], [0, 1, 2], [2, 5, 6]], \"exit\": [2, 3, 4, 5, 6], \"tokens\": [{\"birth\": 6, \"what\": \"t\", \"claim\": \"may-loss+may-duplication\", \"rebirth\": \"dead\", \"may_be_empty\": false, \"labels\": [{\"node\": 5, \"lo\": 1, \"hi\": 2, \"unk\": false, \"why\": \"w5\"}, {\"node\": 0, \"lo\": 2, \"hi\": 3, \"unk\": false, \"why\": \"w0\"}, {\"node\": 4, \"lo\": 2, \"hi\": 2, \"unk\": false, \"why\": \"w4\"}]}]}",
+"exit": 0,
+"out": "CERT: 7 nodes, 1 tracked removals; scope [handler=h, errors=counted]\n  t @ n6 exit: may-loss+may-duplication (claim agrees)\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n6 exit[0]]\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n6 exit[0], n2 call[0], n1 sink[0], n4 exit[2]]\n    settled by n0 park: w0"
+},
+{
+"name": "gen_g_248",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"counted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"branch\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"exit\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"destroy\"}, {\"id\": 3, \"at\": \"n3\", \"kind\": \"destroy\"}, {\"id\": 4, \"at\": \"n4\", \"kind\": \"branch\"}], \"succ\": [[2, 4], [4], [], [1], [0, 2]], \"exit\": [0, 1, 2], \"tokens\": [{\"birth\": 4, \"what\": \"t\", \"claim\": \"may-loss+may-duplication\", \"rebirth\": \"dead\", \"may_be_empty\": false, \"labels\": [{\"node\": 3, \"lo\": 0, \"hi\": 2, \"unk\": true, \"why\": \"w3\"}, {\"node\": 0, \"lo\": 1, \"hi\": 3, \"unk\": true, \"why\": \"w0\"}, {\"node\": 2, \"lo\": 0, \"hi\": 0, \"unk\": false, \"why\": \"w2\"}, {\"node\": 4, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w4\"}, {\"node\": 1, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w1\"}]}, {\"birth\": 2, \"what\": \"t\", \"claim\": \"may-loss+may-duplication\", \"rebirth\": \"live\", \"may_be_empty\": true, \"labels\": [{\"node\": 4, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w4\"}, {\"node\": 2, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w2\"}]}]}",
+"exit": 1,
+"out": "CERT: 5 nodes, 2 tracked removals; scope [handler=h, errors=counted]\n  t @ n4 branch: unknown — CLAIM may-loss+may-duplication DISAGREES\n    unsettled effects: [n0 branch]\n  t @ n2 destroy: may-loss (whenever not empty) — CLAIM may-loss+may-duplication DISAGREES\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n2 destroy[0]]"
+},
+{
+"name": "gen_g_256",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"aborted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"call\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"sink\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"destroy\"}, {\"id\": 3, \"at\": \"n3\", \"kind\": \"exit\"}, {\"id\": 4, \"at\": \"n4\", \"kind\": \"exit\"}, {\"id\": 5, \"at\": \"n5\", \"kind\": \"destroy\"}], \"succ\": [[2, 5], [], [4], [1, 2, 4, 5], [], [1, 2, 3]], \"exit\": [1, 4], \"tokens\": [{\"birth\": 3, \"what\": \"t\", \"claim\": \"duplication\", \"rebirth\": \"dead\", \"may_be_empty\": false, \"labels\": [{\"node\": 0, \"lo\": 0, \"hi\": 1, \"unk\": true, \"why\": \"w0\"}, {\"node\": 2, \"lo\": 1, \"hi\": 3, \"unk\": false, \"why\": \"w2\"}]}, {\"birth\": 4, \"what\": \"t\", \"claim\": \"loss\", \"rebirth\": \"dead\", \"may_be_empty\": false, \"labels\": [{\"node\": 2, \"lo\": 2, \"hi\": 3, \"unk\": false, \"why\": \"w2\"}, {\"node\": 1, \"lo\": 0, \"hi\": 2, \"unk\": false, \"why\": \"w1\"}, {\"node\": 0, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w0\"}, {\"node\": 3, \"lo\": 0, \"hi\": 1, \"unk\": true, \"why\": \"w3\"}, {\"node\": 4, \"lo\": 0, \"hi\": 0, \"unk\": false, \"why\": \"w4\"}, {\"node\": 5, \"lo\": 0, \"hi\": 2, \"unk\": false, \"why\": \"w5\"}]}, {\"birth\": 3, \"what\": \"t\", \"claim\": \"duplication\", \"rebirth\": \"live\", \"may_be_empty\": true, \"labels\": [{\"node\": 0, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w0\"}, {\"node\": 2, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w2\"}, {\"node\": 3, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w3\"}]}]}",
+"exit": 1,
+"out": "CERT: 6 nodes, 3 tracked removals; scope [handler=h, errors=aborted]\n  t @ n3 exit: may-loss+may-duplication — CLAIM duplication DISAGREES\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n3 exit[0], n1 sink[0]]\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n3 exit[0], n2 destroy[2], n4 exit[0]]\n    settled by n2 destroy: w2\n  t @ n4 exit: loss (claim agrees)\n    settled by n2 destroy: w2\n  t @ n3 exit: may-loss+may-duplication (whenever not empty) — CLAIM duplication DISAGREES\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n3 exit[0], n1 sink[0]]\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n3 exit[1], n2 destroy[1], n4 exit[0]]"
+},
+{
+"name": "gen_g_264",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"aborted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"exit\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"park\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"exit\"}, {\"id\": 3, \"at\": \"n3\", \"kind\": \"branch\"}, {\"id\": 4, \"at\": \"n4\", \"kind\": \"exit\"}, {\"id\": 5, \"at\": \"n5\", \"kind\": \"branch\"}], \"succ\": [[3, 5], [0, 2], [0], [2], [4, 5], [0, 1, 2]], \"exit\": [5], \"tokens\": [{\"birth\": 1, \"what\": \"t\", \"claim\": \"may-loss+may-duplication\", \"rebirth\": \"live\", \"may_be_empty\": true, \"labels\": [{\"node\": 2, \"lo\": 2, \"hi\": 2, \"unk\": false, \"why\": \"w2\"}, {\"node\": 4, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w4\"}]}, {\"birth\": 3, \"what\": \"t\", \"claim\": \"duplication\", \"rebirth\": \"\", \"may_be_empty\": false, \"labels\": [{\"node\": 4, \"lo\": 1, \"hi\": 2, \"unk\": true, \"why\": \"w4\"}]}, {\"birth\": 4, \"what\": \"t\", \"claim\": \"no-run\", \"rebirth\": \"\", \"may_be_empty\": false, \"labels\": [{\"node\": 1, \"lo\": 2, \"hi\": 2, \"unk\": false, \"why\": \"w1\"}, {\"node\": 5, \"lo\": 2, \"hi\": 3, \"unk\": false, \"why\": \"w5\"}, {\"node\": 3, \"lo\": 2, \"hi\": 2, \"unk\": true, \"why\": \"w3\"}, {\"node\": 2, \"lo\": 2, \"hi\": 3, \"unk\": false, \"why\": \"w2\"}, {\"node\": 4, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w4\"}, {\"node\": 0, \"lo\": 2, \"hi\": 2, \"unk\": false, \"why\": \"w0\"}]}]}",
+"exit": 1,
+"out": "CERT: 6 nodes, 3 tracked removals; scope [handler=h, errors=aborted]\n  t @ n1 park: may-loss+may-duplication (whenever not empty) (claim agrees)\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n1 park[0], n0 exit[0], n5 branch[0]]\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n1 park[0], n0 exit[0], n3 branch[0], n2 exit[2], n0 exit[0], n5 branch[0]]\n  t @ n3 branch: may-loss — CLAIM duplication DISAGREES\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n3 branch[0], n2 exit[0], n0 exit[0], n5 branch[0]]\n  t @ n4 exit: may-duplication — CLAIM no-run DISAGREES\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n4 exit[1], n5 branch[2]]\n    settled by n1 park: w1"
+},
+{
+"name": "gen_g_272",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"counted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"branch\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"sink\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"empty\"}, {\"id\": 3, \"at\": \"n3\", \"kind\": \"exit\"}, {\"id\": 4, \"at\": \"n4\", \"kind\": \"sink\"}, {\"id\": 5, \"at\": \"n5\", \"kind\": \"empty\"}, {\"id\": 6, \"at\": \"n6\", \"kind\": \"exit\"}, {\"id\": 7, \"at\": \"n7\", \"kind\": \"destroy\"}], \"succ\": [[1, 7], [], [3], [5], [1, 6], [1, 4], [1, 2], [0, 1, 2, 6, 7]], \"exit\": [0, 1], \"tokens\": [{\"birth\": 6, \"what\": \"t\", \"claim\": \"conserved\", \"rebirth\": \"live\", \"may_be_empty\": true, \"labels\": [{\"node\": 3, \"lo\": 1, \"hi\": 2, \"unk\": false, \"why\": \"w3\"}, {\"node\": 4, \"lo\": 0, \"hi\": 1, \"unk\": true, \"why\": \"w4\"}, {\"node\": 5, \"lo\": 0, \"hi\": 1, \"unk\": true, \"why\": \"w5\"}, {\"node\": 1, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w1\"}]}, {\"birth\": 1, \"what\": \"t\", \"claim\": \"\", \"rebirth\": \"\", \"may_be_empty\": false, \"labels\": [{\"node\": 3, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w3\"}, {\"node\": 5, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w5\"}, {\"node\": 1, \"lo\": 0, \"hi\": 1, \"unk\": true, \"why\": \"w1\"}, {\"node\": 4, \"lo\": 2, \"hi\": 2, \"unk\": false, \"why\": \"w4\"}, {\"node\": 2, \"lo\": 0, \"hi\": 1, \"unk\": true, \"why\": \"w2\"}]}]}",
+"exit": 1,
+"out": "CERT: 8 nodes, 2 tracked removals; scope [handler=h, errors=counted]\n  t @ n6 exit: unknown — CLAIM conserved DISAGREES\n    unsettled effects: [n5 empty, n4 sink, (back at the removal)]\n  t @ n1 sink: unknown\n    unsettled effects: [n1 sink]"
+},
+{
+"name": "gen_g_280",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"aborted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"exit\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"exit\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"empty\"}], \"succ\": [[], [], [1]], \"exit\": [1, 2, 0], \"tokens\": [{\"birth\": 1, \"what\": \"t\", \"claim\": \"may-duplication\", \"rebirth\": \"\", \"may_be_empty\": true, \"labels\": [{\"node\": 1, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w1\"}, {\"node\": 2, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w2\"}]}]}",
+"exit": 1,
+"out": "CERT: 3 nodes, 1 tracked removals; scope [handler=h, errors=aborted]\n  t @ n1 exit: conserved — CLAIM may-duplication DISAGREES\n    settled by n2 empty: w2"
+},
+{
+"name": "gen_g_288",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"counted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"call\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"destroy\"}], \"succ\": [[1], [0, 1]], \"exit\": [1], \"tokens\": [{\"birth\": 1, \"what\": \"t\", \"claim\": \"conserved\", \"rebirth\": \"live\", \"may_be_empty\": false, \"labels\": [{\"node\": 1, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w1\"}, {\"node\": 0, \"lo\": 0, \"hi\": 3, \"unk\": true, \"why\": \"w0\"}]}, {\"birth\": 1, \"what\": \"t\", \"claim\": \"no-run\", \"rebirth\": \"\", \"may_be_empty\": true, \"labels\": [{\"node\": 0, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w0\"}, {\"node\": 1, \"lo\": 1, \"hi\": 3, \"unk\": false, \"why\": \"w1\"}]}]}",
+"exit": 1,
+"out": "CERT: 2 nodes, 2 tracked removals; scope [handler=h, errors=counted]\n  t @ n1 destroy: may-loss — CLAIM conserved DISAGREES\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n1 destroy[0]]\n  t @ n1 destroy: may-duplication — CLAIM no-run DISAGREES\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n1 destroy[2]]\n    settled by n1 destroy: w1"
+},
+{
+"name": "gen_g_296",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"counted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"branch\"}], \"succ\": [[]], \"exit\": [0], \"tokens\": [{\"birth\": 0, \"what\": \"t\", \"claim\": \"unknown\", \"rebirth\": \"dead\", \"may_be_empty\": false, \"labels\": []}, {\"birth\": 0, \"what\": \"t\", \"claim\": \"no-run\", \"rebirth\": \"dead\", \"may_be_empty\": false, \"labels\": [{\"node\": 0, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w0\"}]}]}",
+"exit": 1,
+"out": "CERT: 1 nodes, 2 tracked removals; scope [handler=h, errors=counted]\n  t @ n0 branch: loss — CLAIM unknown DISAGREES\n  t @ n0 branch: conserved — CLAIM no-run DISAGREES"
+},
+{
+"name": "gen_g_304",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"aborted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"park\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"empty\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"destroy\"}, {\"id\": 3, \"at\": \"n3\", \"kind\": \"branch\"}, {\"id\": 4, \"at\": \"n4\", \"kind\": \"destroy\"}, {\"id\": 5, \"at\": \"n5\", \"kind\": \"branch\"}, {\"id\": 6, \"at\": \"n6\", \"kind\": \"park\"}], \"succ\": [[0, 6], [], [0, 5, 6], [2], [2, 5], [1, 5], [2, 4, 6]], \"exit\": [4, 5, 1], \"tokens\": [{\"birth\": 4, \"what\": \"t\", \"claim\": \"may-loss+may-duplication\", \"rebirth\": \"live\", \"may_be_empty\": true, \"labels\": [{\"node\": 2, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w2\"}, {\"node\": 0, \"lo\": 2, \"hi\": 3, \"unk\": false, \"why\": \"w0\"}, {\"node\": 1, \"lo\": 1, \"hi\": 2, \"unk\": false, \"why\": \"w1\"}, {\"node\": 3, \"lo\": 1, \"hi\": 3, \"unk\": false, \"why\": \"w3\"}]}, {\"birth\": 3, \"what\": \"t\", \"claim\": \"may-loss\", \"rebirth\": \"live\", \"may_be_empty\": false, \"labels\": [{\"node\": 4, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w4\"}, {\"node\": 0, \"lo\": 2, \"hi\": 2, \"unk\": false, \"why\": \"w0\"}, {\"node\": 1, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w1\"}, {\"node\": 2, \"lo\": 1, \"hi\": 1, \"unk\": true, \"why\": \"w2\"}, {\"node\": 5, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w5\"}, {\"node\": 3, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w3\"}, {\"node\": 6, \"lo\": 2, \"hi\": 2, \"unk\": true, \"why\": \"w6\"}]}, {\"birth\": 5, \"what\": \"t\", \"claim\": \"conserved\", \"rebirth\": \"live\", \"may_be_empty\": false, \"labels\": [{\"node\": 3, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w3\"}, {\"node\": 4, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w4\"}, {\"node\": 1, \"lo\": 0, \"hi\": 2, \"unk\": true, \"why\": \"w1\"}, {\"node\": 2, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w2\"}]}]}",
+"exit": 1,
+"out": "CERT: 7 nodes, 3 tracked removals; scope [handler=h, errors=aborted]\n  t @ n4 destroy: may-loss+may-duplication (whenever not empty) (claim agrees)\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n4 destroy[0]]\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n4 destroy[0], n2 destroy[1], n0 park[2], n6 park[0], n2 destroy[1], n5 branch[0]]\n    settled by n2 destroy: w2\n    settled by n0 park: w0\n    settled by n1 empty: w1\n  t @ n3 branch: unknown — CLAIM may-loss DISAGREES\n    unsettled effects: [n2 destroy, n6 park]\n    settled by n0 park: w0\n    settled by n1 empty: w1\n    settled by n2 destroy: w2\n    settled by n6 park: w6\n  t @ n5 branch: may-loss — CLAIM conserved DISAGREES\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n5 branch[0]]\n    settled by n4 destroy: w4\n    settled by n2 destroy: w2"
+},
+{
+"name": "gen_g_312",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"counted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"park\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"branch\"}], \"succ\": [[1], [0, 1]], \"exit\": [0, 1], \"tokens\": [{\"birth\": 1, \"what\": \"t\", \"claim\": \"duplication\", \"rebirth\": \"live\", \"may_be_empty\": true, \"labels\": [{\"node\": 0, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w0\"}]}, {\"birth\": 0, \"what\": \"t\", \"claim\": \"no-run\", \"rebirth\": \"live\", \"may_be_empty\": true, \"labels\": [{\"node\": 0, \"lo\": 0, \"hi\": 0, \"unk\": false, \"why\": \"w0\"}, {\"node\": 1, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w1\"}]}]}",
+"exit": 1,
+"out": "CERT: 2 nodes, 2 tracked removals; scope [handler=h, errors=counted]\n  t @ n1 branch: may-loss (whenever not empty) — CLAIM duplication DISAGREES\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n1 branch[0]]\n    settled by n0 park: w0\n  t @ n0 park: may-loss+may-duplication (whenever not empty) — CLAIM no-run DISAGREES\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n0 park[0]]\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n0 park[0], n1 branch[1], n1 branch[1]]"
+},
+{
+"name": "gen_g_320",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"counted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"branch\"}], \"succ\": [[]], \"exit\": [0], \"tokens\": [{\"birth\": 0, \"what\": \"t\", \"claim\": \"\", \"rebirth\": \"\", \"may_be_empty\": false, \"labels\": [{\"node\": 0, \"lo\": 0, \"hi\": 3, \"unk\": false, \"why\": \"w0\"}]}, {\"birth\": 0, \"what\": \"t\", \"claim\": \"loss\", \"rebirth\": \"dead\", \"may_be_empty\": false, \"labels\": [{\"node\": 0, \"lo\": 2, \"hi\": 2, \"unk\": true, \"why\": \"w0\"}]}]}",
+"exit": 1,
+"out": "CERT: 1 nodes, 2 tracked removals; scope [handler=h, errors=counted]\n  t @ n0 branch: may-loss+may-duplication\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n0 branch[0]]\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n0 branch[2]]\n  t @ n0 branch: unknown — CLAIM loss DISAGREES\n    unsettled effects: [n0 branch]"
+},
+{
+"name": "gen_g_328",
+"cert": "{\"format\": \"conserve/1\", \"scope\": {\"handler\": \"h\", \"errors\": \"counted\"}, \"nodes\": [{\"id\": 0, \"at\": \"n0\", \"kind\": \"branch\"}, {\"id\": 1, \"at\": \"n1\", \"kind\": \"sink\"}, {\"id\": 2, \"at\": \"n2\", \"kind\": \"branch\"}, {\"id\": 3, \"at\": \"n3\", \"kind\": \"empty\"}, {\"id\": 4, \"at\": \"n4\", \"kind\": \"branch\"}, {\"id\": 5, \"at\": \"n5\", \"kind\": \"call\"}, {\"id\": 6, \"at\": \"n6\", \"kind\": \"sink\"}], \"succ\": [[0, 1, 3, 5], [0, 5, 6], [2], [2], [1, 2, 3], [3, 5], [0]], \"exit\": [3], \"tokens\": [{\"birth\": 5, \"what\": \"t\", \"claim\": \"duplication\", \"rebirth\": \"dead\", \"may_be_empty\": false, \"labels\": [{\"node\": 1, \"lo\": 1, \"hi\": 1, \"unk\": false, \"why\": \"w1\"}, {\"node\": 2, \"lo\": 0, \"hi\": 1, \"unk\": true, \"why\": \"w2\"}, {\"node\": 3, \"lo\": 0, \"hi\": 1, \"unk\": false, \"why\": \"w3\"}, {\"node\": 4, \"lo\": 0, \"hi\": 2, \"unk\": false, \"why\": \"w4\"}, {\"node\": 5, \"lo\": 0, \"hi\": 3, \"unk\": false, \"why\": \"w5\"}, {\"node\": 6, \"lo\": 0, \"hi\": 0, \"unk\": false, \"why\": \"w6\"}]}]}",
+"exit": 1,
+"out": "CERT: 7 nodes, 1 tracked removals; scope [handler=h, errors=counted]\n  t @ n5 call: may-loss+may-duplication — CLAIM duplication DISAGREES\n    witness (zero consumed; a path of the graph, feasibility not claimed): [n5 call[0], n3 empty[0]]\n    witness (two or more consumed; a path of the graph, feasibility not claimed): [n5 call[1], n3 empty[1]]"
+}
+]
+}

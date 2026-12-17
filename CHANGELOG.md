@@ -2,6 +2,12 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-17 — toolbelt: `conserve-check`, flowpath's conservation checker (CART-2404)
+
+- `toolbelt.lua run conserve-check - file=<cert.json>` checks a `conserve/1` certificate: does every path from a removal
+  consume the item exactly once? It answers as `flowdump conserve` does: verdict, witness path, unsettled effects, and every
+  reason a certificate is refused. It reads the certificate only; cartograph does not produce certificates.
+
 ## 2026-12-17 — flowtype dump: `load`, `loadstring`, `loadfile` and `dofile` record their call (CART-2411)
 
 - Such a call of unknown code left only a copy of its arguments into the unknown-code channel. The dump now also holds the
