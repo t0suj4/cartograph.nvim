@@ -2,6 +2,13 @@
 
 Breaking or client-visible changes to cartograph's surfaces. Internal changes are in the git log.
 
+## 2026-12-17 — a loader asked for one entry by name reaches that entry alone (CART-2410)
+
+- `edges_callers` / `edges_callees`: `local e = tb.load('mutant'); e.claim(v)` was linked to the `claim` of every file in the
+  loaded directory. Where the loader is seen to file each path under its base name and to look it up by its own parameter,
+  a call with a known string now links that file's function only. Answers LOSE rows by this (86 on cartograph's own repo).
+  A computed name, another key or a cached record keeps every entry.
+
 ## 2026-12-17 — toolbelt: `conserve-check`, flowpath's conservation checker (CART-2404)
 
 - `toolbelt.lua run conserve-check - file=<cert.json>` checks a `conserve/1` certificate: does every path from a removal

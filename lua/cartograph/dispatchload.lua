@@ -21,8 +21,11 @@
 --                 the files it reaches are read.
 --   the call      `d.f(…)` / `pcall(d.f, …)` with d labelled: one hedged `ref` edge per listed file holding a function f,
 --                 `pop = { rule = 'loader', tables = { '<dir>/<pattern>' }, closed = false }`.
--- ALWAYS OPEN: a directory is a lower bound of itself. AND NOT SELECTIVE: a loader asked for ONE entry by name
--- (`load('mutant')`) still reaches every listed file. NOT HERE: a module-name prefix (`require('x.spec.' .. lang)`),
+-- ALWAYS OPEN: a directory is a lower bound of itself.
+-- ONE ENTRY BY NAME (CART-2410): `load('mutant').run()` reaches mutant.lua alone, where the loader is SEEN to pick by name:
+-- it files each path under the path's base name (`out[vim.fn.fnamemodify(path, ':t:r')] = path`), reads that map by its
+-- own parameter, never reassigned, and the call passes a known string there. Anything else (a computed name, another key, a
+-- record kept in a cache or handed on inside the loader) reaches every listed file. NOT HERE: a module-name prefix (`require('x.spec.' .. lang)`),
 -- a directory walked by vim.fs.dir / fs_scandir.
 -- TWO GAPS (`gaps`, notes of edges_callers, CART-2345): `loader-layer-outside`, on every arm, names the directories
 -- outside the tree its loader also reads, the reason its rows are open; `loader-unfolded`, on a function of a file that
@@ -53,6 +56,30 @@ local GLOB = { ['vim.fn.globpath'] = 'globpath', ['vim.fn.glob'] = 'glob' }
 local PASS = { assert = true, setmetatable = true, ['vim.deepcopy'] = true, ['vim.list_slice'] = true, ['vim.tbl_values'] = true,
     ['vim.list_extend'] = true, ['table.remove'] = true }
 local CALLS_ARG = { pcall = true, xpcall = true }
+local SAME = { assert = true, setmetatable = true, ['vim.deepcopy'] = true } -- (of PASS: the table itself, not an element)
+local LUA_ROUND = { for_statement = true, while_statement = true, repeat_statement = true, function_declaration = true, function_definition = true }
+
+-- A LABEL: a kind, a glob's index, and for one entry of it WHICH: `P3` a path of glob 3, `R3` a record loaded from one,
+-- `K3` a map of its paths, each under its base name. After the index: ENTRY name (that entry) | PARAM function PARAM i
+-- (the entry the running call of `function` was asked for by its i-th parameter).
+local ENTRY, PARAM = '\30', '\29'
+local function whole(l) return (l:match('^%a%d+')) end
+local function element(l) if l:sub(1, 1) == 'K' then return 'P' .. l:sub(2) end return l end
+-- what an operation does to one label; `put` and `element` lose a map's shape, `loose` is told of a path stored under a key
+-- nobody showed to be its base name
+local OPS = {
+    key = function (l) if l:sub(1, 1) == 'P' then return 'K' .. whole(l):sub(2) end return element(l) end,
+    put = function (l, _, loose) if l:sub(1, 1) == 'P' then loose[whole(l):sub(2)] = true end return element(l) end,
+    element = element,
+    pick = function (l, t) if l:sub(1, 1) == 'K' then return 'P' .. l:sub(2) .. (t.by or '') end return l end,
+    call = function (l, t)
+        -- (a result's PARAM label is its own function's: the solve lets it into no other)
+        local i = l:match('^%a%d+' .. PARAM .. '.*' .. PARAM .. '(%d+)$')
+        if not i then return l end
+        return whole(l) .. (t.known[i] and ENTRY .. t.known[i] or '')
+    end,
+}
+local function base(file) return (file:match('[^/]*$'):gsub('(.)%.[^.]*$', '%1')) end
 
 local function text(n, src) return vim.treesitter.get_node_text(n, src) end
 local function kids(n) local out = {}; if n then for _, c in tsutil.inamed, n, -1 do out[#out + 1] = c end end; return out end
@@ -192,7 +219,7 @@ local function glob_of(st, T, n, kind)
 end
 
 -- ── one file as constraints ── `key ⊇ term`. A term: { v = key, cross } | { g = glob } | { d = term } (dofile of it) |
--- { u = { terms } }. Keys: a variable `file|function|name`, a module path `….field`, `p:<fn>:<i>`, `r:<fn>:<i>`.
+-- { u = { terms } } | { op = …, t = term } (what an operation does to the labels: OPS below). Keys: a variable `file|function|name`, a module path `….field`, `p:<fn>:<i>`, `r:<fn>:<i>`.
 local function build(st, file)
     local DT = require 'cartograph.dispatchtab'
     local T = open_file(st, file)
@@ -221,6 +248,51 @@ local function build(st, file)
             return b and (b .. '.' .. text(n:field('field')[1], src)) or nil
         end
     end
+    local function names_in(fnode)
+        local names = T.scans[fnode:id()]
+        if not names then names = DT._scan_names(fnode, src); T.scans[fnode:id()] = names end
+        return names
+    end
+    local function around(n, types) -- the nearest node of `types` around n
+        local x = n:parent()
+        while x and not types[x:type()] do x = x:parent() end
+        return x
+    end
+    -- is `t[k] = v` a path filed under its own base name? `v` a name bound once (a loop's or a local's), `k` the call
+    -- `vim.fn.fnamemodify(v, ':t:r')` or the one local holding it, declared in the same loop round as the write
+    local function keyed(target, v)
+        local k = DT._strip(target:field('field')[1])
+        v = DT._strip(v)
+        local fnode = around(target, LUA_FUNCTION)
+        if not (k and v and fnode and LUA_IDENT[v:type()]) then return false end
+        local names, round = names_in(fnode), around(target, LUA_ROUND)
+        local b = names[text(v, src)]
+        if not b or not ((b.why == 'loop-variable' and b.decls == 0 and #b.at == 0) or (not b.why and b.decls == 1 and #b.at == 1)) then return false end
+        if LUA_IDENT[k:type()] then
+            local r = names[text(k, src)]
+            k = r and not r.why and r.decls == 1 and #r.at == 1 and DT._strip(r.init) or nil
+            if not k or around(k, LUA_ROUND):id() ~= round:id() then return false end
+        end
+        if not LUA_CALL[k:type()] or text(k:field('name')[1], src) ~= 'vim.fn.fnamemodify' then return false end
+        local a = kids(k:field('arguments')[1])
+        return #a == 2 and LUA_IDENT[a[1]:type()] ~= nil and text(a[1], src) == text(v, src)
+            and require('cartograph.loadpath').fold(T, a[2], 0) == ':t:r'
+    end
+    -- what an index `t[k]` picks by: a known string, or the enclosing function's own parameter, never bound again
+    local function picked(n)
+        local k = DT._strip(n:field('field')[1])
+        if not k then return nil end
+        local lit = require('cartograph.loadpath').fold(T, k, 0)
+        if lit then return ENTRY .. lit end
+        local fnode = around(n, LUA_FUNCTION)
+        local gid = fnode and T.gid[fnode:id()]
+        if not gid or not LUA_IDENT[k:type()] then return nil end
+        local b = names_in(fnode)[text(k, src)]
+        if not b or b.why ~= 'parameter' or b.decls ~= 0 or #b.at ~= 1 then return nil end
+        for i, p in ipairs(kids(fnode:field('parameters')[1])) do
+            if text(p, src) == text(k, src) then return PARAM .. gid .. PARAM .. i end
+        end
+    end
     local function fnkey(kind, id, i)
         local n = st.byid[id]
         return kind .. ':' .. id .. ':' .. i, n and n.file ~= file or nil
@@ -244,9 +316,18 @@ local function build(st, file)
                 end
                 return nil
             end
-            if PASS[nm] then return args[pos] and term(args[pos]) or nil end
+            if PASS[nm] then
+                local t = args[pos] and term(args[pos])
+                return t and (SAME[nm] and t or { op = 'element', t = t }) or nil
+            end
             local c = record_of(T, e)
-            if c and c.to then local k, cross = fnkey('r', c.to, pos); return { v = k, cross = cross } end
+            if c and c.to then
+                local k, cross = fnkey('r', c.to, pos)
+                local known, d = {}, st.byid[c.to]
+                local shift = (LUA_METHOD[f:type()] and 1 or 0) - ((d and d.name or ''):find(':', 1, true) and 1 or 0)
+                for i, a in ipairs(args) do known[tostring(i + shift)] = require('cartograph.loadpath').fold(T, a, 0) or nil end
+                return { op = 'call', known = known, t = { v = k, cross = cross } }
+            end
             return nil
         end
         if pos ~= 1 then return nil end
@@ -263,8 +344,11 @@ local function build(st, file)
                 -- (a list's or a map's elements; a NAMED field is no element)
                 if not k or text(f, src):sub(1, 1) == '[' then l[#l + 1] = term(f:field('value')[1]) end
             end
-            return union(l)
-        elseif LUA_IDX[ty] then return term(e:field('table')[1]) -- (an element of it: `M.files()[name]`)
+            local t = union(l)
+            return t and { op = 'put', t = t } or nil
+        elseif LUA_IDX[ty] then -- (an element of it: `M.files()[name]`)
+            local t = term(e:field('table')[1])
+            return t and { op = 'pick', by = picked(e), t = t } or nil
         end
         local k = place(e)
         return k and { v = k } or nil
@@ -274,7 +358,7 @@ local function build(st, file)
     local function values(list, n, put)
         local es = kids(list)
         for i = 1, math.max(n, #es) do
-            if i < #es or (i == #es) then put(i, term(es[i]))
+            if i < #es or (i == #es) then put(i, term(es[i]), es[i])
             elseif #es > 0 and LUA_CALL[DT._strip(es[#es]):type()] then put(i, term(es[#es], i - #es + 1)) end
         end
     end
@@ -282,6 +366,7 @@ local function build(st, file)
         local ty = n:type()
         if LUA_FUNCTION[ty] then
             gid = T.gid[n:id()]
+            if gid then st.own[gid] = file .. '|' .. select(3, n:start()) .. '|' end
             local i = 0
             for _, p in ipairs(gid and kids(n:field('parameters')[1]) or {}) do
                 i = i + 1
@@ -289,7 +374,11 @@ local function build(st, file)
             end
         elseif LUA_ASSIGN[ty] then
             local l = kids(n:named_child(0))
-            values(n:named_child(1), #l, function (i, t) if l[i] then con(place(l[i]), t) end end)
+            values(n:named_child(1), #l, function (i, t, v)
+                local x = l[i] and DT._strip(l[i])
+                if x and t and LUA_IDX[x:type()] then t = { op = v and keyed(x, v) and 'key' or 'put', t = t } end
+                if x then con(place(x), t) end
+            end)
         elseif LUA_RETURN[ty] and gid then
             local l = n:named_child(0)
             if l and l:type() == 'expression_list' then values(l, l:named_child_count() + 2, function (i, t) con('r:' .. gid .. ':' .. i, t) end)
@@ -300,14 +389,16 @@ local function build(st, file)
                 local vars, it = kids(cl:named_child(0)), DT._strip(cl:named_child(1) and cl:named_child(1):named_child(0))
                 local nm = it and LUA_CALL[it:type()] and text(it:field('name')[1], src)
                 if (nm == 'ipairs' or nm == 'pairs') and vars[2] then
-                    con(var(n:field('body')[1] or vars[2], text(vars[2], src)), term(kids(it:field('arguments')[1])[1]))
+                    local t = term(kids(it:field('arguments')[1])[1])
+                    con(var(n:field('body')[1] or vars[2], text(vars[2], src)), t and { op = 'element', t = t })
                 end
             end
         elseif LUA_CALL[ty] then
             local f, args = n:field('name')[1], kids(n:field('arguments')[1])
             local nm = f and text(f, src)
             if nm == 'table.insert' or nm == 'vim.list_extend' then
-                if #args >= 2 then con(place(args[1]), term(args[nm == 'table.insert' and #args or 2])) end
+                local t = #args >= 2 and term(args[nm == 'table.insert' and #args or 2])
+                if t then con(place(args[1]), { op = 'put', t = t }) end
             end
             local c = record_of(T, n)
             local d = c and c.to and st.byid[c.to]
@@ -405,7 +496,7 @@ function M.attach(data)
     for f in pairs(lists) do if loads[f] then start[#start + 1] = f end end
     if #start == 0 then return s end
     table.sort(start)
-    local st = { read = require('cartograph.source').text_reader(data), fns = {}, calls = {}, byid = {}, files = {}, globs = s.globs, globid = {} }
+    local st = { read = require('cartograph.source').text_reader(data), fns = {}, calls = {}, byid = {}, files = {}, globs = s.globs, globid = {}, own = {} }
     for _, n in ipairs(data.nodes) do
         st.byid[n.id] = n
         if n.kind == 'module' and type(n.file) == 'string' then st.files[#st.files + 1] = n.file
@@ -431,13 +522,21 @@ function M.attach(data)
         return true
     end
     for _, f in ipairs(start) do add(f) end
+    local loose = {} -- glob index (text) -> a path of it was stored under some other key: no map of it is trusted
     local function eval(t, into, cross, load)
-        if t.u then for _, x in ipairs(t.u) do eval(x, into, cross, load) end
+        if t.op then
+            for l in pairs(eval(t.t, {}, false, false)) do
+                l = OPS[t.op](l, t, loose)
+                local path = l:sub(1, 1) ~= 'R'
+                if load then if path then into['R' .. l:sub(2)] = true end
+                elseif not (path and cross) then into[l] = true end
+            end
+        elseif t.u then for _, x in ipairs(t.u) do eval(x, into, cross, load) end
         elseif t.d then eval(t.d, into, cross, true)
         elseif t.g then if load then into['R' .. t.g] = true elseif not cross then into['P' .. t.g] = true end
         else
             for l in pairs(lab[t.v] or {}) do
-                local path = l:sub(1, 1) == 'P'
+                local path = l:sub(1, 1) ~= 'R'
                 if load then if path and not t.cross then into['R' .. l:sub(2)] = true end
                 elseif not (path and (cross or t.cross)) then into[l] = true end
             end
@@ -453,6 +552,13 @@ function M.attach(data)
             for _, f in ipairs(order) do
                 for _, k in ipairs(irs[f].cons) do
                     for l in pairs(eval(k[2], {}, k[3])) do
+                        -- ("the entry THIS call was asked for" holds in the loader's own locals and results: kept anywhere
+                        -- else — a module's cache, another function's argument — the next call may read it)
+                        local fn = l:match(PARAM .. '(.*)' .. PARAM)
+                        if fn then
+                            local own, res = st.own[fn], 'r:' .. fn .. ':'
+                            if not (own and k[1]:sub(1, #own) == own) and k[1]:sub(1, #res) ~= res then l = whole(l) end
+                        end
                         local set = lab[k[1]]; if not set then set = {}; lab[k[1]] = set end
                         if not set[l] then set[l] = true; moved = true end
                     end
@@ -508,22 +614,37 @@ function M.attach(data)
         end
         return m[field] or {}
     end
+    -- of `ids`, the functions of the entries asked for (`only` = { [name] = true } | nil, every entry)
+    local function asked(ids, only)
+        if not only or not ids then return ids end
+        local out = {}
+        for _, id in ipairs(ids) do if only[base(st.byid[id].file)] then out[#out + 1] = id end end
+        return out
+    end
     for _, f in ipairs(order) do
         for _, k in ipairs(irs[f].sinks) do
-            local gs = {}
-            for l in pairs(eval(k[1], {})) do if l:sub(1, 1) == 'R' then gs[#gs + 1] = tonumber(l:sub(2)) end end
+            local gs, only, every = {}, {}, {}
+            for l in pairs(eval(k[1], {})) do
+                if l:sub(1, 1) == 'R' then
+                    local n, e = whole(l):sub(2), l:match('^%a%d+' .. ENTRY .. '(.*)$')
+                    local g = tonumber(n)
+                    if not only[g] then only[g] = {}; gs[#gs + 1] = g end
+                    if e and not loose[n] then only[g][e] = true else every[g] = true end
+                end
+            end
             table.sort(gs)
             local c = k[3]
             -- (a link the NAME JOIN guessed settles nothing: it stays, and the arms join it; a binding's link is the answer)
             for _, g in ipairs((not c.to or c.inferred) and gs or {}) do
-                local G, to = st.globs[g], arms(g, k[2])
+                local which = not every[g] and only[g] or nil
+                local G, to = st.globs[g], asked(arms(g, k[2]), which)
                 G.sites = (G.sites or 0) + 1
                 if #to > 0 then
                     s.sites = s.sites + 1
                     s.rows[#s.rows + 1] = { file = c.file, line = c.line, call = c.full or c.callee, member = k[2], glob = G.name, arms = #to }
                 end
-                local may = pointed(g, k[2])
-                if may then
+                local may = asked(pointed(g, k[2]), which)
+                if may and #may > 0 then
                     s.gaps[#s.gaps + 1] = { kind = 'loader-unfolded', file = c.file, line = c.line, call = c.full or c.callee, member = k[2],
                         path = G.expr, why = 'unknown', load = G.line, load_file = G.file, to = may, step = require('cartograph.loadpath').STEP }
                 end

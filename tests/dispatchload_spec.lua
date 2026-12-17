@@ -135,6 +135,72 @@ test('dispatchload: a value that is no record, or a path this pass cannot place,
     eq(3, #data.dispatchload.globs)
 end)
 
+-- A loader asked for ONE entry. `v` replaces parts of it: each variant breaks one of the things that must be seen.
+local function by_name(v)
+    v = v or {}
+    return open(vim.tbl_extend('force', { ['belt.lua'] = {
+        'local M = {}',
+        "local here = debug.getinfo(1, 'S').source:sub(2)",
+        "local dir = vim.fn.fnamemodify(here, ':p:h') .. '/plug'",
+        'function M.files()',
+        '    local out, owner = {}, {}',
+        "    for _, path in ipairs(vim.fn.globpath(dir, '*.lua', false, true)) do",
+        v.key or "        local name = vim.fn.fnamemodify(path, ':t:r')",
+        v.write or '        if not out[name] then out[name], owner[name] = path, 1 end',
+        '    end',
+        v.after or '',
+        '    return out, owner',
+        'end',
+        v.head or 'function M.load(name, opts)',
+        v.files or '    local files = M.files()',
+        v.path or '    local path = files[name]',
+        '    if not path then return nil end',
+        '    local okl, e = pcall(dofile, path)',
+        v.keep or '',
+        '    return e',
+        'end',
+        v.more or '',
+        'return M' }, ['use.lua'] = {
+        "local tb = require('belt')",
+        'local function user(q)',
+        v.use or "    local e = assert(tb.load('b'))",
+        '    return e.run(1)',
+        'end',
+        'return user' } }, PLUGS))
+end
+test('dispatchload: a loader asked for one entry by name reaches that entry alone (CART-2410)', function ()
+    if not parser_available('lua') then skip 'no lua parser' end
+    local B, all = { 'user>plug/b.lua:1' }, from('user')
+    eq(B, pops(by_name()), 'the file named b')
+    eq({}, pops(by_name { use = "    local e = tb.load('zz')" }), 'no file of that name')
+    eq(B, pops(by_name { use = "    local n = 'b'\n    local e = tb.load(n)" }), 'a local holding the name')
+    eq(B, pops(by_name { key = '', write = "        out[vim.fn.fnamemodify(path, ':t:r')] = path" }), 'the base name written in the index')
+    eq(B, pops(by_name { use = "    local e = dofile(tb.files().b) or tb.load('b')" }), 'a path stays in its file')
+    eq({ 'user>plug/a.lua:1', 'user>plug/b.lua:1' }, pops(by_name { use = "    local e = q and tb.load('a') or tb.load('b')" }), 'two names')
+    eq(B, pops(by_name { head = 'function M:load(name, opts)', files = '    local files = self and M.files()\n    files = M.files()',
+        use = "    local e = tb:load('b')" }), 'a method: the receiver is no argument')
+    eq(B, pops(by_name { head = 'function M.load(self, name)', use = "    local e = tb:load('b')" }), 'called with a colon, declared with a dot')
+    -- (every entry, as before: what was not seen is not assumed)
+    local every = {
+        ['a computed name'] = { use = '    local e = tb.load(q)' },
+        ['the name is another argument'] = { use = "    local e = tb.load(q, 'b')" },
+        ['one call by name, one by a computed name'] = { use = "    local e = q and tb.load('b') or tb.load(q)" },
+        ['another key: the path itself'] = { key = '        local name = path' },
+        ['another part of the path'] = { key = "        local name = vim.fn.fnamemodify(path, ':h:t')" },
+        ['the base name of another value'] = { key = "        local name = vim.fn.fnamemodify(dir, ':t:r')" },
+        ['the key changed before the write'] = { write = '        name = name:lower(); out[name] = path' },
+        ['a second write under another key'] = { after = "    for _, p in pairs(out) do out['last'] = p end" },
+        ['the parameter changed before the lookup'] = { path = "    name = name or 'a'; local path = files[name]" },
+        ['a local of the parameter\'s name'] = { path = "    local name = opts or 'a'; local path = files[name]" },
+        ['looked up by another name'] = { path = '    local path = files[opts.name]' },
+        ['an element of the map, whichever'] = { path = '    local path; for _, p in pairs(files) do path = p end' },
+        ['a record kept between calls'] = { keep = '    M.last = M.last or e; e = M.last' },
+        ['a record of an earlier call, handed on'] = { head = 'function M.load(name, prev)',
+            keep = "    if prev then return prev end\n    if opts then return M.load('b', e) end", use = "    local e = tb.load('b')" },
+    }
+    for what, v in pairs(every) do eq(all, pops(by_name(v)), what) end
+end)
+
 test('refresh: a file added to a globbed directory joins the population, one removed leaves it (CART-2344)', function ()
     if not parser_available('lua') then skip 'no lua parser' end
     local data, root = open(vim.tbl_extend('force', { ['m.lua'] = {
